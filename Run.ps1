@@ -25,8 +25,8 @@
 # ============================================================================
 # 1. THE ONLY SETTINGS THIS FILE NEEDS  (everything else comes from config.json)
 # ============================================================================
-$script:ConfigUrl = 'https://github.com/akaashology/Setup/raw/refs/heads/main/config.json'
-$script:SelfUrl   = 'https://github.com/akaashology/Setup/raw/refs/heads/main/Run.ps1'   # used to reopen this menu as administrator
+$script:ConfigUrl = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/config.json'
+$script:SelfUrl   = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/Run.ps1'   # used to reopen this menu as administrator
 $script:AppFolder = Join-Path $env:ProgramData 'BlueSetup'                              # cache, logs, your private tools.local.json
 
 # Built-in fallbacks: used only when config.json cannot be loaded (offline and nothing cached).
