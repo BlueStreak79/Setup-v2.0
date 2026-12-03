@@ -1,0 +1,12 @@
+{
+  "_help": "Your own entries go here, in your own repo, same format as tools.json. It is loaded after tools.json, so an entry with the same key replaces the original - for example copy the F entry and add your own keys to its Items. Delete the placeholders below once you add real entries.",
+  "X1": {
+    "Name": "My example tool",
+    "Group": "My tools",
+    "Desc": "Placeholder - set Enabled to true after editing",
+    "Type": "exe",
+    "Url": "https://github.com/your-name/your-repo/raw/main/tool.exe",
+    "Enabled": false
+  },
+  "_chain_example": "To start things together and then run something after they finish: \"Items\": [[\"C\",\"H\",\"Y2\"],[\"X1\"]] - the first step starts three tools at once, X1 starts only after all three have finished."
+}

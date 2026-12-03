@@ -1,0 +1,815 @@
+<#
+.SYNOPSIS
+    Blue's Setup - a themed menu that downloads and runs your Windows setup tools.
+    Works on Windows 10 (1809 or newer) and Windows 11 with the built-in Windows PowerShell 5.1.
+
+.DESCRIPTION
+    Every piece lives in its own file, so you can swap or update any of them on its own:
+
+        Run.ps1             this file: the menu and the engine. Rarely needs editing.
+        config.json         look and behaviour: title, theme, link variables, list of tool lists.
+        tools.json          the tool list: one entry per menu item.
+        tools.local.json    YOUR private extra entries. Never uploaded. See tools.local.example.json.
+        config.local.json   optional private overrides for config.json (for example a different theme).
+
+    Start it with:   irm bit.ly/akashology | iex
+
+    Safety net:
+      - config, tool lists and downloads are retried, and can have backup (mirror) links
+      - the last good config and tool lists are cached, so the menu still opens offline
+      - tools that have a Sha256 in their entry are checked before they run (see Update-ToolHashes.ps1)
+      - one broken tool never stops the menu
+      - everything is logged to  C:\ProgramData\BlueSetup\logs
+#>
+
+# ============================================================================
+# 1. THE ONLY SETTINGS THIS FILE NEEDS  (everything else comes from config.json)
+# ============================================================================
+$script:ConfigUrl = 'https://github.com/akaashology/Setup/raw/refs/heads/main/config.json'
+$script:SelfUrl   = 'https://github.com/akaashology/Setup/raw/refs/heads/main/Run.ps1'   # used to reopen this menu as administrator
+$script:AppFolder = Join-Path $env:ProgramData 'BlueSetup'                              # cache, logs, your private tools.local.json
+
+# Built-in fallbacks: used only when config.json cannot be loaded (offline and nothing cached).
+$script:Defaults = [pscustomobject]@{
+    Title           = 'BLUE''S SETUP'
+    Tagline         = 'Windows 10 / 11 toolkit'
+    Theme           = 'Aurora'
+    Background      = 'Black'          # console background; 'Default' leaves your console alone
+    Ascii           = $false           # $true = plain + - | borders (for odd fonts)
+    RequireAdmin    = $true            # reopen the menu as administrator first
+    VerifyHashes    = $true            # check Sha256 pins before running anything
+    ConfirmUnpinned = $false           # $true = ask y/N before running a tool that has no Sha256
+    Vars            = [pscustomobject]@{ Base = 'https://github.com/akaashology/Setup/raw/refs/heads/main'; Scripts = '{Base}'; Apps = '{Base}' }
+    Catalogs        = @('{Base}/tools.json')
+}
+
+$script:BuiltInTheme = [pscustomobject]@{
+    GradientFrom = '#8B5CF6'; GradientTo = '#22D3EE'
+    Accent = '#22D3EE'; Group = '#A78BFA'; Text = '#E5E7EB'; Dim = '#6B7280'
+    Good = '#34D399'; Warn = '#FBBF24'; Bad = '#F87171'; Border = '#7C3AED'
+}
+
+# ============================================================================
+# 2. SMALL HELPERS
+# ============================================================================
+$script:Esc = [string][char]27
+
+function Write-Log {
+    # Quiet log file only. What the person sees is printed by Write-Status.
+    param([string]$Message, [string]$Level = 'INFO')
+    if (-not $script:LogFile) { return }
+    try {
+        $line = '{0}  [{1}]  {2}' -f (Get-Date -Format 's'), $Level, $Message
+        Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8 -ErrorAction Stop
+    } catch { }
+}
+
+function Get-Prop {
+    # Read an optional property from a JSON entry. Returns $Default when it is missing or null.
+    param($Obj, [string]$Name, $Default = $null)
+    if ($null -eq $Obj) { return $Default }
+    $p = $Obj.PSObject.Properties[$Name]
+    if ($p -and $null -ne $p.Value) { return $p.Value }
+    return $Default
+}
+
+function Test-IsAdmin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Enable-Tls {
+    # Older Windows 10 builds default to TLS 1.0, which GitHub refuses.
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+}
+
+function Get-OsLabel {
+    if ($script:OsLabel) { return $script:OsLabel }
+    $v = [Environment]::OSVersion.Version
+    $name = 'Windows 10'
+    if ($v.Build -ge 22000) { $name = 'Windows 11' }     # build 22000 = first Windows 11
+    $display = ''
+    try { $display = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop).DisplayVersion } catch { }
+    $script:OsLabel = (('{0} {1} (build {2})' -f $name, $display, $v.Build) -replace '\s+', ' ')
+    return $script:OsLabel
+}
+
+function Initialize-AppFolder {
+    $script:CacheDir = Join-Path $script:AppFolder 'cache'
+    $logDir          = Join-Path $script:AppFolder 'logs'
+    foreach ($d in @($script:AppFolder, $script:CacheDir, $logDir)) {
+        if (-not (Test-Path -LiteralPath $d)) {
+            try { New-Item -ItemType Directory -Path $d -Force -ErrorAction Stop | Out-Null } catch { }
+        }
+    }
+    if (Test-Path -LiteralPath $logDir) {
+        $script:LogFile = Join-Path $logDir ('run-{0}.log' -f (Get-Date -Format 'yyyyMMdd'))
+    }
+
+    # Sweep download folders left over from earlier runs, then make a fresh one for this run.
+    try {
+        Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'BlueSetup-*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    } catch { }
+    $script:WorkDir = Join-Path $env:TEMP ('BlueSetup-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    try { New-Item -ItemType Directory -Path $script:WorkDir -Force -ErrorAction Stop | Out-Null } catch { }
+}
+
+function Get-LocalFilePaths {
+    # Looks for a private file (like tools.local.json) next to Run.ps1, in the current folder, and in AppFolder.
+    param([string]$Name)
+    $dirs = @()
+    if ($PSScriptRoot) { $dirs += $PSScriptRoot }
+    $dirs += (Get-Location).Path
+    $dirs += $script:AppFolder
+    $seen = @{}
+    foreach ($d in $dirs) {
+        $f = Join-Path $d $Name
+        if ((Test-Path -LiteralPath $f) -and -not $seen.ContainsKey($f.ToLower())) {
+            $seen[$f.ToLower()] = $true
+            $f
+        }
+    }
+}
+
+# ============================================================================
+# 3. DOWNLOADING, CACHE, JSON
+# ============================================================================
+function Get-RemoteText {
+    # Tries each URL in order, each one up to $Retries times. Returns the text, or $null.
+    param([string[]]$Urls, [int]$Retries = 3)
+    foreach ($url in $Urls) {
+        for ($try = 1; $try -le $Retries; $try++) {
+            try {
+                $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
+                $text = $r.Content
+                if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }
+                return ([string]$text).TrimStart([char]0xFEFF)
+            } catch {
+                Write-Log ('Download failed ({0}/{1}) {2} : {3}' -f $try, $Retries, $url, $_.Exception.Message) 'WARN'
+                if ($try -lt $Retries) { Start-Sleep -Seconds $try }
+            }
+        }
+    }
+    return $null
+}
+
+function Save-Cache {
+    param([string]$Name, [string]$Text)
+    try { [IO.File]::WriteAllText((Join-Path $script:CacheDir $Name), $Text, (New-Object Text.UTF8Encoding($false))) } catch { }
+}
+
+function Read-Cache {
+    param([string]$Name)
+    $f = Join-Path $script:CacheDir $Name
+    if (Test-Path -LiteralPath $f) {
+        try { return [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) } catch { }
+    }
+    return $null
+}
+
+function ConvertFrom-JsonSafe {
+    param([string]$Text, [string]$Origin = 'json')
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    try { return ($Text | ConvertFrom-Json -ErrorAction Stop) }
+    catch { Write-Log ('Bad JSON in {0} : {1}' -f $Origin, $_.Exception.Message) 'ERROR'; return $null }
+}
+
+function Read-LocalJson {
+    param([string]$Path)
+    try { return (ConvertFrom-JsonSafe (Get-Content -LiteralPath $Path -Raw -Encoding UTF8) $Path) }
+    catch { Write-Log ('Could not read {0} : {1}' -f $Path, $_.Exception.Message) 'ERROR'; return $null }
+}
+
+# ============================================================================
+# 4. CONFIG  (built-in defaults  <  config.json  <  config.local.json)
+# ============================================================================
+function Merge-Config {
+    param($Base, $Over)
+    $out = New-Object psobject
+    foreach ($p in $Base.PSObject.Properties) { Add-Member -InputObject $out -NotePropertyName $p.Name -NotePropertyValue $p.Value }
+    if ($Over) {
+        foreach ($p in $Over.PSObject.Properties) {
+            if ($p.Name.StartsWith('_') -or $null -eq $p.Value) { continue }
+            Add-Member -InputObject $out -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force
+        }
+    }
+    return $out
+}
+
+function Get-Config {
+    $cfg    = $script:Defaults
+    $remote = $null
+    $source = 'built-in defaults'
+
+    $text = Get-RemoteText -Urls @($script:ConfigUrl) -Retries 2
+    if ($text) {
+        $remote = ConvertFrom-JsonSafe $text 'config.json'
+        if ($remote) { Save-Cache 'config.json' $text; $source = 'online' }
+    }
+    if (-not $remote) {
+        $remote = ConvertFrom-JsonSafe (Read-Cache 'config.json') 'cached config.json'
+        if ($remote) { $source = 'cache' }
+    }
+    if ($remote) { $cfg = Merge-Config $cfg $remote }
+
+    foreach ($f in @(Get-LocalFilePaths 'config.local.json')) {
+        $local = Read-LocalJson $f
+        if ($local) { $cfg = Merge-Config $cfg $local; Write-Log ('Applied ' + $f) }
+    }
+    $script:ConfigSource = $source
+    Write-Log ('Config loaded from ' + $source)
+    return $cfg
+}
+
+function Set-Vars {
+    # {Base}, {Scripts}, {Apps} ... in any link are replaced with the values from config.json "Vars".
+    $script:Vars = @{}
+    $v = $script:Config.Vars
+    if ($v) { foreach ($p in $v.PSObject.Properties) { $script:Vars[$p.Name] = [string]$p.Value } }
+}
+
+function Expand-Vars {
+    param([string]$Text, [switch]$Env)
+    if (-not $Text) { return $Text }
+    for ($pass = 0; $pass -lt 3; $pass++) {            # three passes lets one variable use another
+        foreach ($k in @($script:Vars.Keys)) { $Text = $Text.Replace('{' + $k + '}', $script:Vars[$k]) }
+    }
+    if ($Env) { $Text = [Environment]::ExpandEnvironmentVariables($Text) }   # only for file paths, never for links
+    return $Text
+}
+
+# ============================================================================
+# 5. THEME  (24-bit colour when the console allows it, nearest of the 16 colours otherwise)
+# ============================================================================
+$script:ConsolePalette = [ordered]@{
+    DarkBlue = @(0, 0, 128);   DarkGreen = @(0, 128, 0);   DarkCyan = @(0, 128, 128);   DarkRed = @(128, 0, 0)
+    DarkMagenta = @(128, 0, 128); DarkYellow = @(128, 128, 0); Gray = @(192, 192, 192); DarkGray = @(128, 128, 128)
+    Blue = @(0, 0, 255); Green = @(0, 255, 0); Cyan = @(0, 255, 255); Red = @(255, 0, 0)
+    Magenta = @(255, 0, 255); Yellow = @(255, 255, 0); White = @(255, 255, 255)
+}
+
+function ConvertTo-Rgb {
+    param([string]$Hex, [int[]]$Fallback = @(255, 255, 255))
+    if ($Hex -match '^#?([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$') {
+        return @([Convert]::ToInt32($Matches[1], 16), [Convert]::ToInt32($Matches[2], 16), [Convert]::ToInt32($Matches[3], 16))
+    }
+    return $Fallback
+}
+
+function Get-NearestConsoleColor {
+    param([int[]]$Rgb)
+    $best = 'Gray'; $bestDistance = [double]::MaxValue
+    foreach ($name in $script:ConsolePalette.Keys) {
+        $c = $script:ConsolePalette[$name]
+        $d = [math]::Pow($Rgb[0] - $c[0], 2) + [math]::Pow($Rgb[1] - $c[1], 2) + [math]::Pow($Rgb[2] - $c[2], 2)
+        if ($d -lt $bestDistance) { $bestDistance = $d; $best = $name }
+    }
+    return $best
+}
+
+function Enable-VirtualTerminal {
+    # Switches the console into "understands colour codes" mode. Returns $true if that worked.
+    if ($Host.Name -ne 'ConsoleHost') { return $false }
+    try {
+        if (-not ('BlueNative.Con' -as [type])) {
+            Add-Type -Namespace BlueNative -Name Con -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+public static extern System.IntPtr GetStdHandle(int nStdHandle);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool GetConsoleMode(System.IntPtr hConsoleHandle, out uint lpMode);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool SetConsoleMode(System.IntPtr hConsoleHandle, uint dwMode);
+'@
+        }
+        $handle = [BlueNative.Con]::GetStdHandle(-11)          # -11 = standard output
+        $mode = [uint32]0
+        if (-not [BlueNative.Con]::GetConsoleMode($handle, [ref]$mode)) { return $false }
+        return [BlueNative.Con]::SetConsoleMode($handle, [uint32]($mode -bor 4))   # 4 = ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    } catch { return $false }
+}
+
+function Initialize-Theme {
+    $name = [string]$script:Config.Theme
+    $chosen = $null
+    if ($script:Config.Themes) {
+        $prop = $script:Config.Themes.PSObject.Properties[$name]
+        if ($prop) { $chosen = $prop.Value }
+    }
+    if (-not $chosen) { Write-Log ('Theme "{0}" not found - using the built-in one.' -f $name) 'WARN'; $chosen = $script:BuiltInTheme }
+
+    $script:Theme = @{}
+    foreach ($role in @('GradientFrom', 'GradientTo', 'Accent', 'Group', 'Text', 'Dim', 'Good', 'Warn', 'Bad', 'Border')) {
+        $builtIn = [string](Get-Prop $script:BuiltInTheme $role '#FFFFFF')
+        $hex     = [string](Get-Prop $chosen $role $builtIn)
+        $rgb     = ConvertTo-Rgb $hex (ConvertTo-Rgb $builtIn)
+        $script:Theme[$role] = @{ Rgb = $rgb; Console = (Get-NearestConsoleColor $rgb) }
+    }
+    $script:UseVT = Enable-VirtualTerminal
+
+    if ($script:Config.Ascii) {
+        $script:Box = @{ TL = '+'; TR = '+'; BL = '+'; BR = '+'; H = '-'; V = '|' }
+    } else {
+        $script:Box = @{ TL = [string][char]0x2554; TR = [string][char]0x2557; BL = [string][char]0x255A
+                         BR = [string][char]0x255D; H = [string][char]0x2550; V = [string][char]0x2551 }
+    }
+}
+
+function Initialize-Console {
+    $script:OldBackground = $null
+    try { $script:OldBackground = $Host.UI.RawUI.BackgroundColor } catch { }
+    $bg = [string]$script:Config.Background
+    if ($bg -and $bg -ne 'Default') { try { $Host.UI.RawUI.BackgroundColor = $bg } catch { } }
+    try { $Host.UI.RawUI.WindowTitle = [string]$script:Config.Title } catch { }
+    try { $script:Width = [Math]::Max(46, [Math]::Min($Host.UI.RawUI.WindowSize.Width - 2, 68)) } catch { $script:Width = 66 }
+}
+
+function Restore-Console {
+    if ($null -ne $script:OldBackground) {
+        try { $Host.UI.RawUI.BackgroundColor = $script:OldBackground; Clear-Host } catch { }
+    }
+}
+
+function Write-Themed {
+    param([string]$Text, [string]$Role = 'Text', [switch]$NoNewline)
+    $t = $script:Theme[$Role]
+    if ($script:UseVT) {
+        $rgb = $t.Rgb
+        $out = '{0}[38;2;{1};{2};{3}m{4}{0}[0m' -f $script:Esc, $rgb[0], $rgb[1], $rgb[2], $Text
+        Write-Host $out -NoNewline:$NoNewline.IsPresent
+    } else {
+        Write-Host $Text -ForegroundColor $t.Console -NoNewline:$NoNewline.IsPresent
+    }
+}
+
+function Get-GradientText {
+    # Colours each letter a little further along the title gradient.
+    param([string]$Text)
+    $from = $script:Theme['GradientFrom'].Rgb
+    $to   = $script:Theme['GradientTo'].Rgb
+    $sb = New-Object Text.StringBuilder
+    $n = $Text.Length
+    for ($i = 0; $i -lt $n; $i++) {
+        $f = 0.0
+        if ($n -gt 1) { $f = $i / ($n - 1) }
+        $r = [int]($from[0] + ($to[0] - $from[0]) * $f)
+        $g = [int]($from[1] + ($to[1] - $from[1]) * $f)
+        $b = [int]($from[2] + ($to[2] - $from[2]) * $f)
+        [void]$sb.Append($script:Esc + '[38;2;' + $r + ';' + $g + ';' + $b + 'm' + $Text[$i])
+    }
+    [void]$sb.Append($script:Esc + '[0m')
+    return $sb.ToString()
+}
+
+function Write-Status {
+    # One line of feedback:  [ ok ]  [ !! ]  [ xx ]  [ .. ]
+    param([string]$Message, [string]$Kind = 'Info')
+    $tag = '[ .. ]'; $role = 'Accent'; $textRole = 'Text'
+    switch ($Kind) {
+        'Good' { $tag = '[ ok ]'; $role = 'Good' }
+        'Warn' { $tag = '[ !! ]'; $role = 'Warn' }
+        'Bad'  { $tag = '[ xx ]'; $role = 'Bad' }
+        'Dim'  { $tag = '      '; $role = 'Dim'; $textRole = 'Dim' }
+    }
+    Write-Host '  ' -NoNewline
+    Write-Themed $tag $role -NoNewline
+    Write-Host ' ' -NoNewline
+    Write-Themed $Message $textRole
+    Write-Log ('{0}: {1}' -f $Kind, $Message)
+}
+
+# ============================================================================
+# 6. TOOL LIST  (tools.json files + your private tools.local.json)
+# ============================================================================
+function Get-ToolType {
+    param($Tool)
+    $explicit = [string](Get-Prop $Tool 'Type' '')
+    if ($explicit) { return $explicit.ToLower() }
+    $source = [string](Get-Prop $Tool 'Path' '')
+    if (-not $source) { $source = [string]@(Get-Prop $Tool 'Url' '')[0] }
+    $ext = [IO.Path]::GetExtension(($source -split '\?')[0]).ToLower()
+    switch ($ext) { '.ps1' { return 'ps1' } '.cmd' { return 'cmd' } '.bat' { return 'cmd' } default { return 'exe' } }
+}
+
+function Test-ToolEntry {
+    # Rejects broken entries quietly (and logs why) so one typo never breaks the menu.
+    param($Entry, [string]$Key)
+    if ($Entry -isnot [pscustomobject]) { return $false }
+    if ((Get-Prop $Entry 'Enabled' $true) -eq $false) { return $false }
+    if (-not (Get-Prop $Entry 'Name')) { Write-Log ('Entry {0} has no Name - skipped.' -f $Key) 'WARN'; return $false }
+    $type = Get-ToolType $Entry
+    if ($type -eq 'group') {
+        if (-not (Get-Prop $Entry 'Items')) { Write-Log ('Group {0} has no Items - skipped.' -f $Key) 'WARN'; return $false }
+        return $true
+    }
+    if (@('exe', 'ps1', 'cmd', 'web') -notcontains $type) { Write-Log ('Entry {0}: unknown Type "{1}" - skipped.' -f $Key, $type) 'WARN'; return $false }
+    if (-not ((Get-Prop $Entry 'Url') -or (Get-Prop $Entry 'Path'))) { Write-Log ('Entry {0} has no Url or Path - skipped.' -f $Key) 'WARN'; return $false }
+    return $true
+}
+
+function Add-ToolsFromObject {
+    param($Obj, [string]$Origin)
+    $added = 0
+    if ($Obj -isnot [pscustomobject]) { return 0 }
+    foreach ($p in $Obj.PSObject.Properties) {
+        if ($p.Name.StartsWith('_')) { continue }                       # "_help" style comment keys
+        $key = $p.Name.Trim().ToUpper()
+        if (@('0', 'R') -contains $key) { Write-Log ('Key {0} is reserved - skipped.' -f $key) 'WARN'; continue }
+        if (-not (Test-ToolEntry $p.Value $key)) { continue }
+        Add-Member -InputObject $p.Value -NotePropertyName Origin -NotePropertyValue $Origin -Force
+        $script:Catalog[$key] = $p.Value                                # same key again = later file wins
+        $added++
+    }
+    return $added
+}
+
+function Import-AllTools {
+    $script:Catalog = [ordered]@{}
+    $script:CatalogState = 'online'
+    $anyCache = $false; $anyFailed = $false
+    $index = 0
+
+    foreach ($entry in @($script:Config.Catalogs)) {
+        $urls = @($entry | ForEach-Object { Expand-Vars ([string]$_) })       # one link, or a list of mirrors
+        $cacheName = 'catalog-{0}.json' -f $index
+        $index++
+
+        $obj = $null
+        $text = Get-RemoteText -Urls $urls
+        if ($text) {
+            $obj = ConvertFrom-JsonSafe $text $urls[0]
+            if ($obj) { Save-Cache $cacheName $text }
+        }
+        if (-not $obj) {
+            $obj = ConvertFrom-JsonSafe (Read-Cache $cacheName) ('cached ' + $cacheName)
+            if ($obj) { $anyCache = $true; Write-Log ('Using cached copy of ' + $urls[0]) 'WARN' }
+            else      { if ($index -le 1) { $anyFailed = $true }; Write-Log ('Could not load ' + $urls[0]) 'ERROR' }
+        }
+        if ($obj) { [void](Add-ToolsFromObject $obj 'remote') }
+    }
+
+    $script:LocalCount = 0
+    foreach ($f in @(Get-LocalFilePaths 'tools.local.json')) {
+        $obj = Read-LocalJson $f
+        if ($obj) { $script:LocalCount += (Add-ToolsFromObject $obj 'local'); Write-Log ('Loaded ' + $f) }
+    }
+
+    if ($anyFailed)    { $script:CatalogState = 'unavailable' }
+    elseif ($anyCache) { $script:CatalogState = 'cached copy' }
+}
+
+# ============================================================================
+# 7. RUNNING A TOOL
+# ============================================================================
+function Confirm-FileHash {
+    # Returns $true when it is OK to run the file.
+    param([string]$File, [string]$Expected)
+    $actual = (Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash
+
+    if ($Expected -and $script:Config.VerifyHashes) {
+        if ($actual -ieq $Expected.Trim()) { Write-Status 'Hash verified (SHA-256 matches).' 'Good'; return $true }
+        Write-Status 'HASH MISMATCH - this file is not the one that was pinned, so it was NOT run.' 'Bad'
+        Write-Status ('expected {0}' -f $Expected.Trim()) 'Dim'
+        Write-Status ('got      {0}' -f $actual) 'Dim'
+        Write-Status 'If you changed the file on purpose, run Update-ToolHashes.ps1 and upload tools.json again.' 'Dim'
+        return $false
+    }
+    if ($Expected) { Write-Status 'Hash check is switched off in config.json.' 'Warn' }
+    else           { Write-Status ('Not hash-pinned. SHA-256 of this download: {0}...' -f $actual.Substring(0, 16)) 'Warn' }
+
+    if ($script:Config.ConfirmUnpinned -and -not $Expected) {
+        $answer = ''
+        try { $answer = Read-Host '  Run it anyway? (y/N)' } catch { }
+        if ($answer -notmatch '^[Yy]') { Write-Status 'Skipped.' 'Warn'; return $false }
+    }
+    return $true
+}
+
+function Get-ToolFile {
+    # Gives back the path of a file that is ready to run (downloaded and checked), or $null.
+    param($Tool, [string]$Type)
+    $name = [string]$Tool.Name
+    $sha  = [string](Get-Prop $Tool 'Sha256' '')
+
+    # A file that is already on this PC.
+    $localPath = [string](Get-Prop $Tool 'Path' '')
+    if ($localPath) {
+        $localPath = Expand-Vars $localPath -Env
+        if (-not (Test-Path -LiteralPath $localPath)) { Write-Status ('File not found: ' + $localPath) 'Bad'; return $null }
+        if (-not (Confirm-FileHash $localPath $sha)) { return $null }
+        return $localPath
+    }
+
+    # A file to download: try every link, a few times each.
+    $ext = $Type
+    if ($Type -eq 'web') { $ext = 'ps1' }
+    $safeName = $name -replace '[^A-Za-z0-9._-]', '_'
+    $dest = Join-Path $script:WorkDir ('{0}.{1}' -f $safeName, $ext)
+    $urls = @(@(Get-Prop $Tool 'Url') | ForEach-Object { Expand-Vars ([string]$_) })
+
+    foreach ($url in $urls) {
+        for ($try = 1; $try -le 3; $try++) {
+            Write-Status ('Downloading {0} (attempt {1}/3)...' -f $name, $try) 'Info'
+            try {
+                Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
+                if ((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Length -gt 0)) {
+                    if (Confirm-FileHash $dest $sha) { return $dest }
+                    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+                    break                                   # wrong file: retrying the same link will not help, try the next one
+                }
+                Write-Log ('Empty download from ' + $url) 'WARN'
+            } catch {
+                Write-Log ('Download failed ({0}/3) {1} : {2}' -f $try, $url, $_.Exception.Message) 'WARN'
+            }
+            if ($try -lt 3) { Start-Sleep -Seconds (2 * $try) }
+        }
+        if ($urls.Count -gt 1) { Write-Status 'That link did not work - trying the next one.' 'Warn' }
+    }
+    return $null
+}
+
+function New-RunnerScript {
+    # A tiny wrapper script so PowerShell tools run in their own window, errors are shown,
+    # and the window waits for ENTER before it closes.
+    param([string]$Target, [string]$Mode, [string]$ToolArgs, [bool]$Pause)
+    $t = $Target.Replace("'", "''")
+    $lines = New-Object Collections.Generic.List[string]
+    $lines.Add('try {')
+    if ($Mode -eq 'web') {
+        # "web" tools are scripts made to be run straight from a link, so they run as a script block.
+        $lines.Add("    `$code = [IO.File]::ReadAllText('$t', [Text.Encoding]::UTF8)")
+        $lines.Add("    & ([scriptblock]::Create(`$code)) $ToolArgs")
+    } else {
+        $lines.Add("    & '$t' $ToolArgs")
+    }
+    $lines.Add('} catch {')
+    $lines.Add("    Write-Host ('Error: ' + `$_.Exception.Message) -ForegroundColor Red")
+    $lines.Add('}')
+    $lines.Add('$exitCode = 0; if ($null -ne $LASTEXITCODE) { $exitCode = $LASTEXITCODE }')
+    if ($Pause) {
+        $lines.Add("Write-Host ''")
+        $lines.Add("Read-Host 'Finished - press ENTER to close' | Out-Null")
+    }
+    $lines.Add('exit $exitCode')
+
+    $path = Join-Path $script:WorkDir ('run-{0}.ps1' -f [guid]::NewGuid().ToString('N').Substring(0, 6))
+    [IO.File]::WriteAllLines($path, $lines, (New-Object Text.UTF8Encoding($true)))
+    return $path
+}
+
+function Invoke-ToolByKey {
+    # Runs one menu entry. Returns $true when it started (or, when waiting, finished) without problems.
+    # InGroup = started by a group, so the tool's window does not stop at "press ENTER".
+    param([string]$Key, [bool]$Wait = $false, [int]$Depth = 0, [bool]$InGroup = $false)
+
+    $script:LastStart = $null
+    $tool = $script:Catalog[$Key]
+    if (-not $tool) { Write-Status ("There is no tool with the key '{0}'." -f $Key) 'Warn'; return $false }
+    if ($Depth -gt 3) { Write-Status 'Groups are nested too deeply - stopped.' 'Bad'; return $false }
+
+    $name = [string]$tool.Name
+    $type = Get-ToolType $tool
+    Write-Host ''
+    Write-Status $name 'Info'
+
+    try {
+        # ---- a group: its "Items" are steps. Steps run one after another; ----------------------
+        # ---- a step written as a list ["A","B"] starts all its tools together. -------------------
+        if ($type -eq 'group') {
+            $problems = 0
+            foreach ($stage in @($tool.Items)) {
+                $keys = @($stage | ForEach-Object { ([string]$_).Trim().ToUpper() })
+                if ($keys.Count -gt 1) { Write-Status ('Starting {0} tools at the same time...' -f $keys.Count) 'Dim' }
+
+                $running = New-Object Collections.Generic.List[object]
+                foreach ($k in $keys) {
+                    $ok = Invoke-ToolByKey -Key $k -Depth ($Depth + 1) -InGroup $true
+                    if (-not $ok) { $problems++ }
+                    elseif ($script:LastStart) { $running.Add($script:LastStart) }
+                }
+
+                # The next step only begins when every tool of this step has finished.
+                foreach ($job in $running) {
+                    try { $job.Process.WaitForExit() } catch { }
+                    $code = $null
+                    try { $code = $job.Process.ExitCode } catch { }
+                    if ($job.Type -ne 'exe' -and $null -ne $code -and $code -ne 0) {
+                        Write-Status ('{0} finished with exit code {1}.' -f $job.Name, $code) 'Warn'
+                        $problems++
+                    } else {
+                        Write-Status ('{0} finished.' -f $job.Name) 'Good'
+                    }
+                }
+            }
+            $script:LastStart = $null
+            if ($problems -eq 0) { Write-Status ('{0}: every step finished.' -f $name) 'Good' }
+            else { Write-Status ('{0}: finished, but {1} step(s) had problems (see above).' -f $name, $problems) 'Warn' }
+            return ($problems -eq 0)
+        }
+
+        # ---- a single tool -------------------------------------------------------------------
+        $file = Get-ToolFile -Tool $tool -Type $type
+        if (-not $file) { Write-Status ('{0} was not started.' -f $name) 'Bad'; return $false }
+
+        $toolArgs = [string](Get-Prop $tool 'Args' '')
+        $hidden   = [bool](Get-Prop $tool 'Hidden' $false)         # true = no console window (for tools with their own window)
+        $pause    = [bool](Get-Prop $tool 'Pause' $true)
+        $style    = 'Normal'
+        if ($hidden) { $style = 'Hidden' }
+
+        $sp = @{ PassThru = $true; WindowStyle = $style }
+        if ($type -eq 'exe' -or $type -eq 'cmd') {
+            $sp.FilePath = $file
+            if ($toolArgs) { $sp.ArgumentList = $toolArgs }
+        } else {
+            $runner = New-RunnerScript -Target $file -Mode $type -ToolArgs $toolArgs -Pause ($pause -and -not $Wait -and -not $hidden -and -not $InGroup)
+            $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
+            $sp.FilePath = $psExe
+            $sp.ArgumentList = ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $runner)
+        }
+        if ($Wait) { $sp.Wait = $true }
+
+        Write-Status ('Launching {0}...' -f $name) 'Info'
+        $proc = Start-Process @sp
+        if ($proc) { try { $null = $proc.Handle } catch { } }       # keeps the exit code readable after the tool ends
+
+        if ($Wait -and $proc -and $type -ne 'exe') {
+            if ($proc.ExitCode -ne 0) {
+                Write-Status ('{0} finished with exit code {1}.' -f $name, $proc.ExitCode) 'Warn'
+                return $false
+            }
+        }
+        if ($Wait) { Write-Status ('{0} finished.' -f $name) 'Good' }
+        else       { Write-Status ('{0} is running.' -f $name) 'Good' }
+        $script:LastStart = @{ Process = $proc; Type = $type; Name = $name }
+        return $true
+    }
+    catch {
+        Write-Status ('{0} failed: {1}' -f $name, $_.Exception.Message) 'Bad'
+        Write-Log ($_ | Out-String) 'ERROR'
+        return $false
+    }
+}
+
+# ============================================================================
+# 8. THE MENU
+# ============================================================================
+function Request-Admin {
+    # Opens a second, elevated copy of this menu. Returns $true if that worked.
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
+    if ($PSCommandPath) {
+        $argText = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
+    } else {
+        $cmd = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm '{0}' | iex" -f $script:SelfUrl
+        $argText = '-NoProfile -ExecutionPolicy Bypass -Command "{0}"' -f $cmd
+    }
+    try {
+        Start-Process -FilePath $psExe -ArgumentList $argText -Verb RunAs -ErrorAction Stop
+        return $true
+    } catch {
+        Write-Log ('Admin relaunch failed or was declined: ' + $_.Exception.Message) 'WARN'
+        return $false
+    }
+}
+
+function Format-Cell {
+    param([string]$Text, [int]$Width)
+    if ($Text.Length -gt $Width) { return $Text.Substring(0, [Math]::Max(1, $Width - 1)) + '~' }
+    return $Text.PadRight($Width)
+}
+
+function Write-BoxLine {
+    param([string]$Left, [string]$Right = '', [string]$LeftRole = 'Text', [string]$RightRole = 'Dim', [switch]$Gradient)
+    $inner = $script:Width - 2
+    if ($Left.Length -gt ($inner - 2)) { $Left = $Left.Substring(0, $inner - 2) }
+    if (($Left.Length + $Right.Length + 3) -gt $inner) { $Right = '' }
+    $gap = $inner - $Left.Length - $Right.Length - 1
+
+    Write-Themed $script:Box.V 'Border' -NoNewline
+    if ($Gradient -and $script:UseVT) { Write-Host (Get-GradientText $Left) -NoNewline }
+    else { Write-Themed $Left $LeftRole -NoNewline }
+    Write-Host (' ' * $gap) -NoNewline
+    if ($Right) { Write-Themed $Right $RightRole -NoNewline }
+    Write-Host ' ' -NoNewline
+    Write-Themed $script:Box.V 'Border'
+}
+
+function Write-Banner {
+    $line = $script:Box.H * ($script:Width - 2)
+    $adminText = 'Administrator'; $adminRole = 'Good'
+    if (-not (Test-IsAdmin)) { $adminText = 'Not administrator'; $adminRole = 'Warn' }
+
+    Write-Themed ($script:Box.TL + $line + $script:Box.TR) 'Border'
+    Write-BoxLine -Left ('  ' + [string]$script:Config.Title) -Right (Get-OsLabel) -LeftRole 'Accent' -Gradient
+    Write-BoxLine -Left ('  ' + [string]$script:Config.Tagline) -LeftRole 'Dim' -Right $adminText -RightRole $adminRole
+    Write-Themed ($script:Box.BL + $line + $script:Box.BR) 'Border'
+}
+
+function Show-Dashboard {
+    if ($script:UseVT) { [void](Enable-VirtualTerminal) }       # some hosts reset it between prompts
+    Clear-Host
+    Write-Banner
+
+    $state = 'list: {0}' -f $script:CatalogState
+    if ($script:LocalCount -gt 0) { $state += ('  |  {0} local' -f $script:LocalCount) }
+    Write-Themed ('  {0} tools  |  {1}  |  theme: {2}' -f $script:Catalog.Count, $state, $script:Config.Theme) 'Dim'
+
+    if ($script:Catalog.Count -eq 0) {
+        Write-Host ''
+        Write-Themed '  No tools were loaded. Check the internet connection, then press R to try again.' 'Warn'
+    }
+
+    # Group the entries, keeping the order they appear in the files.
+    $groups = [ordered]@{}
+    foreach ($key in $script:Catalog.Keys) {
+        if ((Get-Prop $script:Catalog[$key] 'Show' $true) -eq $false) { continue }     # hidden helper entries
+        $g = [string](Get-Prop $script:Catalog[$key] 'Group' 'Tools')
+        if (-not $groups.Contains($g)) { $groups[$g] = New-Object Collections.Generic.List[string] }
+        $groups[$g].Add($key)
+    }
+
+    $descWidth = [Math]::Max(0, $script:Width - 36)
+    $anyUnpinned = $false
+    foreach ($g in $groups.Keys) {
+        Write-Host ''
+        Write-Themed ('  ' + $g.ToUpper()) 'Group'
+        foreach ($key in $groups[$g]) {
+            $t = $script:Catalog[$key]
+            $mark = ' '
+            if ($script:Config.VerifyHashes -and (Get-ToolType $t) -ne 'group' -and -not (Get-Prop $t 'Sha256')) { $mark = '*'; $anyUnpinned = $true }
+            $desc = [string](Get-Prop $t 'Desc' '')
+            if ($t.Origin -eq 'local') { $desc = ('(local) ' + $desc).Trim() }
+
+            Write-Host '  ' -NoNewline
+            Write-Themed $mark 'Warn' -NoNewline
+            Write-Themed (Format-Cell ('[{0}]' -f $key) 5) 'Accent' -NoNewline
+            Write-Themed (Format-Cell ([string]$t.Name) 22) 'Text' -NoNewline
+            if ($descWidth -gt 8) { Write-Themed (Format-Cell $desc $descWidth).TrimEnd() 'Dim' -NoNewline }
+            Write-Host ''
+        }
+    }
+
+    Write-Host ''
+    Write-Themed '  [R] Reload lists    [0] Exit' 'Group'
+    if ($anyUnpinned) { Write-Themed '  * runs without a hash check (no Sha256 pinned)' 'Dim' }
+    Write-Themed '  Type a key, or several separated by commas (example: A,B,1)' 'Dim'
+    Write-Host ''
+}
+
+function Start-Dashboard {
+    $ProgressPreference = 'SilentlyContinue'      # the progress bar makes downloads many times slower in PowerShell 5.1
+    Enable-Tls
+    Initialize-AppFolder
+    Write-Log '--- dashboard started ---'
+
+    $script:Config = Get-Config
+    Set-Vars
+
+    # Run as administrator once, so every tool started from here is already elevated (one UAC prompt, not one per tool).
+    if ($script:Config.RequireAdmin -and -not (Test-IsAdmin)) {
+        Write-Host 'Opening an administrator window...'
+        if (Request-Admin) {
+            try { Remove-Item -LiteralPath $script:WorkDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+            return
+        }
+        Write-Host 'Administrator rights were not granted - continuing without them. Some tools may ask again.' -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+    }
+
+    Initialize-Theme
+    Initialize-Console
+    Import-AllTools
+
+    try {
+        while ($true) {
+            Show-Dashboard
+            Write-Themed '  > ' 'Accent' -NoNewline
+            $raw = Read-Host
+            if ($null -eq $raw) { break }
+            $raw = $raw.Trim()
+            if ($raw -eq '')  { continue }
+            if ($raw -eq '0') { break }
+            if ($raw -ieq 'R') { Import-AllTools; continue }
+
+            $keys = @($raw -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_.ToUpper() })
+            foreach ($k in $keys) { [void](Invoke-ToolByKey -Key $k) }
+
+            Write-Host ''
+            Write-Themed '  Press ENTER to return to the menu...' 'Dim'
+            [void](Read-Host)
+        }
+        Write-Host ''
+        Write-Themed '  Goodbye!' 'Good'
+        Start-Sleep -Milliseconds 600
+    }
+    finally {
+        Restore-Console
+        try { Remove-Item -LiteralPath $script:WorkDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+        Write-Log '--- dashboard closed ---'
+    }
+}
+
+Start-Dashboard

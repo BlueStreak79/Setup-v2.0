@@ -1,0 +1,85 @@
+{
+  "_help": "Look and behaviour of the dashboard. Change a value here, upload the file, done - Run.ps1 never needs editing.",
+  "Title": "BLUE'S SETUP",
+  "Tagline": "Windows 10 / 11 toolkit",
+  "Theme": "Aurora",
+  "_themes": "Pick one name from Themes below: Aurora, Sunset, Ocean, Cyberpunk, Mono. Or copy one and make your own.",
+  "Background": "Black",
+  "Ascii": false,
+  "RequireAdmin": true,
+  "VerifyHashes": true,
+  "ConfirmUnpinned": false,
+  "_vars": "Links in tools.json use these as {Base}, {Scripts}, {Apps}. Moving files? Change the value here, once.",
+  "Vars": {
+    "Base": "https://github.com/akaashology/Setup/raw/refs/heads/main",
+    "Scripts": "{Base}",
+    "Apps": "{Base}"
+  },
+  "_catalogs": "Every link here is loaded and merged, in order; later files win on the same key. extra.json is yours to fill in. A link can also be a list of mirrors: [\"main link\", \"backup link\"].",
+  "Catalogs": [
+    "{Base}/tools.json",
+    "{Base}/extra.json"
+  ],
+  "Themes": {
+    "Aurora": {
+      "GradientFrom": "#8B5CF6",
+      "GradientTo": "#22D3EE",
+      "Accent": "#22D3EE",
+      "Group": "#A78BFA",
+      "Text": "#E5E7EB",
+      "Dim": "#6B7280",
+      "Good": "#34D399",
+      "Warn": "#FBBF24",
+      "Bad": "#F87171",
+      "Border": "#7C3AED"
+    },
+    "Sunset": {
+      "GradientFrom": "#FF5F6D",
+      "GradientTo": "#FFC371",
+      "Accent": "#FFC371",
+      "Group": "#FF8E6E",
+      "Text": "#FDF2E9",
+      "Dim": "#8D7B73",
+      "Good": "#A3E635",
+      "Warn": "#FDE047",
+      "Bad": "#FB7185",
+      "Border": "#FF5F6D"
+    },
+    "Ocean": {
+      "GradientFrom": "#00C6FF",
+      "GradientTo": "#3B82F6",
+      "Accent": "#38BDF8",
+      "Group": "#60A5FA",
+      "Text": "#E0F2FE",
+      "Dim": "#64748B",
+      "Good": "#2DD4BF",
+      "Warn": "#FACC15",
+      "Bad": "#F87171",
+      "Border": "#0EA5E9"
+    },
+    "Cyberpunk": {
+      "GradientFrom": "#FF2E97",
+      "GradientTo": "#00F0FF",
+      "Accent": "#00F0FF",
+      "Group": "#FF2E97",
+      "Text": "#F5F5F5",
+      "Dim": "#7B7F9E",
+      "Good": "#39FF14",
+      "Warn": "#FFE600",
+      "Bad": "#FF3860",
+      "Border": "#B026FF"
+    },
+    "Mono": {
+      "GradientFrom": "#FFFFFF",
+      "GradientTo": "#9CA3AF",
+      "Accent": "#FFFFFF",
+      "Group": "#D1D5DB",
+      "Text": "#E5E7EB",
+      "Dim": "#6B7280",
+      "Good": "#D1D5DB",
+      "Warn": "#E5E7EB",
+      "Bad": "#FFFFFF",
+      "Border": "#6B7280"
+    }
+  }
+}
