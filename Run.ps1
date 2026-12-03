@@ -39,7 +39,7 @@ $script:Defaults = [pscustomobject]@{
     RequireAdmin    = $true            # reopen the menu as administrator first
     VerifyHashes    = $true            # check Sha256 pins before running anything
     ConfirmUnpinned = $false           # $true = ask y/N before running a tool that has no Sha256
-    Vars            = [pscustomobject]@{ Base = 'https://github.com/akaashology/Setup/raw/refs/heads/main'; Scripts = '{Base}'; Apps = '{Base}' }
+    Vars            = [pscustomobject]@{ Base = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main'; Scripts = '{Base}'; Apps = '{Base}' }
     Catalogs        = @('{Base}/tools.json')
 }
 
