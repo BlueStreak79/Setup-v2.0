@@ -141,28 +141,32 @@
     "Group": "Current versions",
     "Desc": "Starts the Office 2021 installer",
     "Type": "exe",
-    "Url": "{Apps}/21.exe"
+    "Url": "{Apps}/21.exe",
+    "Sha256": "87edf8c6a4c53d79a7de4c2441629a3a2f1f40bf570512721d53619a28bdd7f9"
   },
   "19": {
     "Name": "Office 2019",
     "Group": "Older versions",
     "Desc": "Starts the Office 2019 installer",
     "Type": "exe",
-    "Url": "{Apps}/19.exe"
+    "Url": "{Apps}/19.exe",
+    "Sha256": "9ce751f64393e17e552d7622915b38ae2c6d31c4c75f6d9b3bfe581ef7c336b4"
   },
   "16": {
     "Name": "Office 2016",
     "Group": "Older versions",
     "Desc": "Starts the Office 2016 installer",
     "Type": "exe",
-    "Url": "{Apps}/16.exe"
+    "Url": "{Apps}/16.exe",
+    "Sha256": "ddc577e3e7f27f1a4f291dbf238e5ace0dee082118807f0420799bf4d31a1786"
   },
   "13": {
     "Name": "Office 2013",
     "Group": "Older versions",
     "Desc": "Starts the Office 2013 installer",
     "Type": "exe",
-    "Url": "{Apps}/13.exe"
+    "Url": "{Apps}/13.exe",
+    "Sha256": "65f5b38db99e3cf000b75cbb66676a2592bcbc713dc4c26d49fe0755c6540c93"
   },
   "E": {
     "Name": "Win11Debloat",
