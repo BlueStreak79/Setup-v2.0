@@ -402,6 +402,11 @@ function Write-Status {
     # Shows a line now and remembers the important ones (ok / warning / error), so the menu can
     # show them again after it redraws. That way nothing has to wait for a key press.
     param([string]$Message, [string]$Kind = 'Info')
+    if ($script:GuiQueue) {                       # window is open: show it in the ACTIVITY log instead of the console
+        $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = $Kind; Message = $Message })
+        Write-Log ('{0}: {1}' -f $Kind, $Message)
+        return
+    }
     Write-StatusLine $Message $Kind
     Write-Log ('{0}: {1}' -f $Kind, $Message)
     if (@('Good', 'Warn', 'Bad') -contains $Kind) {
@@ -911,6 +916,27 @@ function Start-Menu {
     }
 }
 
+function Start-GuiMenu {
+    # Loads Gui.ps1 and opens the window. Returns $true if the window was shown, $false to use the text menu.
+    if ($env:BLUESETUP_NOGUI) { return $false }                      # set $env:BLUESETUP_NOGUI = '1' to force the text menu
+    try {
+        $text = $null
+        $local = @(Get-LocalFilePaths 'Gui.ps1') | Select-Object -First 1      # a Gui.ps1 next to Run.ps1 wins (handy for testing)
+        if ($local) { $text = [IO.File]::ReadAllText($local, [Text.Encoding]::UTF8) }
+        if (-not $text) {
+            $text = Get-RemoteText -Urls @((Expand-Vars '{Base}/Gui.ps1')) -Retries 2
+            if ($text) { Save-Cache 'Gui.ps1' $text } else { $text = Read-Cache 'Gui.ps1' }
+        }
+        if (-not $text) { Write-Log 'Gui.ps1 not available - using the text menu.' 'WARN'; return $false }
+        $text = $text.TrimStart([char]0xFEFF)
+        . ([scriptblock]::Create($text))                             # dot-source: its functions land in this script's scope
+        return [bool](Show-GuiMenu)
+    } catch {
+        Write-Log ('Window could not start: ' + $_.Exception.Message) 'ERROR'
+        return $false
+    }
+}
+
 function Start-Dashboard {
     $ProgressPreference = 'SilentlyContinue'      # the progress bar makes downloads many times slower in PowerShell 5.1
     Enable-Tls
@@ -933,17 +959,20 @@ function Start-Dashboard {
     Import-AllTools
 
     try {
-        # Optional hands-free start:  $env:BLUESETUP_RUN = 'F'; irm <link> | iex   (or "AutoRun" in config.json)
-        $auto = [string]$env:BLUESETUP_RUN
-        if (-not $auto) { $auto = [string]$script:Config.AutoRun }
-        $auto = $auto.Trim().ToUpper()
-        if ($auto -and $script:Catalog.Contains($auto) -and (Get-ToolType $script:Catalog[$auto]) -ne 'menu') {
-            [void](Invoke-ToolByKey -Key $auto)
+        if (-not (Start-GuiMenu)) {
+            # Text menu (used when the window is switched off or cannot open).
+            # Optional hands-free start:  $env:BLUESETUP_RUN = 'F'; irm <link> | iex   (or "AutoRun" in config.json)
+            $auto = [string]$env:BLUESETUP_RUN
+            if (-not $auto) { $auto = [string]$script:Config.AutoRun }
+            $auto = $auto.Trim().ToUpper()
+            if ($auto -and $script:Catalog.Contains($auto) -and (Get-ToolType $script:Catalog[$auto]) -ne 'menu') {
+                [void](Invoke-ToolByKey -Key $auto)
+            }
+            Start-Menu
+            Write-Host ''
+            Write-Themed '  Goodbye!' 'Good'
+            Start-Sleep -Milliseconds 600
         }
-        Start-Menu
-        Write-Host ''
-        Write-Themed '  Goodbye!' 'Good'
-        Start-Sleep -Milliseconds 600
     }
     finally {
         Restore-Console
