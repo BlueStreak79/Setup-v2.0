@@ -27,6 +27,7 @@
 # ============================================================================
 $script:ConfigUrl = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/config.json'
 $script:SelfUrl   = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/Run.ps1'   # used to reopen this menu as administrator
+$script:RequireAdmin = $true                                                              # reopen as administrator first (set $env:BLUESETUP_NOADMIN = '1' to skip)
 $script:AppFolder = Join-Path $env:ProgramData 'BlueSetup'                              # cache, logs, your private tools.local.json
 
 # Built-in fallbacks: used only when config.json cannot be loaded (offline and nothing cached).
@@ -36,7 +37,6 @@ $script:Defaults = [pscustomobject]@{
     Theme           = 'Aurora'
     Background      = 'Black'          # console background; 'Default' leaves your console alone
     Ascii           = $false           # $true = plain + - | borders (for odd fonts)
-    RequireAdmin    = $true            # reopen the menu as administrator first
     VerifyHashes    = $true            # check Sha256 pins before running anything
     ConfirmUnpinned = $false           # $true = ask y/N before running a tool that has no Sha256
     AutoRun         = ''               # a menu key to run automatically at start, for example 'F' (or set $env:BLUESETUP_RUN first)
@@ -142,6 +142,18 @@ function Get-LocalFilePaths {
 # ============================================================================
 # 3. DOWNLOADING, CACHE, JSON
 # ============================================================================
+function Test-PermanentFailure {
+    # True for "not found / forbidden" style answers, where a retry would only waste time.
+    param($ErrorRecord)
+    try {
+        if ($ErrorRecord.Exception.Response) {
+            $status = [int]$ErrorRecord.Exception.Response.StatusCode
+            return ($status -ge 400 -and $status -lt 500 -and $status -ne 408 -and $status -ne 429)
+        }
+    } catch { }
+    return $false
+}
+
 function Get-RemoteText {
     # Tries each URL in order, each one up to $Retries times. Returns the text, or $null.
     param([string[]]$Urls, [int]$Retries = 3)
@@ -154,6 +166,7 @@ function Get-RemoteText {
                 return ([string]$text).TrimStart([char]0xFEFF)
             } catch {
                 Write-Log ('Download failed ({0}/{1}) {2} : {3}' -f $try, $Retries, $url, $_.Exception.Message) 'WARN'
+                if (Test-PermanentFailure $_) { break }              # 404, 403 ...: retrying cannot help, go to the next link
                 if ($try -lt $Retries) { Start-Sleep -Seconds $try }
             }
         }
@@ -278,6 +291,7 @@ function Get-NearestConsoleColor {
 function Enable-VirtualTerminal {
     # Switches the console into "understands colour codes" mode. Returns $true if that worked.
     if ($Host.Name -ne 'ConsoleHost') { return $false }
+    if ($env:WT_SESSION) { return $true }                         # Windows Terminal: colours already work
     try {
         if (-not ('BlueNative.Con' -as [type])) {
             Add-Type -Namespace BlueNative -Name Con -MemberDefinition @'
@@ -509,6 +523,51 @@ function Confirm-FileHash {
     return $true
 }
 
+function Get-ToolDest {
+    # Where a tool's download is saved inside this run's temp folder.
+    param($Tool, [string]$Type)
+    $ext = $Type
+    if ($Type -eq 'web') { $ext = 'ps1' }
+    $safeName = ([string]$Tool.Name) -replace '[^A-Za-z0-9._-]', '_'
+    return (Join-Path $script:WorkDir ('{0}.{1}' -f $safeName, $ext))
+}
+
+function Start-Prefetch {
+    # Downloads the files of several tools at the same time (instead of one after another).
+    # Best effort only: anything that fails here is simply downloaded again, with retries, when its turn comes.
+    param([string[]]$Keys)
+    $jobs = New-Object Collections.Generic.List[object]
+    foreach ($k in $Keys) {
+        try {
+            $tool = $script:Catalog[$k]
+            if (-not $tool) { continue }
+            $type = Get-ToolType $tool
+            if (@('exe', 'ps1', 'cmd', 'web') -notcontains $type) { continue }
+            if (Get-Prop $tool 'Path') { continue }
+            $dest = Get-ToolDest $tool $type
+            if (Test-Path -LiteralPath $dest) { continue }
+            $url = Expand-Vars ([string]@(Get-Prop $tool 'Url')[0])
+            $client = New-Object Net.WebClient
+            $jobs.Add(@{ Client = $client; Task = $client.DownloadFileTaskAsync($url, $dest); Dest = $dest })
+        } catch { Write-Log ('Prefetch could not start for {0} : {1}' -f $k, $_.Exception.Message) 'WARN' }
+    }
+    if ($jobs.Count -lt 2) {                                       # one file gains nothing from this
+        foreach ($j in $jobs) { try { $j.Task.Wait(180000) | Out-Null } catch { } }
+    } else {
+        Write-Status ('Downloading {0} files at the same time...' -f $jobs.Count) 'Dim'
+        try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($jobs | ForEach-Object { $_.Task }), 180000) }
+        catch { Write-Log ('Prefetch: ' + $_.Exception.Message) 'WARN' }
+    }
+    foreach ($j in $jobs) {
+        if ($j.Task.Status -ne 'RanToCompletion') {
+            try { $j.Client.CancelAsync() } catch { }                   # stop a download that is still running
+            Start-Sleep -Milliseconds 300
+            Remove-Item -LiteralPath $j.Dest -Force -ErrorAction SilentlyContinue
+        }
+        try { $j.Client.Dispose() } catch { }
+    }
+}
+
 function Get-ToolFile {
     # Gives back the path of a file that is ready to run (downloaded and checked), or $null.
     param($Tool, [string]$Type)
@@ -525,15 +584,19 @@ function Get-ToolFile {
     }
 
     # A file to download: try every link, a few times each.
-    $ext = $Type
-    if ($Type -eq 'web') { $ext = 'ps1' }
-    $safeName = $name -replace '[^A-Za-z0-9._-]', '_'
-    $dest = Join-Path $script:WorkDir ('{0}.{1}' -f $safeName, $ext)
+    $dest = Get-ToolDest $Tool $Type
     $urls = @(@(Get-Prop $Tool 'Url') | ForEach-Object { Expand-Vars ([string]$_) })
+
+    # Already downloaded earlier in this run (pre-download, or the same tool started twice)? Check it and use it.
+    if ((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Length -gt 0)) {
+        if (Confirm-FileHash $dest $sha) { return $dest }
+        Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    }
 
     foreach ($url in $urls) {
         for ($try = 1; $try -le 3; $try++) {
             Write-Status ('Downloading {0} (attempt {1}/3)...' -f $name, $try) 'Info'
+            $permanent = $false
             try {
                 Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
                 if ((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Length -gt 0)) {
@@ -544,7 +607,9 @@ function Get-ToolFile {
                 Write-Log ('Empty download from ' + $url) 'WARN'
             } catch {
                 Write-Log ('Download failed ({0}/3) {1} : {2}' -f $try, $url, $_.Exception.Message) 'WARN'
+                $permanent = Test-PermanentFailure $_
             }
+            if ($permanent) { break }                              # not found / forbidden: next link, no waiting
             if ($try -lt 3) { Start-Sleep -Seconds (2 * $try) }
         }
         if ($urls.Count -gt 1) { Write-Status 'That link did not work - trying the next one.' 'Warn' }
@@ -611,6 +676,7 @@ function Invoke-ToolByKey {
                 if ($keys.Count -gt 1) { Write-Status ('Starting {0} tools at the same time...' -f $keys.Count) 'Dim' }
 
                 $running = New-Object Collections.Generic.List[object]
+                Start-Prefetch -Keys $keys
                 foreach ($k in $keys) {
                     $ok = Invoke-ToolByKey -Key $k -Depth ($Depth + 1) -InGroup $true
                     if (-not $ok) { $problems++ }
@@ -848,22 +914,19 @@ function Start-Menu {
 function Start-Dashboard {
     $ProgressPreference = 'SilentlyContinue'      # the progress bar makes downloads many times slower in PowerShell 5.1
     Enable-Tls
+
+    # Run as administrator once, before anything else, so every tool started from here is already elevated
+    # (one UAC prompt, not one per tool) and nothing is downloaded twice.
+    if ($script:RequireAdmin -and -not $env:BLUESETUP_NOADMIN -and -not (Test-IsAdmin)) {
+        Write-Host 'Opening an administrator window...'
+        if (Request-Admin) { return }
+        Write-Host 'Administrator rights were not granted - continuing without them. Some tools may ask again.' -ForegroundColor Yellow
+    }
+
     Initialize-AppFolder
     Write-Log '--- dashboard started ---'
-
     $script:Config = Get-Config
     Set-Vars
-
-    # Run as administrator once, so every tool started from here is already elevated (one UAC prompt, not one per tool).
-    if ($script:Config.RequireAdmin -and -not (Test-IsAdmin)) {
-        Write-Host 'Opening an administrator window...'
-        if (Request-Admin) {
-            try { Remove-Item -LiteralPath $script:WorkDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
-            return
-        }
-        Write-Host 'Administrator rights were not granted - continuing without them. Some tools may ask again.' -ForegroundColor Yellow
-        Start-Sleep -Seconds 2
-    }
 
     Initialize-Theme
     Initialize-Console

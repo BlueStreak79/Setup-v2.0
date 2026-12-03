@@ -6,7 +6,6 @@
   "_themes": "Pick one name from Themes below: Aurora, Sunset, Ocean, Cyberpunk, Mono. Or copy one and make your own.",
   "Background": "Black",
   "Ascii": false,
-  "RequireAdmin": true,
   "VerifyHashes": true,
   "ConfirmUnpinned": false,
   "_autorun": "Optional: a menu key to run automatically when the menu opens, for example \"F\" for the one-click setup. Leave empty for none.",
