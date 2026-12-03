@@ -1,43 +1,52 @@
-# Blue's Setup
+# Blue's Setup (v2.0)
 
-Start it on a freshly installed Windows 10 or 11 (any PowerShell window):
+Open PowerShell on a freshly installed Windows 10 or 11 and run (point your short link at the Run.ps1 link below):
 
-    irm bit.ly/akashology | iex
+    irm https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/Run.ps1 | iex
 
-Nothing is kept on the PC: every file is downloaded to a temp folder, used, and deleted when you close the menu.
+Nothing stays on the PC: every file goes to a temp folder, runs from there, and is deleted when you close the menu.
+The menu asks for nothing except the key you type. No "press ENTER" screens: results are shown under the banner.
+
+## Menu
+
+    F  One-click setup   Ninite + Microsoft 365 + silent debloat + settings + OEM activation, all at once
+    1  Setup             Winget, Ninite, Settings (all / choose), Activate Windows (OEM key)
+    2  Office            365, 2024, 2021, 2019, 2016, 2013
+    3  Tweaks            Win11Debloat, Chris Titus utility
+    4  Diagnostics       LCDtest, Camera, AquaKeyTest, MemTest64, BatteryInfoView, OemKey, ShowKeyPlus, lusrmgr
+    I  System information
+
+Type a key and press ENTER. Several at once: `365,24`. Inside a sub-menu `0` goes back; in the main menu `0` exits; `R` reloads the lists.
 
 ## Files in the repo root
 
 | File | What it is |
 |---|---|
-| Run.ps1 | the menu and engine - rarely edited |
-| config.json | title, theme, link variables, list of tool lists |
+| Run.ps1 | menu and engine - rarely edited |
+| config.json | title, theme, link variables, list of tool lists, AutoRun |
 | tools.json | the menu: one entry per tool |
-| extra.json | YOUR entries (same format as tools.json), loaded after tools.json |
+| extra.json | YOUR entries, loaded after tools.json (same key = yours wins) |
 | Winget.ps1, Settings.ps1, SystemInfo.ps1, OemActivate.ps1 | the scripts |
-| Ninite.exe, 365.exe, 24.exe and the diagnostic .exe files | the programs |
+| the .exe files | Ninite, Office installers, diagnostic tools |
 | Update-ToolHashes.ps1 | run on your PC after changing any file listed in tools.json |
 | .gitattributes | keeps file bytes unchanged so the hash pins stay valid |
 
-## One-click setup (key F)
-
-Starts Ninite, the Office 365 installer, a silent debloat, the Windows settings and the OEM-key activation **at the same time**.
-The order is defined in tools.json under `F` -> `Items`:
-
-- `[["C","H","Y2","Y1","K"]]` = one step, all five start together.
-- `[["C","H","Y2"],["X1"]]` = start three together, and start `X1` only after all three have finished (for example a step that needs an app Ninite installs).
-
-To add your own entries: put them in `extra.json` and copy the `F` entry there with your keys added. The later file wins.
-
-## OEM key activation (key K)
-
-Reads the Windows key stored in the BIOS/UEFI, installs it and activates through Microsoft. Already activated: it stops. No key in the BIOS: a pop-up says **NO OEM KEY FOUND - activate manually**. Other problems (key for a different edition, no internet) also show a pop-up with the reason.
-
 ## Everyday jobs
 
+- **Change what the one-click setup does:** copy the `F` entry into extra.json and edit `Items`.
+  `[["C","365","Y2","Y1","K"]]` = one step, all five start together. `[["C","365"],["MY1"]]` = `MY1` starts only after both finished.
+- **Add a tool to a sub-menu:** add the tool to extra.json, then copy the sub-menu entry (for example `1`) into extra.json and add the new key to its `Items`.
+- **Start something automatically:** `"AutoRun": "F"` in config.json, or per launch:
+  `$env:BLUESETUP_RUN = 'F'; irm <Run.ps1 link> | iex`
 - **Colours:** `"Theme"` in config.json - Aurora, Sunset, Ocean, Cyberpunk, Mono.
-- **Moved files or a new repo:** change `Vars` in config.json; every link follows.
+- **Moved the repo:** change `Vars` in config.json (and the two links at the top of Run.ps1).
 - **Backup link:** make a `Url` a list: `["main link", "backup link"]`.
-- **Another tool list:** add its link to `Catalogs` in config.json.
+- **Only for one Windows version:** add `"MinBuild": 22000` (Windows 11 only) or `"MaxBuild": 19045` (Windows 10 only) to an entry.
 - **Changed a file:** run Update-ToolHashes.ps1, upload the file and tools.json together.
-- **Debloat choices:** the silent one-click debloat uses `-RunDefaults -Silent` (entry `Y2`). Change its `Args` to any Win11Debloat parameters.
+
+## Notes
+
+- Tools with a `*` in the menu have no hash pinned (Office 2013/2016/2019/2021 until you pin them, and the two web tools whose authors change them).
+  Put those .exe files in the folder next to Update-ToolHashes.ps1 and run it once to pin them.
+- Debloat in the one-click setup runs Win11Debloat with `-RunDefaults -Silent`; change entry `Y2`'s `Args` for something milder.
+- Logs: `C:\ProgramData\BlueSetup\logs`.

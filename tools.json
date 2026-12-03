@@ -1,82 +1,173 @@
 {
-  "_help": "One entry per menu item. Fields: Name, Desc, Group, Type (exe, ps1, cmd, web, group), Url (one link, or a list of backup links) or Path, Args, Sha256, Hidden (no console window), Show (false = not in the menu, but a group can still run it), Enabled. A group's Items are steps run in order; a step written as a list, like [\"A\",\"B\"], starts those tools at the same time and the next step waits for them. Links can use {Base}, {Scripts}, {Apps} from config.json. Keys 0 and R are reserved. Run Update-ToolHashes.ps1 after changing any file that has a Sha256.",
+  "_help": "One entry per menu item. Fields: Name, Desc, Group, Type (exe, ps1, cmd, web, group, menu), Url (one link or a list of backup links) or Path, Args, Sha256, Hidden (no console window), Show (false = not in the menu, but a group can run it), Enabled, MinBuild / MaxBuild (Windows build range), KeepOpen. A menu's Items are the keys shown inside it. A group's Items are steps run in order; a step written as a list, like [\"A\",\"B\"], starts those tools together. Links can use {Base}, {Scripts}, {Apps} from config.json. Keys 0 and R are reserved. Run Update-ToolHashes.ps1 after changing any file that has a Sha256.",
   "F": {
     "Name": "One-click setup",
     "Group": "Quick start",
-    "Desc": "Ninite, Office, debloat, settings, OEM activation - all at once",
+    "Desc": "Ninite, Office, debloat, OEM key",
     "Type": "group",
     "Items": [
       [
         "C",
-        "H",
+        "365",
         "Y2",
         "Y1",
         "K"
       ]
     ]
   },
+  "1": {
+    "Name": "Setup",
+    "Group": "Categories",
+    "Desc": "Winget, apps, settings, activation",
+    "Type": "menu",
+    "Items": [
+      "A",
+      "C",
+      "B",
+      "D",
+      "K"
+    ]
+  },
+  "2": {
+    "Name": "Office",
+    "Group": "Categories",
+    "Desc": "Microsoft 365 and older versions",
+    "Type": "menu",
+    "Items": [
+      "365",
+      "24",
+      "21",
+      "19",
+      "16",
+      "13"
+    ]
+  },
+  "3": {
+    "Name": "Tweaks",
+    "Group": "Categories",
+    "Desc": "Debloat and Windows utilities",
+    "Type": "menu",
+    "Items": [
+      "E",
+      "G"
+    ]
+  },
+  "4": {
+    "Name": "Diagnostics",
+    "Group": "Categories",
+    "Desc": "Hardware test tools",
+    "Type": "menu",
+    "Items": [
+      "D1",
+      "D2",
+      "D3",
+      "D4",
+      "D5",
+      "D6",
+      "D7",
+      "D8"
+    ]
+  },
+  "I": {
+    "Name": "System information",
+    "Group": "Info",
+    "Desc": "Model, serial, specs, copy",
+    "Type": "ps1",
+    "Url": "{Scripts}/SystemInfo.ps1",
+    "Hidden": true,
+    "Sha256": "492ac420e2654425374d0d1a92d0e28016c877ef75c111f07c11dd0b0a84e2f2"
+  },
   "A": {
     "Name": "Winget",
-    "Group": "Setup",
-    "Desc": "Install or repair winget (Windows 10 1809+ and 11)",
+    "Group": "Install and update",
+    "Desc": "Install or repair winget",
     "Type": "ps1",
     "Url": "{Scripts}/Winget.ps1",
     "Sha256": "e0648e4bbd23ee6d98a8f555252ef292f4744a05e36caac6406e9fcaf53d7fef"
   },
+  "C": {
+    "Name": "Ninite apps",
+    "Group": "Install and update",
+    "Desc": "Your Ninite app bundle",
+    "Type": "exe",
+    "Url": "{Apps}/Ninite.exe",
+    "Sha256": "fec2b190ab5b41bca83d614d436213b248a15d16ad5f4e19c670780ea45465a8"
+  },
   "B": {
-    "Name": "Windows settings: apply all",
-    "Group": "Setup",
-    "Desc": "Theme, taskbar, Explorer, clock, time zone",
+    "Name": "Settings: apply all",
+    "Group": "Windows",
+    "Desc": "Theme, taskbar, Explorer, clock",
     "Type": "ps1",
     "Url": "{Scripts}/Settings.ps1",
     "Args": "-All",
     "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b"
   },
-  "C": {
-    "Name": "Ninite apps",
-    "Group": "Setup",
-    "Desc": "Installs your Ninite app bundle",
-    "Type": "exe",
-    "Url": "{Apps}/Ninite.exe",
-    "Sha256": "fec2b190ab5b41bca83d614d436213b248a15d16ad5f4e19c670780ea45465a8"
-  },
   "D": {
-    "Name": "Windows settings: choose",
-    "Group": "Setup",
-    "Desc": "Menu to pick individual settings",
+    "Name": "Settings: choose",
+    "Group": "Windows",
+    "Desc": "Pick individual settings",
     "Type": "ps1",
     "Url": "{Scripts}/Settings.ps1",
+    "KeepOpen": true,
     "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b"
   },
-  "H": {
-    "Name": "Office 365 installer",
-    "Group": "Setup",
-    "Desc": "Starts your Office 365 setup",
-    "Type": "exe",
-    "Url": "{Apps}/365.exe",
-    "Sha256": "be1259aa53e801ec8d210b9f6d291e1390eefa393c737c2353112750f8aeffd1"
-  },
-  "J": {
-    "Name": "Office 2024 installer",
-    "Group": "Setup",
-    "Desc": "Starts your Office 2024 setup",
-    "Type": "exe",
-    "Url": "{Apps}/24.exe",
-    "Sha256": "71e2a4d29f9072741d4c8174dd67fd85672497ce3644536f0b71de5a022f26e5"
-  },
   "K": {
-    "Name": "Activate Windows (OEM key)",
-    "Group": "Setup",
-    "Desc": "Uses the key in the BIOS; pop-up if none",
+    "Name": "Activate Windows (OEM)",
+    "Group": "Windows",
+    "Desc": "Key from BIOS; pop-up if none",
     "Type": "ps1",
     "Url": "{Scripts}/OemActivate.ps1",
     "Hidden": true,
     "Sha256": "88bd07807170bfa9faf8c4923c8d7a416e5be54dc57059ca9ab6d8e0e56b3bfd"
   },
+  "365": {
+    "Name": "Microsoft 365",
+    "Group": "Current versions",
+    "Desc": "Starts the Microsoft 365 installer",
+    "Type": "exe",
+    "Url": "{Apps}/365.exe",
+    "Sha256": "be1259aa53e801ec8d210b9f6d291e1390eefa393c737c2353112750f8aeffd1"
+  },
+  "24": {
+    "Name": "Office 2024",
+    "Group": "Current versions",
+    "Desc": "Starts the Office 2024 installer",
+    "Type": "exe",
+    "Url": "{Apps}/24.exe",
+    "Sha256": "71e2a4d29f9072741d4c8174dd67fd85672497ce3644536f0b71de5a022f26e5"
+  },
+  "21": {
+    "Name": "Office 2021",
+    "Group": "Current versions",
+    "Desc": "Starts the Office 2021 installer",
+    "Type": "exe",
+    "Url": "{Apps}/21.exe"
+  },
+  "19": {
+    "Name": "Office 2019",
+    "Group": "Older versions",
+    "Desc": "Starts the Office 2019 installer",
+    "Type": "exe",
+    "Url": "{Apps}/19.exe"
+  },
+  "16": {
+    "Name": "Office 2016",
+    "Group": "Older versions",
+    "Desc": "Starts the Office 2016 installer",
+    "Type": "exe",
+    "Url": "{Apps}/16.exe"
+  },
+  "13": {
+    "Name": "Office 2013",
+    "Group": "Older versions",
+    "Desc": "Starts the Office 2013 installer",
+    "Type": "exe",
+    "Url": "{Apps}/13.exe"
+  },
   "E": {
     "Name": "Win11Debloat",
     "Group": "Tweaks",
-    "Desc": "Remove preinstalled apps, privacy tweaks (opens its window)",
+    "Desc": "Opens its window (Win 10 + 11)",
     "Type": "web",
     "Url": [
       "https://debloat.raphi.re/",
@@ -86,14 +177,78 @@
   "G": {
     "Name": "Chris Titus utility",
     "Group": "Tweaks",
-    "Desc": "WinUtil: installs, tweaks, fixes, updates",
+    "Desc": "WinUtil: installs and tweaks",
     "Type": "web",
     "Url": "https://christitus.com/win"
   },
+  "D1": {
+    "Name": "LCDtest",
+    "Group": "Hardware tests",
+    "Desc": "Screen colours, dead pixels",
+    "Type": "exe",
+    "Url": "{Apps}/LCDtest.exe",
+    "Sha256": "e13614440ce62553c27acb1b6b4099a1d8fb59031a9ef77c3c3cc42af0c4c084"
+  },
+  "D2": {
+    "Name": "Camera",
+    "Group": "Hardware tests",
+    "Desc": "Webcam test",
+    "Type": "exe",
+    "Url": "{Apps}/Camera.exe",
+    "Sha256": "c1984aefaca42b0d727f95fa31d2d9db5123bd211888cf07faa0ade203d9d3e3"
+  },
+  "D3": {
+    "Name": "AquaKeyTest",
+    "Group": "Hardware tests",
+    "Desc": "Keyboard tester",
+    "Type": "exe",
+    "Url": "{Apps}/AquaKeyTest.exe",
+    "Sha256": "18fb0569c364d39564d14242769896407e80be8588260ed6e955026298077acd"
+  },
+  "D4": {
+    "Name": "MemTest64",
+    "Group": "Hardware tests",
+    "Desc": "RAM stress test",
+    "Type": "exe",
+    "Url": "{Apps}/MemTest64.exe",
+    "Sha256": "e0e3e405f90a44fedef0ccc0b428c65e753d39df7963c3c23fe3ae77d36971f9"
+  },
+  "D5": {
+    "Name": "BatteryInfoView",
+    "Group": "Information",
+    "Desc": "Battery health and details",
+    "Type": "exe",
+    "Url": "{Apps}/BatteryInfoView.exe",
+    "Sha256": "cadd8c7dbf3a52880128352e6a1c2ea875df847582240e3f40a15fdd18a7cdfd"
+  },
+  "D6": {
+    "Name": "OemKey",
+    "Group": "Information",
+    "Desc": "Key stored in the BIOS",
+    "Type": "exe",
+    "Url": "{Apps}/OemKey.exe",
+    "Sha256": "290bec729f5dd21229736e12790e276f62554b1fae4989b9544e627878612463"
+  },
+  "D7": {
+    "Name": "ShowKeyPlus",
+    "Group": "Information",
+    "Desc": "Installed Windows key, edition",
+    "Type": "exe",
+    "Url": "{Apps}/ShowKeyPlus.exe",
+    "Sha256": "5c79be402e002592d747877826a4bc95cef666e1ddc1177d3c7d3a97b9db87bf"
+  },
+  "D8": {
+    "Name": "lusrmgr",
+    "Group": "Information",
+    "Desc": "Local users and groups",
+    "Type": "exe",
+    "Url": "{Apps}/lusrmgr.exe",
+    "Sha256": "976d1b08533bd9b2352f631a6c5ff074e675457e773e4d4c185f28308df26b79"
+  },
   "Y1": {
-    "Name": "Windows settings (quiet)",
+    "Name": "Settings (quiet)",
     "Group": "Helpers",
-    "Desc": "Same as apply all, without restarting Explorer",
+    "Desc": "Apply all, no Explorer restart",
     "Type": "ps1",
     "Url": "{Scripts}/Settings.ps1",
     "Args": "-All -NoElevate -NoRestartExplorer",
@@ -101,9 +256,9 @@
     "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b"
   },
   "Y2": {
-    "Name": "Win11Debloat (default, silent)",
+    "Name": "Win11Debloat (silent)",
     "Group": "Helpers",
-    "Desc": "Default debloat with no questions asked",
+    "Desc": "Defaults, no questions",
     "Type": "web",
     "Url": [
       "https://debloat.raphi.re/",
@@ -111,78 +266,5 @@
     ],
     "Args": "-RunDefaults -Silent",
     "Show": false
-  },
-  "1": {
-    "Name": "AquaKeyTest",
-    "Group": "Diagnostics",
-    "Desc": "Keyboard tester",
-    "Type": "exe",
-    "Url": "{Apps}/AquaKeyTest.exe",
-    "Sha256": "18fb0569c364d39564d14242769896407e80be8588260ed6e955026298077acd"
-  },
-  "2": {
-    "Name": "LCDtest",
-    "Group": "Diagnostics",
-    "Desc": "Screen colours and dead pixels",
-    "Type": "exe",
-    "Url": "{Apps}/LCDtest.exe",
-    "Sha256": "e13614440ce62553c27acb1b6b4099a1d8fb59031a9ef77c3c3cc42af0c4c084"
-  },
-  "3": {
-    "Name": "Camera",
-    "Group": "Diagnostics",
-    "Desc": "Webcam test",
-    "Type": "exe",
-    "Url": "{Apps}/Camera.exe",
-    "Sha256": "c1984aefaca42b0d727f95fa31d2d9db5123bd211888cf07faa0ade203d9d3e3"
-  },
-  "4": {
-    "Name": "BatteryInfoView",
-    "Group": "Diagnostics",
-    "Desc": "Battery health and details",
-    "Type": "exe",
-    "Url": "{Apps}/BatteryInfoView.exe",
-    "Sha256": "cadd8c7dbf3a52880128352e6a1c2ea875df847582240e3f40a15fdd18a7cdfd"
-  },
-  "5": {
-    "Name": "MemTest64",
-    "Group": "Diagnostics",
-    "Desc": "RAM stress test",
-    "Type": "exe",
-    "Url": "{Apps}/MemTest64.exe",
-    "Sha256": "e0e3e405f90a44fedef0ccc0b428c65e753d39df7963c3c23fe3ae77d36971f9"
-  },
-  "6": {
-    "Name": "lusrmgr",
-    "Group": "Diagnostics",
-    "Desc": "Local users and groups",
-    "Type": "exe",
-    "Url": "{Apps}/lusrmgr.exe",
-    "Sha256": "976d1b08533bd9b2352f631a6c5ff074e675457e773e4d4c185f28308df26b79"
-  },
-  "7": {
-    "Name": "OemKey",
-    "Group": "Diagnostics",
-    "Desc": "Key stored in the BIOS",
-    "Type": "exe",
-    "Url": "{Apps}/OemKey.exe",
-    "Sha256": "290bec729f5dd21229736e12790e276f62554b1fae4989b9544e627878612463"
-  },
-  "8": {
-    "Name": "ShowKeyPlus",
-    "Group": "Diagnostics",
-    "Desc": "Installed Windows key and edition",
-    "Type": "exe",
-    "Url": "{Apps}/ShowKeyPlus.exe",
-    "Sha256": "5c79be402e002592d747877826a4bc95cef666e1ddc1177d3c7d3a97b9db87bf"
-  },
-  "I": {
-    "Name": "System information",
-    "Group": "Info",
-    "Desc": "Model, serial, specs - with copy buttons",
-    "Type": "ps1",
-    "Url": "{Scripts}/SystemInfo.ps1",
-    "Hidden": true,
-    "Sha256": "492ac420e2654425374d0d1a92d0e28016c877ef75c111f07c11dd0b0a84e2f2"
   }
 }

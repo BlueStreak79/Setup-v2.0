@@ -46,7 +46,7 @@ foreach ($entry in $catalog.PSObject.Properties) {
     if ($tool -isnot [pscustomobject]) { continue }
 
     $type = ([string]$tool.Type).ToLower()
-    if ($type -eq 'group' -or $type -eq 'web') { continue }
+    if ($type -eq 'group' -or $type -eq 'menu' -or $type -eq 'web') { continue }
 
     # Work out which file this entry points to (by its file name).
     $source = [string]@($tool.Url)[0]

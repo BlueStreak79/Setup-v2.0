@@ -39,6 +39,7 @@ $script:Defaults = [pscustomobject]@{
     RequireAdmin    = $true            # reopen the menu as administrator first
     VerifyHashes    = $true            # check Sha256 pins before running anything
     ConfirmUnpinned = $false           # $true = ask y/N before running a tool that has no Sha256
+    AutoRun         = ''               # a menu key to run automatically at start, for example 'F' (or set $env:BLUESETUP_RUN first)
     Vars            = [pscustomobject]@{ Base = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main'; Scripts = '{Base}'; Apps = '{Base}' }
     Catalogs        = @('{Base}/tools.json')
 }
@@ -53,6 +54,7 @@ $script:BuiltInTheme = [pscustomobject]@{
 # 2. SMALL HELPERS
 # ============================================================================
 $script:Esc = [string][char]27
+$script:Notes = New-Object Collections.Generic.List[object]   # recent results shown under the banner
 
 function Write-Log {
     # Quiet log file only. What the person sees is printed by Write-Status.
@@ -81,6 +83,10 @@ function Test-IsAdmin {
 function Enable-Tls {
     # Older Windows 10 builds default to TLS 1.0, which GitHub refuses.
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+}
+
+function Get-OsBuild {
+    return [int][Environment]::OSVersion.Version.Build      # 19041-19045 = Windows 10, 22000 or higher = Windows 11
 }
 
 function Get-OsLabel {
@@ -362,8 +368,8 @@ function Get-GradientText {
     return $sb.ToString()
 }
 
-function Write-Status {
-    # One line of feedback:  [ ok ]  [ !! ]  [ xx ]  [ .. ]
+function Write-StatusLine {
+    # Prints one line of feedback:  [ ok ]  [ !! ]  [ xx ]  [ .. ]
     param([string]$Message, [string]$Kind = 'Info')
     $tag = '[ .. ]'; $role = 'Accent'; $textRole = 'Text'
     switch ($Kind) {
@@ -376,7 +382,18 @@ function Write-Status {
     Write-Themed $tag $role -NoNewline
     Write-Host ' ' -NoNewline
     Write-Themed $Message $textRole
+}
+
+function Write-Status {
+    # Shows a line now and remembers the important ones (ok / warning / error), so the menu can
+    # show them again after it redraws. That way nothing has to wait for a key press.
+    param([string]$Message, [string]$Kind = 'Info')
+    Write-StatusLine $Message $Kind
     Write-Log ('{0}: {1}' -f $Kind, $Message)
+    if (@('Good', 'Warn', 'Bad') -contains $Kind) {
+        $script:Notes.Add(@{ Message = $Message; Kind = $Kind })
+        while ($script:Notes.Count -gt 12) { $script:Notes.RemoveAt(0) }
+    }
 }
 
 # ============================================================================
@@ -399,8 +416,8 @@ function Test-ToolEntry {
     if ((Get-Prop $Entry 'Enabled' $true) -eq $false) { return $false }
     if (-not (Get-Prop $Entry 'Name')) { Write-Log ('Entry {0} has no Name - skipped.' -f $Key) 'WARN'; return $false }
     $type = Get-ToolType $Entry
-    if ($type -eq 'group') {
-        if (-not (Get-Prop $Entry 'Items')) { Write-Log ('Group {0} has no Items - skipped.' -f $Key) 'WARN'; return $false }
+    if ($type -eq 'group' -or $type -eq 'menu') {
+        if (-not (Get-Prop $Entry 'Items')) { Write-Log ('Entry {0} ({1}) has no Items - skipped.' -f $Key, $type) 'WARN'; return $false }
         return $true
     }
     if (@('exe', 'ps1', 'cmd', 'web') -notcontains $type) { Write-Log ('Entry {0}: unknown Type "{1}" - skipped.' -f $Key, $type) 'WARN'; return $false }
@@ -417,6 +434,12 @@ function Add-ToolsFromObject {
         $key = $p.Name.Trim().ToUpper()
         if (@('0', 'R') -contains $key) { Write-Log ('Key {0} is reserved - skipped.' -f $key) 'WARN'; continue }
         if (-not (Test-ToolEntry $p.Value $key)) { continue }
+        $minBuild = [int](Get-Prop $p.Value 'MinBuild' 0)               # e.g. 22000 = Windows 11 only
+        $maxBuild = [int](Get-Prop $p.Value 'MaxBuild' 0)
+        $build = Get-OsBuild
+        if (($minBuild -gt 0 -and $build -lt $minBuild) -or ($maxBuild -gt 0 -and $build -gt $maxBuild)) {
+            Write-Log ('Entry {0} hidden: not for Windows build {1}.' -f $key, $build); continue
+        }
         Add-Member -InputObject $p.Value -NotePropertyName Origin -NotePropertyValue $Origin -Force
         $script:Catalog[$key] = $p.Value                                # same key again = later file wins
         $added++
@@ -530,11 +553,13 @@ function Get-ToolFile {
 }
 
 function New-RunnerScript {
-    # A tiny wrapper script so PowerShell tools run in their own window, errors are shown,
-    # and the window waits for ENTER before it closes.
-    param([string]$Target, [string]$Mode, [string]$ToolArgs, [bool]$Pause)
+    # A tiny wrapper script so PowerShell tools run in their own window and report their exit code.
+    # The window closes by itself. If something failed it stays open 20 seconds so the error can be read
+    # (no key press needed). KeepOpen = $true waits for ENTER instead (for tools you want to read).
+    param([string]$Target, [string]$Mode, [string]$ToolArgs, [bool]$KeepOpen, [bool]$Hidden)
     $t = $Target.Replace("'", "''")
     $lines = New-Object Collections.Generic.List[string]
+    $lines.Add('$failed = $false')
     $lines.Add('try {')
     if ($Mode -eq 'web') {
         # "web" tools are scripts made to be run straight from a link, so they run as a script block.
@@ -544,12 +569,14 @@ function New-RunnerScript {
         $lines.Add("    & '$t' $ToolArgs")
     }
     $lines.Add('} catch {')
-    $lines.Add("    Write-Host ('Error: ' + `$_.Exception.Message) -ForegroundColor Red")
+    $lines.Add("    `$failed = `$true; Write-Host ('Error: ' + `$_.Exception.Message) -ForegroundColor Red")
     $lines.Add('}')
     $lines.Add('$exitCode = 0; if ($null -ne $LASTEXITCODE) { $exitCode = $LASTEXITCODE }')
-    if ($Pause) {
+    if ($KeepOpen -and -not $Hidden) {
         $lines.Add("Write-Host ''")
         $lines.Add("Read-Host 'Finished - press ENTER to close' | Out-Null")
+    } elseif (-not $Hidden) {
+        $lines.Add("if (`$failed -or `$exitCode -ne 0) { Write-Host ''; Write-Host 'Something went wrong - this window closes in 20 seconds.' -ForegroundColor Yellow; Start-Sleep -Seconds 20 }")
     }
     $lines.Add('exit $exitCode')
 
@@ -570,6 +597,7 @@ function Invoke-ToolByKey {
 
     $name = [string]$tool.Name
     $type = Get-ToolType $tool
+    if ($type -eq 'menu') { Write-Status ('{0} is a sub-menu - open it from the menu, it cannot be part of a group.' -f $name) 'Warn'; return $false }
     Write-Host ''
     Write-Status $name 'Info'
 
@@ -614,7 +642,7 @@ function Invoke-ToolByKey {
 
         $toolArgs = [string](Get-Prop $tool 'Args' '')
         $hidden   = [bool](Get-Prop $tool 'Hidden' $false)         # true = no console window (for tools with their own window)
-        $pause    = [bool](Get-Prop $tool 'Pause' $true)
+        $keepOpen = [bool](Get-Prop $tool 'KeepOpen' $false)         # true = the window waits for ENTER when finished
         $style    = 'Normal'
         if ($hidden) { $style = 'Hidden' }
 
@@ -623,7 +651,7 @@ function Invoke-ToolByKey {
             $sp.FilePath = $file
             if ($toolArgs) { $sp.ArgumentList = $toolArgs }
         } else {
-            $runner = New-RunnerScript -Target $file -Mode $type -ToolArgs $toolArgs -Pause ($pause -and -not $Wait -and -not $hidden -and -not $InGroup)
+            $runner = New-RunnerScript -Target $file -Mode $type -ToolArgs $toolArgs -KeepOpen ($keepOpen -and -not $InGroup) -Hidden $hidden
             $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
             if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
             $sp.FilePath = $psExe
@@ -664,6 +692,7 @@ function Request-Admin {
         $argText = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
     } else {
         $cmd = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm '{0}' | iex" -f $script:SelfUrl
+        if ($env:BLUESETUP_RUN -match '^[A-Za-z0-9]{1,6}$') { $cmd = ("`$env:BLUESETUP_RUN = '{0}'; " -f $env:BLUESETUP_RUN) + $cmd }
         $argText = '-NoProfile -ExecutionPolicy Bypass -Command "{0}"' -f $cmd
     }
     try {
@@ -709,6 +738,8 @@ function Write-Banner {
 }
 
 function Show-Dashboard {
+    # Draws the main menu, or the sub-menu of the entry named by -MenuKey.
+    param([string]$MenuKey = '')
     if ($script:UseVT) { [void](Enable-VirtualTerminal) }       # some hosts reset it between prompts
     Clear-Host
     Write-Banner
@@ -717,14 +748,35 @@ function Show-Dashboard {
     if ($script:LocalCount -gt 0) { $state += ('  |  {0} local' -f $script:LocalCount) }
     Write-Themed ('  {0} tools  |  {1}  |  theme: {2}' -f $script:Catalog.Count, $state, $script:Config.Theme) 'Dim'
 
+    if ($script:Notes.Count -gt 0) {
+        Write-Host ''
+        foreach ($n in $script:Notes) { Write-StatusLine $n.Message $n.Kind }
+    }
+
     if ($script:Catalog.Count -eq 0) {
         Write-Host ''
         Write-Themed '  No tools were loaded. Check the internet connection, then press R to try again.' 'Warn'
     }
 
+    # Which entries belong on this screen? A sub-menu lists its own Items; the main menu lists everything
+    # except entries that live inside some sub-menu.
+    if ($MenuKey) {
+        $keysToShow = @(@($script:Catalog[$MenuKey].Items) | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $script:Catalog.Contains($_) })
+        Write-Host ''
+        Write-Themed ('  ' + [string]$script:Catalog[$MenuKey].Name) 'Accent'
+    } else {
+        $inSubMenu = @{}
+        foreach ($k in $script:Catalog.Keys) {
+            if ((Get-ToolType $script:Catalog[$k]) -eq 'menu') {
+                foreach ($child in @($script:Catalog[$k].Items)) { $inSubMenu[([string]$child).Trim().ToUpper()] = $true }
+            }
+        }
+        $keysToShow = @($script:Catalog.Keys | Where-Object { -not $inSubMenu.ContainsKey($_) })
+    }
+
     # Group the entries, keeping the order they appear in the files.
     $groups = [ordered]@{}
-    foreach ($key in $script:Catalog.Keys) {
+    foreach ($key in $keysToShow) {
         if ((Get-Prop $script:Catalog[$key] 'Show' $true) -eq $false) { continue }     # hidden helper entries
         $g = [string](Get-Prop $script:Catalog[$key] 'Group' 'Tools')
         if (-not $groups.Contains($g)) { $groups[$g] = New-Object Collections.Generic.List[string] }
@@ -735,28 +787,62 @@ function Show-Dashboard {
     $anyUnpinned = $false
     foreach ($g in $groups.Keys) {
         Write-Host ''
-        Write-Themed ('  ' + $g.ToUpper()) 'Group'
+        if (-not ($MenuKey -and $groups.Count -eq 1)) { Write-Themed ('  ' + $g.ToUpper()) 'Group' }   # a sub-menu with one group needs no heading
         foreach ($key in $groups[$g]) {
             $t = $script:Catalog[$key]
             $mark = ' '
-            if ($script:Config.VerifyHashes -and (Get-ToolType $t) -ne 'group' -and -not (Get-Prop $t 'Sha256')) { $mark = '*'; $anyUnpinned = $true }
+            $kind = Get-ToolType $t
+            if ($script:Config.VerifyHashes -and $kind -ne 'group' -and $kind -ne 'menu' -and -not (Get-Prop $t 'Sha256')) { $mark = '*'; $anyUnpinned = $true }
+            $label = [string]$t.Name
+            if ($kind -eq 'menu') { $label += ' >' }                       # a sub-menu opens another screen
             $desc = [string](Get-Prop $t 'Desc' '')
             if ($t.Origin -eq 'local') { $desc = ('(local) ' + $desc).Trim() }
 
             Write-Host '  ' -NoNewline
             Write-Themed $mark 'Warn' -NoNewline
             Write-Themed (Format-Cell ('[{0}]' -f $key) 5) 'Accent' -NoNewline
-            Write-Themed (Format-Cell ([string]$t.Name) 22) 'Text' -NoNewline
+            Write-Themed (Format-Cell $label 22) 'Text' -NoNewline
             if ($descWidth -gt 8) { Write-Themed (Format-Cell $desc $descWidth).TrimEnd() 'Dim' -NoNewline }
             Write-Host ''
         }
     }
 
     Write-Host ''
-    Write-Themed '  [R] Reload lists    [0] Exit' 'Group'
+    if ($MenuKey) { Write-Themed '  [R] Reload lists    [0] Back' 'Group' }
+    else          { Write-Themed '  [R] Reload lists    [0] Exit' 'Group' }
     if ($anyUnpinned) { Write-Themed '  * runs without a hash check (no Sha256 pinned)' 'Dim' }
     Write-Themed '  Type a key, or several separated by commas (example: A,B,1)' 'Dim'
     Write-Host ''
+}
+
+function Start-Menu {
+    # One menu screen: the main menu, or a sub-menu (-MenuKey) that the person can leave with 0.
+    param([string]$MenuKey = '', [int]$Depth = 0)
+    while ($true) {
+        Show-Dashboard -MenuKey $MenuKey
+        Write-Themed '  > ' 'Accent' -NoNewline
+        $raw = Read-Host
+        if ($null -eq $raw) { return }
+        $raw = $raw.Trim()
+        if ($raw -eq '')  { continue }
+        $script:Notes.Clear()                                         # new command: forget the previous results
+        if ($raw -eq '0') { return }                                  # main menu: exit - sub-menu: back
+        if ($raw -ieq 'R') {
+            Import-AllTools
+            if ($MenuKey -and -not $script:Catalog.Contains($MenuKey)) { return }
+            continue
+        }
+
+        $keys = @($raw -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_.ToUpper() })
+        foreach ($k in $keys) {
+            $entry = $script:Catalog[$k]
+            if ($entry -and (Get-ToolType $entry) -eq 'menu') {
+                if ($Depth -lt 4) { Start-Menu -MenuKey $k -Depth ($Depth + 1) }
+                continue
+            }
+            [void](Invoke-ToolByKey -Key $k)
+        }
+    }
 }
 
 function Start-Dashboard {
@@ -784,23 +870,14 @@ function Start-Dashboard {
     Import-AllTools
 
     try {
-        while ($true) {
-            Show-Dashboard
-            Write-Themed '  > ' 'Accent' -NoNewline
-            $raw = Read-Host
-            if ($null -eq $raw) { break }
-            $raw = $raw.Trim()
-            if ($raw -eq '')  { continue }
-            if ($raw -eq '0') { break }
-            if ($raw -ieq 'R') { Import-AllTools; continue }
-
-            $keys = @($raw -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_.ToUpper() })
-            foreach ($k in $keys) { [void](Invoke-ToolByKey -Key $k) }
-
-            Write-Host ''
-            Write-Themed '  Press ENTER to return to the menu...' 'Dim'
-            [void](Read-Host)
+        # Optional hands-free start:  $env:BLUESETUP_RUN = 'F'; irm <link> | iex   (or "AutoRun" in config.json)
+        $auto = [string]$env:BLUESETUP_RUN
+        if (-not $auto) { $auto = [string]$script:Config.AutoRun }
+        $auto = $auto.Trim().ToUpper()
+        if ($auto -and $script:Catalog.Contains($auto) -and (Get-ToolType $script:Catalog[$auto]) -ne 'menu') {
+            [void](Invoke-ToolByKey -Key $auto)
         }
+        Start-Menu
         Write-Host ''
         Write-Themed '  Goodbye!' 'Good'
         Start-Sleep -Milliseconds 600

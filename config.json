@@ -9,9 +9,11 @@
   "RequireAdmin": true,
   "VerifyHashes": true,
   "ConfirmUnpinned": false,
+  "_autorun": "Optional: a menu key to run automatically when the menu opens, for example \"F\" for the one-click setup. Leave empty for none.",
+  "AutoRun": "",
   "_vars": "Links in tools.json use these as {Base}, {Scripts}, {Apps}. Moving files? Change the value here, once.",
   "Vars": {
-    "Base": "https://github.com/akaashology/Setup/raw/refs/heads/main",
+    "Base": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main",
     "Scripts": "{Base}",
     "Apps": "{Base}"
   },
