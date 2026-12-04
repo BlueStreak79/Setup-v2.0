@@ -82,7 +82,7 @@ function script:New-GuiPool {
     # A pool of background PowerShell sessions that know the engine functions from Run.ps1.
     $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     $engine = @('Write-Log', 'Get-Prop', 'Expand-Vars', 'Test-PermanentFailure', 'Get-ToolType', 'Get-ToolDest',
-                'Start-Prefetch', 'Confirm-FileHash', 'Get-ToolFile', 'New-RunnerScript', 'Invoke-ToolByKey', 'Write-Status')
+                'Start-Prefetch', 'Confirm-FileHash', 'Get-ToolFile', 'New-RunnerScript', 'Invoke-ToolByKey', 'Write-Status', 'Add-CacheBuster')
     foreach ($name in $engine) {
         $cmd = Get-Command -Name $name -CommandType Function -ErrorAction Stop
         $entry = New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry -ArgumentList $name, $cmd.Definition
@@ -650,6 +650,7 @@ function script:Show-GuiMenu {
     }
     catch {
         Write-Log ('Window error: ' + $_.Exception.Message) 'ERROR'
+        $script:GuiFallbackReason = $_.Exception.Message
         if ($shown) { return $true }          # it was open and the person used it - do not open the text menu on top
         Set-ConsoleVisible $true
         return $false

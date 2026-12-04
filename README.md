@@ -7,7 +7,15 @@ Open PowerShell on a freshly installed Windows 10 or 11 and run (point your shor
 Nothing stays on the PC: every file goes to a temp folder, runs from there, and is deleted when you close the menu.
 The menu asks for nothing except the key you type. No "press ENTER" screens: results are shown under the banner.
 
-## Menu
+## The window
+
+By default a window opens (`"Ui": "gui"` in config.json). Left: the one-click button, the categories and quick actions.
+Right: the tools of the chosen category as cards numbered 1, 2, 3 ... in order - click one or press its number key.
+Top right: the coloured dots change the theme instantly. Bottom: an activity log. Tools run in the background, so the window never freezes.
+If the window cannot open for any reason, the text menu starts instead. Force the text menu with `"Ui": "console"` or `$env:BLUESETUP_CONSOLE = '1'`.
+
+## The text menu
+
 
     F  One-click setup   Ninite + Microsoft 365 + silent debloat + settings + OEM activation, all at once
     1  Setup             Winget, Ninite, Settings (all / choose), Activate Windows (OEM key)
@@ -16,13 +24,14 @@ The menu asks for nothing except the key you type. No "press ENTER" screens: res
     4  Diagnostics       LCDtest, Camera, AquaKeyTest, MemTest64, BatteryInfoView, OemKey, ShowKeyPlus, lusrmgr
     I  System information
 
-Type a key and press ENTER. Several at once: `365,24`. Inside a sub-menu `0` goes back; in the main menu `0` exits; `R` reloads the lists.
+Type a key and press ENTER. Inside a sub-menu the entries are numbered 1, 2, 3 ... - type the number (several at once: `1,3`). `0` goes back (or exits from the main menu), `R` reloads the lists, `T` switches to the next theme.
 
 ## Files in the repo root
 
 | File | What it is |
 |---|---|
-| Run.ps1 | menu and engine - rarely edited |
+| Run.ps1 | the engine (downloads, checks, runs) and the text menu - rarely edited |
+| Gui.ps1 | the window version of the menu (theme dots, numbered cards, activity log) |
 | config.json | title, theme, link variables, list of tool lists, AutoRun |
 | tools.json | the menu: one entry per tool |
 | extra.json | YOUR entries, loaded after tools.json (same key = yours wins) |
@@ -46,7 +55,8 @@ Type a key and press ENTER. Several at once: `365,24`. Inside a sub-menu `0` goe
 
 ## Notes
 
-- Tools with a `*` in the menu have no hash pinned (Office 2013/2016/2019/2021 until you pin them, and the two web tools whose authors change them).
+- Tools with a `*` in the menu have no hash pinned (the two web tools (Win11Debloat and Chris Titus), whose authors change them).
   Put those .exe files in the folder next to Update-ToolHashes.ps1 and run it once to pin them.
 - Debloat in the one-click setup runs Win11Debloat with `-RunDefaults -Silent`; change entry `Y2`'s `Args` for something milder.
+- If the menu feels slow: the first start on a new PC compiles PowerShell helpers and Windows Defender scans every download once. Later steps are quicker.
 - Logs: `C:\ProgramData\BlueSetup\logs`.

@@ -11,6 +11,8 @@
   "Ascii": false,
   "VerifyHashes": true,
   "ConfirmUnpinned": false,
+  "_cachebust": "GitHub keeps raw files cached for minutes. true = add a changing ?cb= number to GitHub links so the newest uploaded files are always used.",
+  "CacheBust": true,
   "_autorun": "Optional: a menu key to run automatically when the menu opens, for example \"F\" for the one-click setup. Leave empty for none.",
   "AutoRun": "",
   "_vars": "Links in tools.json use these as {Base}, {Scripts}, {Apps}. Moving files? Change the value here, once.",

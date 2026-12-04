@@ -41,6 +41,7 @@ $script:Defaults = [pscustomobject]@{
     ConfirmUnpinned = $false           # $true = ask y/N before running a tool that has no Sha256
     Ui              = 'gui'            # 'gui' = window (falls back to the console menu if it cannot open), 'console' = text menu
     GuiUrl          = '{Base}/Gui.ps1' # the window version of the menu
+    CacheBust       = $true            # add a changing ?cb= number to GitHub links so you always get the newest uploaded file
     AutoRun         = ''               # a menu key to run automatically at start, for example 'F' (or set $env:BLUESETUP_RUN first)
     Vars            = [pscustomobject]@{ Base = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main'; Scripts = '{Base}'; Apps = '{Base}' }
     Catalogs        = @('{Base}/tools.json')
@@ -156,13 +157,23 @@ function Test-PermanentFailure {
     return $false
 }
 
+function Add-CacheBuster {
+    # GitHub serves raw files from a cache that can be minutes old. A changing ?cb= number makes every request fresh.
+    param([string]$Url)
+    $cfg = $script:Config
+    if (-not $cfg) { $cfg = $script:Defaults }
+    if ($cfg.CacheBust -eq $false) { return $Url }
+    if ($Url -notmatch '^https://(github\.com|raw\.githubusercontent\.com)/' -or $Url.Contains('?')) { return $Url }
+    return ($Url + '?cb=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+}
+
 function Get-RemoteText {
     # Tries each URL in order, each one up to $Retries times. Returns the text, or $null.
     param([string[]]$Urls, [int]$Retries = 3)
     foreach ($url in $Urls) {
         for ($try = 1; $try -le $Retries; $try++) {
             try {
-                $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
+                $r = Invoke-WebRequest -Uri (Add-CacheBuster $url) -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
                 $text = $r.Content
                 if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }
                 return ([string]$text).TrimStart([char]0xFEFF)
@@ -552,7 +563,7 @@ function Start-Prefetch {
             if (Get-Prop $tool 'Path') { continue }
             $dest = Get-ToolDest $tool $type
             if (Test-Path -LiteralPath $dest) { continue }
-            $url = Expand-Vars ([string]@(Get-Prop $tool 'Url')[0])
+            $url = Add-CacheBuster (Expand-Vars ([string]@(Get-Prop $tool 'Url')[0]))
             $client = New-Object Net.WebClient
             $jobs.Add(@{ Client = $client; Task = $client.DownloadFileTaskAsync($url, $dest); Dest = $dest })
         } catch { Write-Log ('Prefetch could not start for {0} : {1}' -f $k, $_.Exception.Message) 'WARN' }
@@ -604,7 +615,7 @@ function Get-ToolFile {
             Write-Status ('Downloading {0} (attempt {1}/3)...' -f $name, $try) 'Info'
             $permanent = $false
             try {
-                Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
+                Invoke-WebRequest -Uri (Add-CacheBuster $url) -OutFile $dest -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
                 if ((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Length -gt 0)) {
                     if (Confirm-FileHash $dest $sha) { return $dest }
                     Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
@@ -947,15 +958,19 @@ function Start-Menu {
 
 function Start-GuiIfPossible {
     # Loads Gui.ps1 (the window version of the menu) and shows it. Returns $true when the window was shown and closed.
-    # $false means "could not open it" - the console menu is used instead, so a problem here never blocks you.
+    # $false means "could not open it" - the console menu is used instead, and the reason is shown there.
+    $script:GuiFallbackReason = ''
     try {
-        if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') { Write-Log 'Window skipped: not an STA thread.' 'WARN'; return $false }
+        if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') { $script:GuiFallbackReason = 'PowerShell is not running in single-thread (STA) mode'; return $false }
         $text = Get-RemoteText -Urls @(Expand-Vars ([string]$script:Config.GuiUrl)) -Retries 2
         if ($text) { Save-Cache 'Gui.ps1' $text } else { $text = Read-Cache 'Gui.ps1' }
-        if (-not $text) { Write-Log 'Window skipped: Gui.ps1 not available.' 'WARN'; return $false }
+        if (-not $text) { $script:GuiFallbackReason = ('Gui.ps1 could not be downloaded from ' + (Expand-Vars ([string]$script:Config.GuiUrl))); return $false }
         . ([scriptblock]::Create($text))
-        return [bool](Show-GuiMenu)
+        $opened = [bool](Show-GuiMenu)
+        if (-not $opened -and -not $script:GuiFallbackReason) { $script:GuiFallbackReason = 'the window could not be built (see the log)' }
+        return $opened
     } catch {
+        $script:GuiFallbackReason = $_.Exception.Message
         Write-Log ('Window failed: ' + $_.Exception.Message) 'ERROR'
         return $false
     }
@@ -987,6 +1002,7 @@ function Start-Dashboard {
 
         Initialize-Theme
         Initialize-Console
+        if ($script:GuiFallbackReason) { Write-Status ('Window did not open - text menu used. Reason: ' + $script:GuiFallbackReason) 'Warn' }
 
         # Optional hands-free start:  $env:BLUESETUP_RUN = 'F'; irm <link> | iex   (or "AutoRun" in config.json)
         $auto = [string]$env:BLUESETUP_RUN

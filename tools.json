@@ -18,7 +18,7 @@
   "1": {
     "Name": "Setup",
     "Group": "Categories",
-    "Desc": "Winget, apps, settings, activation",
+    "Desc": "Winget, apps, settings, OEM",
     "Type": "menu",
     "Items": [
       "A",
