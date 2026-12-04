@@ -65,8 +65,14 @@ function script:Set-GuiTheme {
         Accent = $c['Accent']; Group = $c['Group']; Text = $c['Text']; Dim = $c['Dim']
         Good = $c['Good']; Warn = $c['Warn']; Bad = $c['Bad']; Border = $c['Border']
     }
-    foreach ($key in $colors.Keys) { $script:GuiWindow.Resources[$key] = New-GuiBrush $colors[$key] }
-    $script:GuiWindow.Resources['Grad'] = New-GuiGradient $c['GradientFrom'] $c['GradientTo']
+    # .PSObject.BaseObject hands WPF the plain brush. Without it PowerShell stores a wrapped copy in the
+    # resource dictionary and WPF rejects it ("'#FF090411' is not a valid value for property 'Background'").
+    foreach ($key in $colors.Keys) {
+        $brush = New-GuiBrush $colors[$key]
+        $script:GuiWindow.Resources[$key] = $brush.PSObject.BaseObject
+    }
+    $gradient = New-GuiGradient $c['GradientFrom'] $c['GradientTo']
+    $script:GuiWindow.Resources['Grad'] = $gradient.PSObject.BaseObject
 
     foreach ($chip in $script:GuiChips) {
         if ($chip.Tag -eq $Name) { $chip.BorderBrush = $script:GuiWindow.Resources['Text'] }
