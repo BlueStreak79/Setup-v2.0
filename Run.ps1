@@ -688,7 +688,10 @@ function Invoke-ToolByKey {
         # ---- a step written as a list ["A","B"] starts all its tools together. -------------------
         if ($type -eq 'group') {
             $problems = 0
-            foreach ($stage in @($tool.Items)) {
+            $steps = @($tool.Items)
+            $stepNumber = 0
+            foreach ($stage in $steps) {
+                $stepNumber++
                 $keys = @($stage | ForEach-Object { ([string]$_).Trim().ToUpper() })
                 if ($keys.Count -gt 1) { Write-Status ('Starting {0} tools at the same time...' -f $keys.Count) 'Dim' }
 
@@ -700,8 +703,15 @@ function Invoke-ToolByKey {
                     elseif ($script:LastStart) { $running.Add($script:LastStart) }
                 }
 
-                # The next step only begins when every tool of this step has finished.
+                # The last step is only started, not waited for: its tools keep running on their own (an installer
+                # that waits for a click must not keep the whole menu busy). Earlier steps are waited for, because the
+                # next step may depend on them.
+                if ($stepNumber -ge $steps.Count) {
+                    if ($running.Count -gt 0) { Write-Status ('{0} tool(s) started - they continue on their own.' -f $running.Count) 'Good' }
+                    continue
+                }
                 foreach ($job in $running) {
+                    Write-Status ('Waiting for {0} to finish...' -f $job.Name) 'Dim'
                     try { $job.Process.WaitForExit() } catch { }
                     $code = $null
                     try { $code = $job.Process.ExitCode } catch { }
@@ -714,8 +724,8 @@ function Invoke-ToolByKey {
                 }
             }
             $script:LastStart = $null
-            if ($problems -eq 0) { Write-Status ('{0}: every step finished.' -f $name) 'Good' }
-            else { Write-Status ('{0}: finished, but {1} step(s) had problems (see above).' -f $name, $problems) 'Warn' }
+            if ($problems -eq 0) { Write-Status ('{0}: done.' -f $name) 'Good' }
+            else { Write-Status ('{0}: done, but {1} step(s) had problems (see above).' -f $name, $problems) 'Warn' }
             return ($problems -eq 0)
         }
 

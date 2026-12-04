@@ -134,7 +134,14 @@ function script:Start-GuiAction {
 
 function script:Update-GuiBusy {
     $bar = $script:GuiWindow.FindName('BusyBar')
-    if ($script:GuiJobs.Count -gt 0) { $bar.Visibility = 'Visible' } else { $bar.Visibility = 'Hidden' }
+    $label = $script:GuiWindow.FindName('ActivityLabel')
+    if ($script:GuiJobs.Count -gt 0) {
+        $bar.Visibility = 'Visible'
+        $label.Text = ('ACTIVITY  -  {0} running' -f $script:GuiJobs.Count)
+    } else {
+        $bar.Visibility = 'Hidden'
+        $label.Text = 'ACTIVITY'
+    }
 }
 
 function script:Add-GuiLogLine {
@@ -557,7 +564,7 @@ $script:GuiXaml = @'
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
           <ProgressBar x:Name="BusyBar" DockPanel.Dock="Right" Width="150" Height="6" IsIndeterminate="True" Visibility="Hidden"
                        Foreground="{DynamicResource Accent}" Background="{DynamicResource Card}" BorderThickness="0"/>
-          <TextBlock Text="ACTIVITY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}"/>
+          <TextBlock x:Name="ActivityLabel" Text="ACTIVITY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}"/>
         </DockPanel>
         <ScrollViewer x:Name="LogScroll" VerticalScrollBarVisibility="Auto">
           <StackPanel x:Name="LogPanel"/>
