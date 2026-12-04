@@ -39,6 +39,8 @@ $script:Defaults = [pscustomobject]@{
     Ascii           = $false           # $true = plain + - | borders (for odd fonts)
     VerifyHashes    = $true            # check Sha256 pins before running anything
     ConfirmUnpinned = $false           # $true = ask y/N before running a tool that has no Sha256
+    Ui              = 'gui'            # 'gui' = window (falls back to the console menu if it cannot open), 'console' = text menu
+    GuiUrl          = '{Base}/Gui.ps1' # the window version of the menu
     AutoRun         = ''               # a menu key to run automatically at start, for example 'F' (or set $env:BLUESETUP_RUN first)
     Vars            = [pscustomobject]@{ Base = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main'; Scripts = '{Base}'; Apps = '{Base}' }
     Catalogs        = @('{Base}/tools.json')
@@ -402,8 +404,12 @@ function Write-Status {
     # Shows a line now and remembers the important ones (ok / warning / error), so the menu can
     # show them again after it redraws. That way nothing has to wait for a key press.
     param([string]$Message, [string]$Kind = 'Info')
-    Write-StatusLine $Message $Kind
     Write-Log ('{0}: {1}' -f $Kind, $Message)
+    if ($script:GuiQueue) {                                          # window mode: the window shows it
+        $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = $Kind; Message = $Message })
+        return
+    }
+    Write-StatusLine $Message $Kind
     if (@('Good', 'Warn', 'Bad') -contains $Kind) {
         $script:Notes.Add(@{ Message = $Message; Kind = $Kind })
         while ($script:Notes.Count -gt 12) { $script:Notes.RemoveAt(0) }
@@ -446,7 +452,7 @@ function Add-ToolsFromObject {
     foreach ($p in $Obj.PSObject.Properties) {
         if ($p.Name.StartsWith('_')) { continue }                       # "_help" style comment keys
         $key = $p.Name.Trim().ToUpper()
-        if (@('0', 'R') -contains $key) { Write-Log ('Key {0} is reserved - skipped.' -f $key) 'WARN'; continue }
+        if (@('0', 'R', 'T') -contains $key) { Write-Log ('Key {0} is reserved - skipped.' -f $key) 'WARN'; continue }
         if (-not (Test-ToolEntry $p.Value $key)) { continue }
         $minBuild = [int](Get-Prop $p.Value 'MinBuild' 0)               # e.g. 22000 = Windows 11 only
         $maxBuild = [int](Get-Prop $p.Value 'MaxBuild' 0)
@@ -515,7 +521,7 @@ function Confirm-FileHash {
     if ($Expected) { Write-Status 'Hash check is switched off in config.json.' 'Warn' }
     else           { Write-Status ('Not hash-pinned. SHA-256 of this download: {0}...' -f $actual.Substring(0, 16)) 'Warn' }
 
-    if ($script:Config.ConfirmUnpinned -and -not $Expected) {
+    if ($script:Config.ConfirmUnpinned -and -not $Expected -and -not $script:GuiQueue) {      # no questions in window mode
         $answer = ''
         try { $answer = Read-Host '  Run it anyway? (y/N)' } catch { }
         if ($answer -notmatch '^[Yy]') { Write-Status 'Skipped.' 'Warn'; return $false }
@@ -663,7 +669,7 @@ function Invoke-ToolByKey {
     $name = [string]$tool.Name
     $type = Get-ToolType $tool
     if ($type -eq 'menu') { Write-Status ('{0} is a sub-menu - open it from the menu, it cannot be part of a group.' -f $name) 'Warn'; return $false }
-    Write-Host ''
+    if (-not $script:GuiQueue) { Write-Host '' }
     Write-Status $name 'Info'
 
     try {
@@ -803,8 +809,35 @@ function Write-Banner {
     Write-Themed ($script:Box.BL + $line + $script:Box.BR) 'Border'
 }
 
+function Get-MenuLayout {
+    # Which entries belong on a screen, in display order, grouped by their "Group" heading.
+    # MenuKey '' = the main menu: every entry that is not inside a sub-menu. Otherwise: the Items of that sub-menu.
+    param([string]$MenuKey = '')
+    if ($MenuKey) {
+        $keys = @(@($script:Catalog[$MenuKey].Items) | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $script:Catalog.Contains($_) })
+    } else {
+        $inSubMenu = @{}
+        foreach ($k in $script:Catalog.Keys) {
+            if ((Get-ToolType $script:Catalog[$k]) -eq 'menu') {
+                foreach ($child in @($script:Catalog[$k].Items)) { $inSubMenu[([string]$child).Trim().ToUpper()] = $true }
+            }
+        }
+        $keys = @($script:Catalog.Keys | Where-Object { -not $inSubMenu.ContainsKey($_) })
+    }
+
+    $groups = [ordered]@{}
+    foreach ($key in $keys) {
+        if ((Get-Prop $script:Catalog[$key] 'Show' $true) -eq $false) { continue }     # hidden helper entries
+        $g = [string](Get-Prop $script:Catalog[$key] 'Group' 'Tools')
+        if (-not $groups.Contains($g)) { $groups[$g] = New-Object Collections.Generic.List[string] }
+        $groups[$g].Add($key)
+    }
+    return , $groups
+}
+
 function Show-Dashboard {
     # Draws the main menu, or the sub-menu of the entry named by -MenuKey.
+    # Inside a sub-menu the entries are numbered 1, 2, 3 ... in the order shown (the number is what you type).
     param([string]$MenuKey = '')
     if ($script:UseVT) { [void](Enable-VirtualTerminal) }       # some hosts reset it between prompts
     Clear-Host
@@ -818,37 +851,18 @@ function Show-Dashboard {
         Write-Host ''
         foreach ($n in $script:Notes) { Write-StatusLine $n.Message $n.Kind }
     }
-
     if ($script:Catalog.Count -eq 0) {
         Write-Host ''
         Write-Themed '  No tools were loaded. Check the internet connection, then press R to try again.' 'Warn'
     }
-
-    # Which entries belong on this screen? A sub-menu lists its own Items; the main menu lists everything
-    # except entries that live inside some sub-menu.
     if ($MenuKey) {
-        $keysToShow = @(@($script:Catalog[$MenuKey].Items) | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $script:Catalog.Contains($_) })
         Write-Host ''
         Write-Themed ('  ' + [string]$script:Catalog[$MenuKey].Name) 'Accent'
-    } else {
-        $inSubMenu = @{}
-        foreach ($k in $script:Catalog.Keys) {
-            if ((Get-ToolType $script:Catalog[$k]) -eq 'menu') {
-                foreach ($child in @($script:Catalog[$k].Items)) { $inSubMenu[([string]$child).Trim().ToUpper()] = $true }
-            }
-        }
-        $keysToShow = @($script:Catalog.Keys | Where-Object { -not $inSubMenu.ContainsKey($_) })
     }
 
-    # Group the entries, keeping the order they appear in the files.
-    $groups = [ordered]@{}
-    foreach ($key in $keysToShow) {
-        if ((Get-Prop $script:Catalog[$key] 'Show' $true) -eq $false) { continue }     # hidden helper entries
-        $g = [string](Get-Prop $script:Catalog[$key] 'Group' 'Tools')
-        if (-not $groups.Contains($g)) { $groups[$g] = New-Object Collections.Generic.List[string] }
-        $groups[$g].Add($key)
-    }
-
+    $groups = Get-MenuLayout -MenuKey $MenuKey
+    $script:MenuNumbers = @{}
+    $number = 0
     $descWidth = [Math]::Max(0, $script:Width - 36)
     $anyUnpinned = $false
     foreach ($g in $groups.Keys) {
@@ -856,6 +870,10 @@ function Show-Dashboard {
         if (-not ($MenuKey -and $groups.Count -eq 1)) { Write-Themed ('  ' + $g.ToUpper()) 'Group' }   # a sub-menu with one group needs no heading
         foreach ($key in $groups[$g]) {
             $t = $script:Catalog[$key]
+            $number++
+            $tag = $key
+            if ($MenuKey) { $tag = [string]$number; $script:MenuNumbers[$tag] = $key }
+
             $mark = ' '
             $kind = Get-ToolType $t
             if ($script:Config.VerifyHashes -and $kind -ne 'group' -and $kind -ne 'menu' -and -not (Get-Prop $t 'Sha256')) { $mark = '*'; $anyUnpinned = $true }
@@ -866,7 +884,7 @@ function Show-Dashboard {
 
             Write-Host '  ' -NoNewline
             Write-Themed $mark 'Warn' -NoNewline
-            Write-Themed (Format-Cell ('[{0}]' -f $key) 5) 'Accent' -NoNewline
+            Write-Themed (Format-Cell ('[{0}]' -f $tag) 5) 'Accent' -NoNewline
             Write-Themed (Format-Cell $label 22) 'Text' -NoNewline
             if ($descWidth -gt 8) { Write-Themed (Format-Cell $desc $descWidth).TrimEnd() 'Dim' -NoNewline }
             Write-Host ''
@@ -874,11 +892,24 @@ function Show-Dashboard {
     }
 
     Write-Host ''
-    if ($MenuKey) { Write-Themed '  [R] Reload lists    [0] Back' 'Group' }
-    else          { Write-Themed '  [R] Reload lists    [0] Exit' 'Group' }
+    if ($MenuKey) { Write-Themed '  [R] Reload   [T] Theme   [0] Back' 'Group' }
+    else          { Write-Themed '  [R] Reload   [T] Theme   [0] Exit' 'Group' }
     if ($anyUnpinned) { Write-Themed '  * runs without a hash check (no Sha256 pinned)' 'Dim' }
-    Write-Themed '  Type a key, or several separated by commas (example: A,B,1)' 'Dim'
+    if ($MenuKey) { Write-Themed '  Type a number, or several separated by commas (example: 1,3)' 'Dim' }
+    else          { Write-Themed '  Type a key, or several separated by commas (example: F or 1)' 'Dim' }
     Write-Host ''
+}
+
+function Switch-Theme {
+    # Console menu: [T] moves to the next theme in config.json.
+    $names = @()
+    if ($script:Config.Themes) { $names = @($script:Config.Themes.PSObject.Properties | ForEach-Object { $_.Name }) }
+    if ($names.Count -eq 0) { return }
+    $index = [Array]::IndexOf($names, [string]$script:Config.Theme)
+    $next = $names[($index + 1) % $names.Count]
+    $script:Config = Merge-Config $script:Config ([pscustomobject]@{ Theme = $next })
+    Initialize-Theme
+    Write-Status ('Theme: {0}' -f $next) 'Good'
 }
 
 function Start-Menu {
@@ -893,6 +924,7 @@ function Start-Menu {
         if ($raw -eq '')  { continue }
         $script:Notes.Clear()                                         # new command: forget the previous results
         if ($raw -eq '0') { return }                                  # main menu: exit - sub-menu: back
+        if ($raw -ieq 'T') { Switch-Theme; continue }
         if ($raw -ieq 'R') {
             Import-AllTools
             if ($MenuKey -and -not $script:Catalog.Contains($MenuKey)) { return }
@@ -900,7 +932,9 @@ function Start-Menu {
         }
 
         $keys = @($raw -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_.ToUpper() })
-        foreach ($k in $keys) {
+        foreach ($typed in $keys) {
+            $k = $typed
+            if ($MenuKey -and $script:MenuNumbers.ContainsKey($typed)) { $k = $script:MenuNumbers[$typed] }   # sub-menu: numbers
             $entry = $script:Catalog[$k]
             if ($entry -and (Get-ToolType $entry) -eq 'menu') {
                 if ($Depth -lt 4) { Start-Menu -MenuKey $k -Depth ($Depth + 1) }
@@ -908,6 +942,22 @@ function Start-Menu {
             }
             [void](Invoke-ToolByKey -Key $k)
         }
+    }
+}
+
+function Start-GuiIfPossible {
+    # Loads Gui.ps1 (the window version of the menu) and shows it. Returns $true when the window was shown and closed.
+    # $false means "could not open it" - the console menu is used instead, so a problem here never blocks you.
+    try {
+        if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') { Write-Log 'Window skipped: not an STA thread.' 'WARN'; return $false }
+        $text = Get-RemoteText -Urls @(Expand-Vars ([string]$script:Config.GuiUrl)) -Retries 2
+        if ($text) { Save-Cache 'Gui.ps1' $text } else { $text = Read-Cache 'Gui.ps1' }
+        if (-not $text) { Write-Log 'Window skipped: Gui.ps1 not available.' 'WARN'; return $false }
+        . ([scriptblock]::Create($text))
+        return [bool](Show-GuiMenu)
+    } catch {
+        Write-Log ('Window failed: ' + $_.Exception.Message) 'ERROR'
+        return $false
     }
 }
 
@@ -927,12 +977,17 @@ function Start-Dashboard {
     Write-Log '--- dashboard started ---'
     $script:Config = Get-Config
     Set-Vars
-
-    Initialize-Theme
-    Initialize-Console
     Import-AllTools
 
     try {
+        # The window version first (Ui = "gui" in config.json). BLUESETUP_CONSOLE=1 forces the text menu.
+        if (([string]$script:Config.Ui).ToLower() -ne 'console' -and -not $env:BLUESETUP_CONSOLE) {
+            if (Start-GuiIfPossible) { return }
+        }
+
+        Initialize-Theme
+        Initialize-Console
+
         # Optional hands-free start:  $env:BLUESETUP_RUN = 'F'; irm <link> | iex   (or "AutoRun" in config.json)
         $auto = [string]$env:BLUESETUP_RUN
         if (-not $auto) { $auto = [string]$script:Config.AutoRun }
