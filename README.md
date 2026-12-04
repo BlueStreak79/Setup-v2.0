@@ -11,7 +11,7 @@ The menu asks for nothing except the key you type. No "press ENTER" screens: res
 
 By default a window opens (`"Ui": "gui"` in config.json). Left: the one-click button, the categories and quick actions.
 Right: the tools of the chosen category as cards numbered 1, 2, 3 ... in order - click one or press its number key.
-Top right: the coloured dots change the theme instantly. Bottom: an activity log. Tools run in the background, so the window never freezes.
+Top right: the coloured dots change the theme instantly. Bottom: an activity log. Every click runs the tool in its own hidden PowerShell process, so the window can never freeze.
 If the window cannot open for any reason, the text menu starts instead. Force the text menu with `"Ui": "console"` or `$env:BLUESETUP_CONSOLE = '1'`.
 
 ## The text menu

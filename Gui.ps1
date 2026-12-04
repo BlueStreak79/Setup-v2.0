@@ -8,7 +8,7 @@
     Top right : colour-theme dots - click one to change the whole look live.
     Bottom    : an activity log that shows what each tool is doing.
 
-    Tools run on background threads, so the window never freezes while something downloads or installs.
+    Tools run in a separate hidden PowerShell process, so the window never freezes while something downloads or installs.
     It uses the same engine as the text menu (Invoke-ToolByKey in Run.ps1), so downloads, hash checks,
     mirrors and groups behave exactly the same. If anything stops the window from opening, Run.ps1
     simply shows the text menu instead.
@@ -89,46 +89,84 @@ function script:Set-GuiTheme {
 }
 
 # ============================================================================
-# 2. RUNNING TOOLS ON BACKGROUND THREADS
+# 2. RUNNING TOOLS IN A SEPARATE PROCESS
+#    Every click starts a hidden PowerShell process that runs the tool with the same engine as the text
+#    menu and writes its progress to a small text file. The window only reads that file, so nothing a
+#    tool does (downloads, installers, waiting for a click) can ever freeze the window.
 # ============================================================================
-function script:New-GuiPool {
-    # A pool of background PowerShell sessions that know the engine functions from Run.ps1.
-    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    $engine = @('Write-Log', 'Get-Prop', 'Expand-Vars', 'Test-PermanentFailure', 'Get-ToolType', 'Get-ToolDest',
-                'Start-Prefetch', 'Confirm-FileHash', 'Get-ToolFile', 'New-RunnerScript', 'Invoke-ToolByKey', 'Write-Status', 'Add-CacheBuster')
+function script:New-GuiWorker {
+    # Writes worker.ps1 (the engine functions + the loaded settings) into the temp folder. Returns its path.
+    $engine = @('Write-Log', 'Get-Prop', 'Expand-Vars', 'Add-CacheBuster', 'Test-PermanentFailure', 'Get-ToolType', 'Get-ToolDest',
+                'Start-Prefetch', 'Confirm-FileHash', 'Get-ToolFile', 'New-RunnerScript', 'Invoke-ToolByKey', 'Write-Status')
+    $functions = New-Object Text.StringBuilder
     foreach ($name in $engine) {
         $cmd = Get-Command -Name $name -CommandType Function -ErrorAction Stop
-        $entry = New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry -ArgumentList $name, $cmd.Definition
-        $iss.Commands.Add($entry)
+        [void]$functions.AppendLine('function ' + $name + ' {')
+        [void]$functions.AppendLine($cmd.Definition)
+        [void]$functions.AppendLine('}')
+        [void]$functions.AppendLine('')
     }
-    $shared = [ordered]@{
-        Config = $script:Config; Vars = $script:Vars; Catalog = $script:Catalog; WorkDir = $script:WorkDir
-        LogFile = $script:LogFile; CacheDir = $script:CacheDir; GuiQueue = $script:GuiQueue; ProgressPreference = 'SilentlyContinue'
-    }
-    foreach ($key in $shared.Keys) {
-        $var = New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry -ArgumentList $key, $shared[$key], ''
-        $iss.Variables.Add($var)
-    }
-    $pool = [runspacefactory]::CreateRunspacePool(1, 6, $iss, $Host)
-    $pool.ApartmentState = 'MTA'
-    $pool.Open()
 
-    # Self-test: the engine must see its shared variables inside the pool, otherwise the window cannot work.
-    $probe = [powershell]::Create()
-    $probe.RunspacePool = $pool
-    [void]$probe.AddScript("Expand-Vars '{Base}'")
-    $result = @($probe.Invoke())
-    $probe.Dispose()
-    if ($result.Count -eq 0 -or [string]$result[0] -eq '{Base}' -or -not [string]$result[0]) { throw 'The background session could not see its settings.' }
-    return $pool
+    # the loaded settings and tool list, handed to the worker as a file
+    $statePath = Join-Path $script:WorkDir 'state.xml'
+    $state = [pscustomobject]@{
+        Config = $script:Config; Vars = $script:Vars; Catalog = $script:Catalog
+        WorkDir = $script:WorkDir; LogFile = $script:LogFile; CacheDir = $script:CacheDir
+    }
+    Export-Clixml -InputObject $state -LiteralPath $statePath -Depth 10
+
+    $template = @'
+param([string]$Key, [string]$StatusFile)
+$ProgressPreference = 'SilentlyContinue'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+
+@@FUNCTIONS@@
+$state = Import-Clixml -LiteralPath '@@STATE@@'
+$script:Config   = $state.Config
+$script:Vars     = $state.Vars
+$script:Catalog  = $state.Catalog
+$script:WorkDir  = $state.WorkDir
+$script:LogFile  = $state.LogFile
+$script:CacheDir = $state.CacheDir
+
+# Write-Status looks for $script:GuiQueue: here it appends every line to the status file the window reads.
+$statusPath = $StatusFile
+$sink = {
+    param($item)
+    try { Add-Content -LiteralPath $statusPath -Value ('{0}|{1}' -f $item.Kind, $item.Message) -Encoding UTF8 } catch { }
+}.GetNewClosure()
+$script:GuiQueue = New-Object psobject
+Add-Member -InputObject $script:GuiQueue -MemberType ScriptMethod -Name Enqueue -Value $sink
+
+try {
+    if ($Key -eq 'SELFTEST') {
+        $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = ('Ready - {0} tools loaded.' -f @($script:Catalog.Keys).Count) })
+    } else {
+        [void](Invoke-ToolByKey -Key $Key)
+    }
+} catch {
+    $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Bad'; Message = ('Stopped: ' + $_.Exception.Message) })
+}
+'@
+    $text = $template.Replace('@@FUNCTIONS@@', $functions.ToString()).Replace('@@STATE@@', $statePath.Replace("'", "''"))
+    $path = Join-Path $script:WorkDir 'worker.ps1'
+    [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($true)))
+    return $path
 }
 
 function script:Start-GuiAction {
     param([string]$Key)
-    $shell = [powershell]::Create()
-    $shell.RunspacePool = $script:GuiPool
-    [void]$shell.AddCommand('Invoke-ToolByKey').AddParameter('Key', $Key)
-    $script:GuiJobs.Add(@{ Shell = $shell; Handle = $shell.BeginInvoke(); Key = $Key })
+    $statusFile = Join-Path $script:WorkDir ('status-{0}.log' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
+    $argText = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Key {1} -StatusFile "{2}"' -f $script:GuiWorker, $Key, $statusFile
+    try {
+        $process = Start-Process -FilePath $psExe -ArgumentList $argText -WindowStyle Hidden -PassThru -ErrorAction Stop
+        try { $null = $process.Handle } catch { }
+        $script:GuiJobs.Add(@{ Process = $process; Key = $Key; File = $statusFile; Read = 0 })
+    } catch {
+        Add-GuiLogLine 'Bad' ('Could not start {0}: {1}' -f $Key, $_.Exception.Message)
+    }
     Update-GuiBusy
 }
 
@@ -165,19 +203,42 @@ function script:Add-GuiLogLine {
     $script:GuiWindow.FindName('LogScroll').ScrollToEnd()
 }
 
+function script:Read-GuiJobOutput {
+    # Shows the lines a worker has added to its status file since the last look.
+    param($Job)
+    if (-not (Test-Path -LiteralPath $Job.File)) { return }
+    $text = ''
+    try {
+        $stream = [IO.File]::Open($Job.File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+        $text = $reader.ReadToEnd()
+        $reader.Dispose()
+        $stream.Dispose()
+    } catch { return }
+    $lines = @($text -split "`r?`n" | Where-Object { $_ -ne '' })
+    for ($i = $Job.Read; $i -lt $lines.Count; $i++) {
+        $split = $lines[$i].IndexOf('|')
+        if ($split -lt 1) { continue }
+        Add-GuiLogLine $lines[$i].Substring(0, $split) $lines[$i].Substring($split + 1)
+    }
+    $Job.Read = $lines.Count
+}
+
 function script:Update-GuiActivity {
     # Runs every 200 ms: shows new messages from the tools and tidies up finished ones.
-    $item = $null
-    while ($script:GuiQueue.TryDequeue([ref]$item)) { Add-GuiLogLine ([string]$item.Kind) ([string]$item.Message) }
-
-    foreach ($job in @($script:GuiJobs)) {
-        if (-not $job.Handle.IsCompleted) { continue }
-        try { [void]$job.Shell.EndInvoke($job.Handle) }
-        catch { Add-GuiLogLine 'Bad' ('Tool {0} stopped: {1}' -f $job.Key, $_.Exception.Message); Write-Log ('GUI job error: ' + $_.Exception.Message) 'ERROR' }
-        try { $job.Shell.Dispose() } catch { }
-        [void]$script:GuiJobs.Remove($job)
-    }
-    Update-GuiBusy
+    try {
+        foreach ($job in @($script:GuiJobs)) {
+            Read-GuiJobOutput $job
+            $finished = $true
+            try { $finished = $job.Process.HasExited } catch { }
+            if ($finished) {
+                Read-GuiJobOutput $job                      # the last lines written just before it ended
+                [void]$script:GuiJobs.Remove($job)
+                Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Update-GuiBusy
+    } catch { Write-Log ('Window refresh error: ' + $_.Exception.Message) 'WARN' }
 }
 
 # ============================================================================
@@ -578,12 +639,11 @@ $script:GuiXaml = @'
 function script:Show-GuiMenu {
     # Builds and shows the window. Returns $true when it was shown (and closed), $false when it could not be built.
     $shown = $false
-    $script:GuiQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
     $script:GuiJobs  = New-Object Collections.Generic.List[object]
     $script:GuiStack = New-Object Collections.Generic.Stack[string]
     $script:GuiChips = @()
     $script:GuiNav   = @{}
-    $script:GuiPool  = $null
+    $script:GuiWorker = ''
     $timer = $null
     try {
         Add-Type -AssemblyName PresentationFramework
@@ -625,8 +685,8 @@ function script:Show-GuiMenu {
         Build-GuiSidebar
         Show-GuiPage $script:GuiRoot
 
-        # background sessions for the tools (this also proves the setup works before the window is shown)
-        $script:GuiPool = New-GuiPool
+        # the worker script that tools run in (a separate hidden PowerShell process per click)
+        $script:GuiWorker = New-GuiWorker
 
         # activity log + job tidy-up
         $timer = New-Object Windows.Threading.DispatcherTimer
@@ -657,6 +717,7 @@ function script:Show-GuiMenu {
             if (-not $script:GuiFirstRender) { return }
             $script:GuiFirstRender = $false
             Set-ConsoleVisible $false
+            Start-GuiAction 'SELFTEST'
             $auto = [string]$env:BLUESETUP_RUN
             if (-not $auto) { $auto = [string]$script:Config.AutoRun }
             $auto = $auto.Trim().ToUpper()
@@ -677,7 +738,5 @@ function script:Show-GuiMenu {
     }
     finally {
         if ($timer) { try { $timer.Stop() } catch { } }
-        if ($script:GuiPool) { try { [void]$script:GuiPool.CloseAsync() } catch { } }
-        $script:GuiQueue = $null              # back to printing status lines in the console
     }
 }
