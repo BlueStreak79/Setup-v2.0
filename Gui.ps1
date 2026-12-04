@@ -17,21 +17,18 @@
 # ============================================================================
 # 1. COLOURS AND THEMES
 # ============================================================================
-function script:New-GuiBrush {
+function script:ConvertTo-GuiColor {
     param([string]$Hex)
-    $color = [Windows.Media.ColorConverter]::ConvertFromString($Hex)
-    return (New-Object Windows.Media.SolidColorBrush $color)
+    return [Windows.Media.Color][Windows.Media.ColorConverter]::ConvertFromString($Hex)
 }
 
 function script:New-GuiGradient {
     param([string]$From, [string]$To)
-    $brush = New-Object Windows.Media.LinearGradientBrush
-    $brush.StartPoint = New-Object Windows.Point 0, 0
-    $brush.EndPoint   = New-Object Windows.Point 1, 0
-    $c1 = [Windows.Media.ColorConverter]::ConvertFromString($From)
-    $c2 = [Windows.Media.ColorConverter]::ConvertFromString($To)
-    [void]$brush.GradientStops.Add((New-Object Windows.Media.GradientStop -ArgumentList $c1, 0.0))
-    [void]$brush.GradientStops.Add((New-Object Windows.Media.GradientStop -ArgumentList $c2, 1.0))
+    $brush = [Windows.Media.LinearGradientBrush]::new()
+    $brush.StartPoint = [Windows.Point]::new(0, 0)
+    $brush.EndPoint   = [Windows.Point]::new(1, 0)
+    [void]$brush.GradientStops.Add([Windows.Media.GradientStop]::new((ConvertTo-GuiColor $From), 0.0))
+    [void]$brush.GradientStops.Add([Windows.Media.GradientStop]::new((ConvertTo-GuiColor $To), 1.0))
     return $brush
 }
 
@@ -65,14 +62,24 @@ function script:Set-GuiTheme {
         Accent = $c['Accent']; Group = $c['Group']; Text = $c['Text']; Dim = $c['Dim']
         Good = $c['Good']; Warn = $c['Warn']; Bad = $c['Bad']; Border = $c['Border']
     }
-    # .PSObject.BaseObject hands WPF the plain brush. Without it PowerShell stores a wrapped copy in the
-    # resource dictionary and WPF rejects it ("'#FF090411' is not a valid value for property 'Background'").
+    # The window's colours are brushes in its resource list. Changing the Color of each existing brush
+    # re-colours everything at once and never hands WPF a new object. (If a brush ever turns out to be
+    # locked, a fresh one is put in its place instead.)
     foreach ($key in $colors.Keys) {
-        $brush = New-GuiBrush $colors[$key]
-        $script:GuiWindow.Resources[$key] = $brush.PSObject.BaseObject
+        $color = ConvertTo-GuiColor $colors[$key]
+        $existing = $script:GuiWindow.Resources[$key]
+        if ($existing -is [Windows.Media.SolidColorBrush] -and -not $existing.IsFrozen) { $existing.Color = $color }
+        else { $script:GuiWindow.Resources[$key] = [Windows.Media.SolidColorBrush]::new($color) }
     }
-    $gradient = New-GuiGradient $c['GradientFrom'] $c['GradientTo']
-    $script:GuiWindow.Resources['Grad'] = $gradient.PSObject.BaseObject
+    $fromColor = ConvertTo-GuiColor $c['GradientFrom']
+    $toColor   = ConvertTo-GuiColor $c['GradientTo']
+    $grad = $script:GuiWindow.Resources['Grad']
+    if ($grad -is [Windows.Media.LinearGradientBrush] -and -not $grad.IsFrozen -and $grad.GradientStops.Count -ge 2) {
+        $grad.GradientStops[0].Color = $fromColor
+        $grad.GradientStops[1].Color = $toColor
+    } else {
+        $script:GuiWindow.Resources['Grad'] = New-GuiGradient $c['GradientFrom'] $c['GradientTo']
+    }
 
     foreach ($chip in $script:GuiChips) {
         if ($chip.Tag -eq $Name) { $chip.BorderBrush = $script:GuiWindow.Resources['Text'] }
@@ -142,7 +149,7 @@ function script:Add-GuiLogLine {
     $line = New-Object Windows.Controls.TextBlock
     $line.Text = ('{0}  {1}' -f $tag, $Message)
     $line.TextWrapping = 'Wrap'
-    $line.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
+    $line.FontFamily = [Windows.Media.FontFamily]::new('Consolas')
     $line.FontSize = 12.5
     $line.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $role)
     $log = $script:GuiWindow.FindName('LogPanel')
@@ -656,7 +663,7 @@ function script:Show-GuiMenu {
     }
     catch {
         Write-Log ('Window error: ' + $_.Exception.Message) 'ERROR'
-        $script:GuiFallbackReason = $_.Exception.Message
+        $script:GuiFallbackReason = ('{0}  [Gui.ps1 line {1}: {2}]' -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber, ([string]$_.InvocationInfo.Line).Trim())
         if ($shown) { return $true }          # it was open and the person used it - do not open the text menu on top
         Set-ConsoleVisible $true
         return $false
