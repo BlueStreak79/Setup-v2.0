@@ -8,4 +8,29 @@
     "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/example.exe",
     "Enabled": false
   }
+{
+  "_help": "Custom entries loaded after tools.json. X1 is the Licensing & Activation submenu.",
+  "E": {
+    "Name": "Licensing & Activation",
+    "Group": "Categories",
+    "Desc": "Windows activation and WinRAR licensing",
+    "Type": "menu",
+    "Items": ["1", "2", "3"]
+  },
+  
+  "2": {
+    "Name": "Massgrave (MAS) Project",
+    "Group": "Windows Licensing",
+    "Desc": "Official project repository and documentation",
+    "Type": "ps1",
+    "Url": "https://get.activated.win"
+  },
+  
+  "3": {
+    "Name": "WinRAR License Registration",
+    "Group": "Software Licensing",
+    "Desc": "Register WinRAR using your purchased license key",
+    "Type": "ps1",
+    "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/rarreg.ps1"
+  }
 }
