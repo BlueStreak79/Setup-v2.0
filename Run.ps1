@@ -384,8 +384,21 @@ public static extern bool SetConsoleMode(System.IntPtr hConsoleHandle, uint dwMo
     } catch { return $false }
 }
 
+function Resolve-ThemeName {
+    # "Theme" in config.json can be a name ("Gold") or a number (the position in the Themes list: 1 = first).
+    param([string]$Value)
+    $names = @()
+    if ($script:Config.Themes) { $names = @($script:Config.Themes.PSObject.Properties | ForEach-Object { $_.Name }) }
+    $text = $Value.Trim()
+    if ($text -match '^\d+$') {
+        $number = [int]$text
+        if ($number -ge 1 -and $number -le $names.Count) { return [string]$names[$number - 1] }
+    }
+    return $text
+}
+
 function Initialize-Theme {
-    $name = [string]$script:Config.Theme
+    $name = Resolve-ThemeName ([string]$script:Config.Theme)
     $chosen = $null
     if ($script:Config.Themes) {
         $prop = $script:Config.Themes.PSObject.Properties[$name]
@@ -703,14 +716,28 @@ function New-RunnerScript {
     param([string]$Target, [string]$Mode, [string]$ToolArgs, [bool]$KeepOpen, [bool]$Hidden)
     $t = $Target.Replace("'", "''")
     $lines = New-Object Collections.Generic.List[string]
+    # Started from the window: copy everything the tool prints into the window's live activity too.
+    $stream = [bool]$env:BLUESETUP_STATUS
+    $pipe = ''
+    if ($stream) {
+        $lines.Add('function Send-ToolOutput {')
+        $lines.Add('    process {')
+        $lines.Add('        foreach ($row in @($_ | Out-String -Stream)) {')
+        $lines.Add('            Write-Host $row')
+        $lines.Add('            try { Add-Content -LiteralPath $env:BLUESETUP_STATUS -Value (''Out|'' + $row) -Encoding UTF8 } catch { }')
+        $lines.Add('        }')
+        $lines.Add('    }')
+        $lines.Add('}')
+        $pipe = ' *>&1 | Send-ToolOutput'
+    }
     $lines.Add('$failed = $false')
     $lines.Add('try {')
     if ($Mode -eq 'web') {
         # "web" tools are scripts made to be run straight from a link, so they run as a script block.
         $lines.Add("    `$code = [IO.File]::ReadAllText('$t', [Text.Encoding]::UTF8)")
-        $lines.Add("    & ([scriptblock]::Create(`$code)) $ToolArgs")
+        $lines.Add("    & ([scriptblock]::Create(`$code)) $ToolArgs$pipe")
     } else {
-        $lines.Add("    & '$t' $ToolArgs")
+        $lines.Add("    & '$t' $ToolArgs$pipe")
     }
     $lines.Add('} catch {')
     $lines.Add("    `$failed = `$true; Write-Host ('Error: ' + `$_.Exception.Message) -ForegroundColor Red")
@@ -755,7 +782,8 @@ function Invoke-ToolByKey {
             foreach ($stage in $steps) {
                 $stepNumber++
                 $keys = @($stage | ForEach-Object { ([string]$_).Trim().ToUpper() })
-                if ($keys.Count -gt 1) { Write-Status ('Starting {0} tools at the same time...' -f $keys.Count) 'Dim' }
+                $stepNames = @($keys | ForEach-Object { if ($script:Catalog.Contains($_)) { [string]$script:Catalog[$_].Name } else { $_ } })
+                Write-Status ('Step {0} of {1}: {2}' -f $stepNumber, $steps.Count, ($stepNames -join ', ')) 'Dim'
 
                 $running = New-Object Collections.Generic.List[object]
                 Start-Prefetch -Keys $keys
@@ -814,6 +842,7 @@ function Invoke-ToolByKey {
         }
         if ($Wait) { $sp.Wait = $true }
 
+        Write-Status ('> {0} {1}' -f [IO.Path]::GetFileName($file), $toolArgs) 'Dim'
         Write-Status ('Launching {0}...' -f $name) 'Info'
         $proc = Start-Process @sp
         if ($proc) { try { $null = $proc.Handle } catch { } }       # keeps the exit code readable after the tool ends
@@ -825,6 +854,7 @@ function Invoke-ToolByKey {
             }
         }
         if ($Wait) { Write-Status ('{0} finished.' -f $name) 'Good' }
+        elseif ($proc) { Write-Status ('{0} is running (PID {1}).' -f $name, $proc.Id) 'Good' }
         else       { Write-Status ('{0} is running.' -f $name) 'Good' }
         $script:LastStart = @{ Process = $proc; Type = $type; Name = $name }
         return $true
@@ -1006,7 +1036,7 @@ function Switch-Theme {
     $names = @()
     if ($script:Config.Themes) { $names = @($script:Config.Themes.PSObject.Properties | ForEach-Object { $_.Name }) }
     if ($names.Count -eq 0) { return }
-    $index = [Array]::IndexOf($names, [string]$script:Config.Theme)
+    $index = [Array]::IndexOf($names, (Resolve-ThemeName ([string]$script:Config.Theme)))
     $next = $names[($index + 1) % $names.Count]
     $script:Config = Merge-Config $script:Config ([pscustomobject]@{ Theme = $next })
     Initialize-Theme

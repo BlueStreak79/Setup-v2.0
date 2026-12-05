@@ -15,7 +15,9 @@ By default a window opens (`"Ui": "gui"` in config.json).
   Also **Theme** (a drop-down with 25 themes), **Reload** (picks up tools you just added to the repo) and **Text menu** (switch to the old text menu).
 - **Left:** the one-click button, the categories and quick actions. **Right:** the tools of the chosen category as cards numbered 1, 2, 3 ... (click one or press its number key).
 - **Settings with tick-boxes:** Setup > Settings: choose shows every Windows setting as a tick-box with Select all / Select none / Apply selected.
-- **Activity:** what each tool is doing. **Terminal:** type any PowerShell command and press ENTER (runs in a hidden administrator PowerShell; Up/Down = history).
+- **Live activity (right side):** the commands being started, each tool's progress and whatever the PowerShell tools print, with times. **Command box (bottom):** type any PowerShell command and press ENTER (runs as administrator in the background; Up/Down = history).
+- **One-click setup:** opens a tick-list. The defaults are pre-ticked (Ninite, Microsoft 365, silent debloat, settings, OEM activation) - press Start to run them all together, untick what you do not need, or tick extra tools from the list to add them. "Run defaults now" skips the list.
+- The window fits your screen and the right panel can be resized by dragging the thin bar next to it.
 - Every click runs the tool in its own hidden PowerShell process, so the window can never freeze.
 - If the window cannot open, the text menu starts instead and says why. Force the text menu with `"Ui": "console"` or `$env:BLUESETUP_CONSOLE = '1'`; press **W** in the text menu to open the window.
 
@@ -61,7 +63,7 @@ Type a key and press ENTER. Inside a sub-menu the entries are numbered 1, 2, 3 .
 - **Add a tool to a sub-menu:** add the tool to extra.json, then copy the sub-menu entry (for example `1`) into extra.json and add the new key to its `Items`.
 - **Start something automatically:** `"AutoRun": "F"` in config.json, or per launch:
   `$env:BLUESETUP_RUN = 'F'; irm <Run.ps1 link> | iex`
-- **Colours:** `"Theme"` in config.json - 25 themes (Aurora, Sunset, Ocean, Cyberpunk, Mono, Emerald, Crimson, Midnight, Lavender, Mint, Rose, Gold, Forest, Arctic, Volcano, Neon, Candy, Coffee, Slate, Sapphire, Amethyst, Peach, Lime, Ember, Galaxy).
+- **Default theme:** `"Theme"` in config.json - a name or a number (`"Theme": 7`); the Theme menu in the window shows each theme's number. 25 themes (Aurora, Sunset, Ocean, Cyberpunk, Mono, Emerald, Crimson, Midnight, Lavender, Mint, Rose, Gold, Forest, Arctic, Volcano, Neon, Candy, Coffee, Slate, Sapphire, Amethyst, Peach, Lime, Ember, Galaxy).
 - **Moved the repo:** change `Vars` in config.json (and the two links at the top of Run.ps1).
 - **Backup link:** make a `Url` a list: `["main link", "backup link"]`.
 - **Only for one Windows version:** add `"MinBuild": 22000` (Windows 11 only) or `"MaxBuild": 19045` (Windows 10 only) to an entry.

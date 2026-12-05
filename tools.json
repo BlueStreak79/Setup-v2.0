@@ -1,9 +1,9 @@
 {
-  "_help": "One entry per menu item. Fields: Name, Desc, Group, Type (exe, ps1, cmd, web, group, menu), Url (one link or a list of backup links) or Path, Args, Sha256, Hidden (no console window), Show (false = not in the menu, but a group can run it), Enabled, MinBuild / MaxBuild (Windows build range), KeepOpen, Menu (put this entry inside the sub-menu with that key - no need to edit the menu), Options (tick-box list shown in the window, see entry D). A menu's Items are the keys shown inside it. A group's Items are steps run in order; a step written as a list, like [\"A\",\"B\"], starts those tools together. Links can use {Base}, {Scripts}, {Apps} from config.json. Keys 0, R, T and W are reserved. Run Update-ToolHashes.ps1 after changing any file that has a Sha256.",
+  "_help": "One entry per menu item. Fields: Name, Desc, Group, Type (exe, ps1, cmd, web, group, menu), Url (one link or a list of backup links) or Path, Args, Sha256, Hidden (no console window), Show (false = not in the menu, but a group can run it), Enabled, MinBuild / MaxBuild (Windows build range), KeepOpen, Menu (put this entry inside the sub-menu with that key - no need to edit the menu), Options (tick-box list shown in the window: entry D ticks settings, entry F ticks tools - every other tool is offered as an extra unless it has \\\"Extra\\\": false). A menu's Items are the keys shown inside it. A group's Items are steps run in order; a step written as a list, like [\"A\",\"B\"], starts those tools together. Links can use {Base}, {Scripts}, {Apps} from config.json. Keys 0, R, T and W are reserved. Run Update-ToolHashes.ps1 after changing any file that has a Sha256.",
   "F": {
     "Name": "One-click setup",
     "Group": "Quick start",
-    "Desc": "Ninite, Office, debloat, OEM key",
+    "Desc": "Pick what to install, then start",
     "Type": "group",
     "Items": [
       [
@@ -13,6 +13,43 @@
         "Y1",
         "K"
       ]
+    ],
+    "Options": [
+      {
+        "Group": "Install",
+        "Name": "Ninite apps",
+        "Desc": "Your Ninite app bundle (browsers, 7-Zip, WinRAR ...)",
+        "Key": "C",
+        "Checked": true
+      },
+      {
+        "Group": "Install",
+        "Name": "Microsoft 365",
+        "Desc": "Starts the Microsoft 365 installer",
+        "Key": "365",
+        "Checked": true
+      },
+      {
+        "Group": "Windows",
+        "Name": "Silent debloat",
+        "Desc": "Win11Debloat with its default choices, no questions asked",
+        "Key": "Y2",
+        "Checked": true
+      },
+      {
+        "Group": "Windows",
+        "Name": "Windows settings",
+        "Desc": "Theme, taskbar, Explorer, clock - applies everything without restarting Explorer",
+        "Key": "Y1",
+        "Checked": true
+      },
+      {
+        "Group": "Windows",
+        "Name": "Activate Windows (OEM key)",
+        "Desc": "Uses the key stored in the BIOS; a pop-up says if there is none",
+        "Key": "K",
+        "Checked": true
+      }
     ]
   },
   "1": {
@@ -75,7 +112,8 @@
     "Type": "ps1",
     "Url": "{Scripts}/SystemInfo.ps1",
     "Hidden": true,
-    "Sha256": "a7f0cf78526a1fcf6ef05ae520dd989e9f4abdbe437d62eacafdd4b6e947738f"
+    "Sha256": "a7f0cf78526a1fcf6ef05ae520dd989e9f4abdbe437d62eacafdd4b6e947738f",
+    "Extra": false
   },
   "A": {
     "Name": "Winget",
@@ -284,7 +322,8 @@
     "Desc": "Screen colours, dead pixels",
     "Type": "exe",
     "Url": "{Apps}/LCDtest.exe",
-    "Sha256": "e13614440ce62553c27acb1b6b4099a1d8fb59031a9ef77c3c3cc42af0c4c084"
+    "Sha256": "e13614440ce62553c27acb1b6b4099a1d8fb59031a9ef77c3c3cc42af0c4c084",
+    "Extra": false
   },
   "D2": {
     "Name": "Camera",
@@ -292,7 +331,8 @@
     "Desc": "Webcam test",
     "Type": "exe",
     "Url": "{Apps}/Camera.exe",
-    "Sha256": "c1984aefaca42b0d727f95fa31d2d9db5123bd211888cf07faa0ade203d9d3e3"
+    "Sha256": "c1984aefaca42b0d727f95fa31d2d9db5123bd211888cf07faa0ade203d9d3e3",
+    "Extra": false
   },
   "D3": {
     "Name": "AquaKeyTest",
@@ -300,7 +340,8 @@
     "Desc": "Keyboard tester",
     "Type": "exe",
     "Url": "{Apps}/AquaKeyTest.exe",
-    "Sha256": "18fb0569c364d39564d14242769896407e80be8588260ed6e955026298077acd"
+    "Sha256": "18fb0569c364d39564d14242769896407e80be8588260ed6e955026298077acd",
+    "Extra": false
   },
   "D4": {
     "Name": "MemTest64",
@@ -308,7 +349,8 @@
     "Desc": "RAM stress test",
     "Type": "exe",
     "Url": "{Apps}/MemTest64.exe",
-    "Sha256": "e0e3e405f90a44fedef0ccc0b428c65e753d39df7963c3c23fe3ae77d36971f9"
+    "Sha256": "e0e3e405f90a44fedef0ccc0b428c65e753d39df7963c3c23fe3ae77d36971f9",
+    "Extra": false
   },
   "D5": {
     "Name": "BatteryInfoView",
@@ -316,7 +358,8 @@
     "Desc": "Battery health and details",
     "Type": "exe",
     "Url": "{Apps}/BatteryInfoView.exe",
-    "Sha256": "cadd8c7dbf3a52880128352e6a1c2ea875df847582240e3f40a15fdd18a7cdfd"
+    "Sha256": "cadd8c7dbf3a52880128352e6a1c2ea875df847582240e3f40a15fdd18a7cdfd",
+    "Extra": false
   },
   "D6": {
     "Name": "OemKey",
@@ -324,7 +367,8 @@
     "Desc": "Key stored in the BIOS",
     "Type": "exe",
     "Url": "{Apps}/OemKey.exe",
-    "Sha256": "290bec729f5dd21229736e12790e276f62554b1fae4989b9544e627878612463"
+    "Sha256": "290bec729f5dd21229736e12790e276f62554b1fae4989b9544e627878612463",
+    "Extra": false
   },
   "D7": {
     "Name": "ShowKeyPlus",
@@ -332,7 +376,8 @@
     "Desc": "Installed Windows key, edition",
     "Type": "exe",
     "Url": "{Apps}/ShowKeyPlus.exe",
-    "Sha256": "5c79be402e002592d747877826a4bc95cef666e1ddc1177d3c7d3a97b9db87bf"
+    "Sha256": "5c79be402e002592d747877826a4bc95cef666e1ddc1177d3c7d3a97b9db87bf",
+    "Extra": false
   },
   "D8": {
     "Name": "lusrmgr",
@@ -340,7 +385,8 @@
     "Desc": "Local users and groups",
     "Type": "exe",
     "Url": "{Apps}/lusrmgr.exe",
-    "Sha256": "976d1b08533bd9b2352f631a6c5ff074e675457e773e4d4c185f28308df26b79"
+    "Sha256": "976d1b08533bd9b2352f631a6c5ff074e675457e773e4d4c185f28308df26b79",
+    "Extra": false
   },
   "Y1": {
     "Name": "Settings (quiet)",
