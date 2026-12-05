@@ -15,10 +15,10 @@
     "Group": "Categories",
     "Desc": "Windows activation and WinRAR licensing",
     "Type": "menu",
-    "Items": ["1", "2", "3"]
+    "Items": ["1", "2"]
   },
   
-  "2": {
+  "1": {
     "Name": "Massgrave (MAS) Project",
     "Group": "Windows Licensing",
     "Desc": "Official project repository and documentation",
@@ -26,7 +26,7 @@
     "Url": "https://get.activated.win"
   },
   
-  "3": {
+  "2": {
     "Name": "WinRAR License Registration",
     "Group": "Software Licensing",
     "Desc": "Register WinRAR using your purchased license key",
