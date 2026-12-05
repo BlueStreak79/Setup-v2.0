@@ -2,7 +2,7 @@ $work = {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference    = 'SilentlyContinue'
 
-    $url      = 'https://github.com/akaashology/Setup/raw/refs/heads/main/rarreg.key'
+    $url      = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/rarreg.key'
     $destDir  = 'C:\Program Files\WinRAR'
     $destFile = Join-Path $destDir 'rarreg.key'
     $tmpFile  = Join-Path $env:TEMP 'rarreg.key'
