@@ -14,18 +14,10 @@
     powershell -STA -File .\SystemInfo.ps1
 #>
 [CmdletBinding()]
-param()
-
-# WPF windows need a single-threaded apartment (STA). powershell.exe already is; this only matters in odd hosts.
-if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA' -and $PSCommandPath) {
-    Start-Process -FilePath powershell.exe -WindowStyle Hidden `
-        -ArgumentList ('-NoProfile -STA -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath)
-    return
-}
-
-Add-Type -AssemblyName PresentationFramework
-Add-Type -AssemblyName PresentationCore
-Add-Type -AssemblyName WindowsBase
+param(
+    # Used by the main menu window: write the information to this file as JSON and exit, without opening a window.
+    [string]$JsonPath
+)
 
 # ============================================================================
 # 1. COLLECT THE INFORMATION
@@ -152,6 +144,28 @@ function Get-SystemRows {
     & $add 'Installed'     $installed
     return $rows
 }
+
+# ----------------------------------------------------------------------------
+# No-window mode: save the rows as JSON for the main menu window, then stop.
+# ----------------------------------------------------------------------------
+if ($JsonPath) {
+    try {
+        $json = ConvertTo-Json -InputObject @(Get-SystemRows) -Depth 3
+        [IO.File]::WriteAllText($JsonPath, $json, (New-Object Text.UTF8Encoding($false)))
+        exit 0
+    } catch { exit 1 }
+}
+
+# WPF windows need a single-threaded apartment (STA). powershell.exe already is; this only matters in odd hosts.
+if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA' -and $PSCommandPath) {
+    Start-Process -FilePath powershell.exe -WindowStyle Hidden `
+        -ArgumentList ('-NoProfile -STA -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath)
+    return
+}
+
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
 
 # ============================================================================
 # 2. CLIPBOARD HELPERS

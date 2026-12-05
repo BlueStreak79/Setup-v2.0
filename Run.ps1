@@ -103,6 +103,38 @@ function Get-OsLabel {
     return $script:OsLabel
 }
 
+function Initialize-WpfAssemblies {
+    # Loading the window libraries takes a second or two, so it is started while the downloads are running.
+    try {
+        Add-Type -AssemblyName PresentationFramework
+        Add-Type -AssemblyName PresentationCore
+        Add-Type -AssemblyName WindowsBase
+    } catch { Write-Log ('Window libraries: ' + $_.Exception.Message) 'WARN' }
+}
+
+function Set-ConsoleVisible {
+    # Hides or shows the text console (classic console only; Windows Terminal is left alone).
+    param([bool]$Visible)
+    if ($Host.Name -ne 'ConsoleHost' -or $env:WT_SESSION) { return }
+    try {
+        if (-not ('BlueNative.Win' -as [type])) {
+            $members = @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern System.IntPtr GetConsoleWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
+'@
+            Add-Type -Namespace BlueNative -Name Win -MemberDefinition $members
+        }
+        $handle = [BlueNative.Win]::GetConsoleWindow()
+        if ($handle -ne [IntPtr]::Zero) {
+            $command = 0
+            if ($Visible) { $command = 5 }
+            [void][BlueNative.Win]::ShowWindow($handle, $command)
+        }
+    } catch { }
+}
+
 function Initialize-AppFolder {
     $script:CacheDir = Join-Path $script:AppFolder 'cache'
     $logDir          = Join-Path $script:AppFolder 'logs'
@@ -167,10 +199,39 @@ function Add-CacheBuster {
     return ($Url + '?cb=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
 }
 
+function Start-TextPrefetch {
+    # Starts downloading several small text files at the same time. Get-RemoteText picks the results up later,
+    # so the start-up no longer waits for them one after another.
+    param([string[]]$Urls)
+    if (-not $script:TextPrefetch) { $script:TextPrefetch = @{} }
+    foreach ($url in $Urls) {
+        if (-not $url -or $script:TextPrefetch.ContainsKey($url)) { continue }
+        try {
+            $client = New-Object Net.WebClient
+            $client.Encoding = [Text.Encoding]::UTF8
+            $script:TextPrefetch[$url] = $client.DownloadStringTaskAsync([Uri](Add-CacheBuster $url))
+        } catch { Write-Log ('Prefetch could not start for {0} : {1}' -f $url, $_.Exception.Message) 'WARN' }
+    }
+}
+
+function Get-PrefetchedText {
+    # The text of a file that Start-TextPrefetch started downloading, or $null if there is none (then it is fetched normally).
+    param([string]$Url)
+    if (-not $script:TextPrefetch -or -not $script:TextPrefetch.ContainsKey($Url)) { return $null }
+    $task = $script:TextPrefetch[$Url]
+    $script:TextPrefetch.Remove($Url)
+    try {
+        if ($task.Wait(25000) -and $task.Status -eq 'RanToCompletion') { return ([string]$task.Result).TrimStart([char]0xFEFF) }
+    } catch { Write-Log ('Prefetch failed for {0} : {1}' -f $Url, $_.Exception.Message) 'WARN' }
+    return $null
+}
+
 function Get-RemoteText {
     # Tries each URL in order, each one up to $Retries times. Returns the text, or $null.
     param([string[]]$Urls, [int]$Retries = 3)
     foreach ($url in $Urls) {
+        $early = Get-PrefetchedText $url
+        if ($null -ne $early) { return $early }
         for ($try = 1; $try -le $Retries; $try++) {
             try {
                 $r = Invoke-WebRequest -Uri (Add-CacheBuster $url) -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
@@ -416,6 +477,7 @@ function Write-Status {
     # show them again after it redraws. That way nothing has to wait for a key press.
     param([string]$Message, [string]$Kind = 'Info')
     Write-Log ('{0}: {1}' -f $Kind, $Message)
+    if ($script:QuietStatus -and @('Warn', 'Bad') -notcontains $Kind) { return }   # background lookups only speak up about problems
     if ($script:GuiQueue) {                                          # window mode: the window shows it
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = $Kind; Message = $Message })
         return
@@ -463,7 +525,7 @@ function Add-ToolsFromObject {
     foreach ($p in $Obj.PSObject.Properties) {
         if ($p.Name.StartsWith('_')) { continue }                       # "_help" style comment keys
         $key = $p.Name.Trim().ToUpper()
-        if (@('0', 'R', 'T') -contains $key) { Write-Log ('Key {0} is reserved - skipped.' -f $key) 'WARN'; continue }
+        if (@('0', 'R', 'T', 'W') -contains $key) { Write-Log ('Key {0} is reserved - skipped.' -f $key) 'WARN'; continue }
         if (-not (Test-ToolEntry $p.Value $key)) { continue }
         $minBuild = [int](Get-Prop $p.Value 'MinBuild' 0)               # e.g. 22000 = Windows 11 only
         $maxBuild = [int](Get-Prop $p.Value 'MaxBuild' 0)
@@ -670,7 +732,7 @@ function New-RunnerScript {
 function Invoke-ToolByKey {
     # Runs one menu entry. Returns $true when it started (or, when waiting, finished) without problems.
     # InGroup = started by a group, so the tool's window does not stop at "press ENTER".
-    param([string]$Key, [bool]$Wait = $false, [int]$Depth = 0, [bool]$InGroup = $false)
+    param([string]$Key, [bool]$Wait = $false, [int]$Depth = 0, [bool]$InGroup = $false, [string]$ExtraArgs = '')
 
     $script:LastStart = $null
     $tool = $script:Catalog[$Key]
@@ -733,7 +795,7 @@ function Invoke-ToolByKey {
         $file = Get-ToolFile -Tool $tool -Type $type
         if (-not $file) { Write-Status ('{0} was not started.' -f $name) 'Bad'; return $false }
 
-        $toolArgs = [string](Get-Prop $tool 'Args' '')
+        $toolArgs = (([string](Get-Prop $tool 'Args' '')) + ' ' + $ExtraArgs).Trim()      # ExtraArgs: ticked options from the window
         $hidden   = [bool](Get-Prop $tool 'Hidden' $false)         # true = no console window (for tools with their own window)
         $keepOpen = [bool](Get-Prop $tool 'KeepOpen' $false)         # true = the window waits for ENTER when finished
         $style    = 'Normal'
@@ -830,17 +892,35 @@ function Write-Banner {
     Write-Themed ($script:Box.BL + $line + $script:Box.BR) 'Border'
 }
 
+function Get-MenuChildKeys {
+    # The keys inside a sub-menu: its Items, followed by every entry that says  "Menu": "<this key>"  - so a
+    # new tool added to tools.json / extra.json shows up in the right menu without editing the menu itself.
+    param([string]$MenuKey)
+    $keys = New-Object Collections.Generic.List[string]
+    $menu = $script:Catalog[$MenuKey]
+    if (-not $menu) { return @() }
+    foreach ($item in @($menu.Items)) {
+        $k = ([string]$item).Trim().ToUpper()
+        if ($script:Catalog.Contains($k) -and -not $keys.Contains($k)) { $keys.Add($k) }
+    }
+    foreach ($k in $script:Catalog.Keys) {
+        $parent = ([string](Get-Prop $script:Catalog[$k] 'Menu' '')).Trim().ToUpper()
+        if ($parent -eq $MenuKey -and $k -ne $MenuKey -and -not $keys.Contains($k)) { $keys.Add($k) }
+    }
+    return @($keys)
+}
+
 function Get-MenuLayout {
     # Which entries belong on a screen, in display order, grouped by their "Group" heading.
-    # MenuKey '' = the main menu: every entry that is not inside a sub-menu. Otherwise: the Items of that sub-menu.
+    # MenuKey '' = the main menu: every entry that is not inside a sub-menu. Otherwise: the entries of that sub-menu.
     param([string]$MenuKey = '')
     if ($MenuKey) {
-        $keys = @(@($script:Catalog[$MenuKey].Items) | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $script:Catalog.Contains($_) })
+        $keys = @(Get-MenuChildKeys $MenuKey)
     } else {
         $inSubMenu = @{}
         foreach ($k in $script:Catalog.Keys) {
             if ((Get-ToolType $script:Catalog[$k]) -eq 'menu') {
-                foreach ($child in @($script:Catalog[$k].Items)) { $inSubMenu[([string]$child).Trim().ToUpper()] = $true }
+                foreach ($child in @(Get-MenuChildKeys $k)) { $inSubMenu[$child] = $true }
             }
         }
         $keys = @($script:Catalog.Keys | Where-Object { -not $inSubMenu.ContainsKey($_) })
@@ -913,8 +993,8 @@ function Show-Dashboard {
     }
 
     Write-Host ''
-    if ($MenuKey) { Write-Themed '  [R] Reload   [T] Theme   [0] Back' 'Group' }
-    else          { Write-Themed '  [R] Reload   [T] Theme   [0] Exit' 'Group' }
+    if ($MenuKey) { Write-Themed '  [R] Reload   [T] Theme   [W] Window   [0] Back' 'Group' }
+    else          { Write-Themed '  [R] Reload   [T] Theme   [W] Window   [0] Exit' 'Group' }
     if ($anyUnpinned) { Write-Themed '  * runs without a hash check (no Sha256 pinned)' 'Dim' }
     if ($MenuKey) { Write-Themed '  Type a number, or several separated by commas (example: 1,3)' 'Dim' }
     else          { Write-Themed '  Type a key, or several separated by commas (example: F or 1)' 'Dim' }
@@ -946,6 +1026,11 @@ function Start-Menu {
         $script:Notes.Clear()                                         # new command: forget the previous results
         if ($raw -eq '0') { return }                                  # main menu: exit - sub-menu: back
         if ($raw -ieq 'T') { Switch-Theme; continue }
+        if ($raw -ieq 'W') {                                          # open the window version
+            [void](Start-GuiIfPossible -ReturnToConsole)
+            if ($script:GuiFallbackReason) { Write-Status ('Window did not open. Reason: ' + $script:GuiFallbackReason) 'Warn' }
+            continue
+        }
         if ($raw -ieq 'R') {
             Import-AllTools
             if ($MenuKey -and -not $script:Catalog.Contains($MenuKey)) { return }
@@ -968,8 +1053,11 @@ function Start-Menu {
 
 function Start-GuiIfPossible {
     # Loads Gui.ps1 (the window version of the menu) and shows it. Returns $true when the window was shown and closed.
-    # $false means "could not open it" - the console menu is used instead, and the reason is shown there.
+    # $false means "no window" - either it could not open (the reason is kept in $script:GuiFallbackReason) or the
+    # person pressed "Text menu" in it. Either way the text menu is used.
+    param([switch]$ReturnToConsole)
     $script:GuiFallbackReason = ''
+    $script:GuiSwitchToConsole = $false
     try {
         if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') { $script:GuiFallbackReason = 'PowerShell is not running in single-thread (STA) mode'; return $false }
         $text = Get-RemoteText -Urls @(Expand-Vars ([string]$script:Config.GuiUrl)) -Retries 2
@@ -977,11 +1065,14 @@ function Start-GuiIfPossible {
         if (-not $text) { $script:GuiFallbackReason = ('Gui.ps1 could not be downloaded from ' + (Expand-Vars ([string]$script:Config.GuiUrl))); return $false }
         . ([scriptblock]::Create($text))
         $opened = [bool](Show-GuiMenu)
+        if ($script:GuiSwitchToConsole) { Set-ConsoleVisible $true; $script:GuiSwitched = $true; return $false }      # "Text menu" button
+        if ($ReturnToConsole) { Set-ConsoleVisible $true }
         if (-not $opened -and -not $script:GuiFallbackReason) { $script:GuiFallbackReason = 'the window could not be built (see the log)' }
         return $opened
     } catch {
         $script:GuiFallbackReason = $_.Exception.Message
         Write-Log ('Window failed: ' + $_.Exception.Message) 'ERROR'
+        Set-ConsoleVisible $true
         return $false
     }
 }
@@ -998,6 +1089,11 @@ function Start-Dashboard {
         Write-Host 'Administrator rights were not granted - continuing without them. Some tools may ask again.' -ForegroundColor Yellow
     }
 
+    # Start every download right away; they run while the rest of PowerShell warms up.
+    $base = [string]$script:Defaults.Vars.Base
+    Start-TextPrefetch -Urls @($script:ConfigUrl, ($base + '/tools.json'), ($base + '/extra.json'), ($base + '/Gui.ps1'))
+    if (-not $env:BLUESETUP_CONSOLE) { Initialize-WpfAssemblies; Set-ConsoleVisible $true }   # (the second call just prepares the console helper)
+
     Initialize-AppFolder
     Write-Log '--- dashboard started ---'
     $script:Config = Get-Config
@@ -1013,6 +1109,7 @@ function Start-Dashboard {
         Initialize-Theme
         Initialize-Console
         if ($script:GuiFallbackReason) { Write-Status ('Window did not open - text menu used. Reason: ' + $script:GuiFallbackReason) 'Warn' }
+        elseif ($script:GuiSwitched) { Write-Status 'Text menu. Press W to open the window again.' 'Good' }
 
         # Optional hands-free start:  $env:BLUESETUP_RUN = 'F'; irm <link> | iex   (or "AutoRun" in config.json)
         $auto = [string]$env:BLUESETUP_RUN

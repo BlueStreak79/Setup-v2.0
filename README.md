@@ -9,10 +9,24 @@ The menu asks for nothing except the key you type. No "press ENTER" screens: res
 
 ## The window
 
-By default a window opens (`"Ui": "gui"` in config.json). Left: the one-click button, the categories and quick actions.
-Right: the tools of the chosen category as cards numbered 1, 2, 3 ... in order - click one or press its number key.
-Top right: the coloured dots change the theme instantly. Bottom: an activity log. Every click runs the tool in its own hidden PowerShell process, so the window can never freeze.
-If the window cannot open for any reason, the text menu starts instead. Force the text menu with `"Ui": "console"` or `$env:BLUESETUP_CONSOLE = '1'`.
+By default a window opens (`"Ui": "gui"` in config.json).
+
+- **Title bar:** this PC's model, serial number, CPU, RAM, storage, graphics and Windows version, with **Copy serial** and **Copy all** buttons.
+  Also **Theme** (a drop-down with 25 themes), **Reload** (picks up tools you just added to the repo) and **Text menu** (switch to the old text menu).
+- **Left:** the one-click button, the categories and quick actions. **Right:** the tools of the chosen category as cards numbered 1, 2, 3 ... (click one or press its number key).
+- **Settings with tick-boxes:** Setup > Settings: choose shows every Windows setting as a tick-box with Select all / Select none / Apply selected.
+- **Activity:** what each tool is doing. **Terminal:** type any PowerShell command and press ENTER (runs in a hidden administrator PowerShell; Up/Down = history).
+- Every click runs the tool in its own hidden PowerShell process, so the window can never freeze.
+- If the window cannot open, the text menu starts instead and says why. Force the text menu with `"Ui": "console"` or `$env:BLUESETUP_CONSOLE = '1'`; press **W** in the text menu to open the window.
+
+## Adding tools later (the menus update themselves)
+
+Add an entry to `extra.json` (or tools.json). The window and the text menu are built from those files every time they start, so nothing else needs editing:
+
+- Add `"Menu": "2"` to the entry and it appears inside the menu with key `2` (Office), numbered automatically.
+- Without `"Menu"` it appears under Quick actions (window) / in the main list (text menu).
+- Click **Reload** in the window (or press `R` in the text menu) to see a new entry without restarting.
+- To add your own tick-box page, give an entry an `Options` list like entry `D` in tools.json.
 
 ## The text menu
 
@@ -24,7 +38,7 @@ If the window cannot open for any reason, the text menu starts instead. Force th
     4  Diagnostics       LCDtest, Camera, AquaKeyTest, MemTest64, BatteryInfoView, OemKey, ShowKeyPlus, lusrmgr
     I  System information
 
-Type a key and press ENTER. Inside a sub-menu the entries are numbered 1, 2, 3 ... - type the number (several at once: `1,3`). `0` goes back (or exits from the main menu), `R` reloads the lists, `T` switches to the next theme.
+Type a key and press ENTER. Inside a sub-menu the entries are numbered 1, 2, 3 ... - type the number (several at once: `1,3`). `0` goes back (or exits from the main menu), `R` reloads the lists, `T` switches to the next theme, `W` opens the window.
 
 ## Files in the repo root
 
@@ -47,7 +61,7 @@ Type a key and press ENTER. Inside a sub-menu the entries are numbered 1, 2, 3 .
 - **Add a tool to a sub-menu:** add the tool to extra.json, then copy the sub-menu entry (for example `1`) into extra.json and add the new key to its `Items`.
 - **Start something automatically:** `"AutoRun": "F"` in config.json, or per launch:
   `$env:BLUESETUP_RUN = 'F'; irm <Run.ps1 link> | iex`
-- **Colours:** `"Theme"` in config.json - Aurora, Sunset, Ocean, Cyberpunk, Mono.
+- **Colours:** `"Theme"` in config.json - 25 themes (Aurora, Sunset, Ocean, Cyberpunk, Mono, Emerald, Crimson, Midnight, Lavender, Mint, Rose, Gold, Forest, Arctic, Volcano, Neon, Candy, Coffee, Slate, Sapphire, Amethyst, Peach, Lime, Ember, Galaxy).
 - **Moved the repo:** change `Vars` in config.json (and the two links at the top of Run.ps1).
 - **Backup link:** make a `Url` a list: `["main link", "backup link"]`.
 - **Only for one Windows version:** add `"MinBuild": 22000` (Windows 11 only) or `"MaxBuild": 19045` (Windows 10 only) to an entry.

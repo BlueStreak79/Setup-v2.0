@@ -1,5 +1,5 @@
 {
-  "_help": "One entry per menu item. Fields: Name, Desc, Group, Type (exe, ps1, cmd, web, group, menu), Url (one link or a list of backup links) or Path, Args, Sha256, Hidden (no console window), Show (false = not in the menu, but a group can run it), Enabled, MinBuild / MaxBuild (Windows build range), KeepOpen. A menu's Items are the keys shown inside it. A group's Items are steps run in order; a step written as a list, like [\"A\",\"B\"], starts those tools together. Links can use {Base}, {Scripts}, {Apps} from config.json. Keys 0 and R are reserved. Run Update-ToolHashes.ps1 after changing any file that has a Sha256.",
+  "_help": "One entry per menu item. Fields: Name, Desc, Group, Type (exe, ps1, cmd, web, group, menu), Url (one link or a list of backup links) or Path, Args, Sha256, Hidden (no console window), Show (false = not in the menu, but a group can run it), Enabled, MinBuild / MaxBuild (Windows build range), KeepOpen, Menu (put this entry inside the sub-menu with that key - no need to edit the menu), Options (tick-box list shown in the window, see entry D). A menu's Items are the keys shown inside it. A group's Items are steps run in order; a step written as a list, like [\"A\",\"B\"], starts those tools together. Links can use {Base}, {Scripts}, {Apps} from config.json. Keys 0, R, T and W are reserved. Run Update-ToolHashes.ps1 after changing any file that has a Sha256.",
   "F": {
     "Name": "One-click setup",
     "Group": "Quick start",
@@ -75,7 +75,7 @@
     "Type": "ps1",
     "Url": "{Scripts}/SystemInfo.ps1",
     "Hidden": true,
-    "Sha256": "492ac420e2654425374d0d1a92d0e28016c877ef75c111f07c11dd0b0a84e2f2"
+    "Sha256": "a7f0cf78526a1fcf6ef05ae520dd989e9f4abdbe437d62eacafdd4b6e947738f"
   },
   "A": {
     "Name": "Winget",
@@ -105,11 +105,104 @@
   "D": {
     "Name": "Settings: choose",
     "Group": "Windows",
-    "Desc": "Pick individual settings",
+    "Desc": "Tick the settings you want",
     "Type": "ps1",
     "Url": "{Scripts}/Settings.ps1",
     "KeepOpen": true,
-    "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b"
+    "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b",
+    "Options": [
+      {
+        "Group": "Appearance",
+        "Name": "Light / dark theme",
+        "Desc": "Sets Windows and apps to light or dark (see Settings.ps1 config)",
+        "Arg": "-Theme",
+        "Checked": true
+      },
+      {
+        "Group": "Appearance",
+        "Name": "Show desktop icons",
+        "Desc": "This PC, Network, User files and Control Panel on the desktop",
+        "Arg": "-DesktopIcons",
+        "Checked": true
+      },
+      {
+        "Group": "Taskbar",
+        "Name": "Search as an icon only",
+        "Desc": "Shrinks the taskbar search box to a single icon",
+        "Arg": "-TaskbarSearchIcon",
+        "Checked": true
+      },
+      {
+        "Group": "Taskbar",
+        "Name": "Combine taskbar buttons",
+        "Desc": "Combine buttons only when the taskbar is full (change the mode in Settings.ps1)",
+        "Arg": "-TaskbarCombine",
+        "Checked": true
+      },
+      {
+        "Group": "Taskbar",
+        "Name": "End task in taskbar menu",
+        "Desc": "Right-click an app on the taskbar to end it (Windows 11)",
+        "Arg": "-EndTask",
+        "Checked": true
+      },
+      {
+        "Group": "Taskbar",
+        "Name": "Battery percentage",
+        "Desc": "Shows the battery percentage in the taskbar (Windows 11)",
+        "Arg": "-BatteryPercent",
+        "Checked": true
+      },
+      {
+        "Group": "File Explorer",
+        "Name": "Open Explorer at This PC",
+        "Desc": "Instead of Home / Quick Access",
+        "Arg": "-ExplorerThisPC",
+        "Checked": true
+      },
+      {
+        "Group": "File Explorer",
+        "Name": "Hide Quick Access history",
+        "Desc": "Stops showing recent files and folders",
+        "Arg": "-HideQuickAccessHistory",
+        "Checked": true
+      },
+      {
+        "Group": "Clock and system",
+        "Name": "Set the time zone",
+        "Desc": "Uses the time zone written in Settings.ps1",
+        "Arg": "-TimeZone",
+        "Checked": true
+      },
+      {
+        "Group": "Clock and system",
+        "Name": "12-hour clock",
+        "Desc": "Switches the clock to 12-hour format",
+        "Arg": "-TimeFormat12h",
+        "Checked": true
+      },
+      {
+        "Group": "Clock and system",
+        "Name": "Long file paths",
+        "Desc": "Allows paths longer than 260 characters (Windows 11)",
+        "Arg": "-LongPaths",
+        "Checked": true
+      },
+      {
+        "Group": "Careful - changes that are hard to undo",
+        "Name": "Turn off disk encryption",
+        "Desc": "Decrypts BitLocker / device encryption on every drive (asks you to type YES)",
+        "Arg": "-DisableEncryption",
+        "Checked": false
+      },
+      {
+        "Group": "Careful - changes that are hard to undo",
+        "Name": "Turn off Smart App Control",
+        "Desc": "One-way switch: cannot be turned back on without resetting Windows (Windows 11)",
+        "Arg": "-SmartAppControl",
+        "Checked": false
+      }
+    ]
   },
   "K": {
     "Name": "Activate Windows (OEM)",
