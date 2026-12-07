@@ -328,7 +328,5 @@
       "Bad": "#FDA4AF",
       "Border": "#7C3AED"
     }
-  },
-  "SystemInfoKey": "I",
-  "_sysinfo": "The tool-list key that runs SystemInfo.ps1 - the window reads this PC's details through it for the title bar."
+  }
 }

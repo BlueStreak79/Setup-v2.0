@@ -1,0 +1,20 @@
+{
+  "_how_to_use": [
+    "Rename this file to extra.json and upload it next to tools.json. Your tools show up in the window and the text menu after you press Reload (or restart).",
+    "To add a tool to an EXISTING menu, write the menu's exact Name and put the tool in its Tools list (the menu is not duplicated - your tool is added to it).",
+    "To start a NEW menu, use a new Name. A tool needs \"Id\" (a short unique word), \"Name\", \"Type\" (exe, ps1, cmd or web) and \"Url\".",
+    "Copy this example, remove the underscore lines, and delete what you do not need. If a tool does not appear, the window's Live activity panel (and the text menu) says why.",
+    "Example tool:  { \"Id\": \"MYTOOL\", \"Name\": \"My tool\", \"Desc\": \"What it does\", \"Type\": \"exe\", \"Url\": \"{Apps}/mytool.exe\", \"OneClick\": false }"
+  ],
+  "Menus": [
+    {
+      "Name": "Office",
+      "Tools": []
+    },
+    {
+      "Name": "My tools",
+      "Desc": "Tools I added myself",
+      "Tools": []
+    }
+  ]
+}

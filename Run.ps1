@@ -263,10 +263,14 @@ function Read-Cache {
 }
 
 function ConvertFrom-JsonSafe {
-    param([string]$Text, [string]$Origin = 'json')
+    param([string]$Text, [string]$Origin = 'json', [switch]$Report)
     if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
     try { return ($Text | ConvertFrom-Json -ErrorAction Stop) }
-    catch { Write-Log ('Bad JSON in {0} : {1}' -f $Origin, $_.Exception.Message) 'ERROR'; return $null }
+    catch {
+        Write-Log ('Bad JSON in {0} : {1}' -f $Origin, $_.Exception.Message) 'ERROR'
+        if ($Report) { Add-CatalogProblem ('{0} is not valid JSON, so nothing from it was loaded (check commas and quotes). {1}' -f $Origin, $_.Exception.Message) }
+        return $null
+    }
 }
 
 function Read-LocalJson {
@@ -515,74 +519,176 @@ function Get-ToolType {
     switch ($ext) { '.ps1' { return 'ps1' } '.cmd' { return 'cmd' } '.bat' { return 'cmd' } default { return 'exe' } }
 }
 
+function Add-CatalogProblem {
+    # Remembers a warning about the tool lists (a skipped entry, a JSON mistake ...). The menus show these, so a
+    # tool that does not appear never fails silently.
+    param([string]$Text)
+    if (-not $script:CatalogProblems) { $script:CatalogProblems = New-Object Collections.Generic.List[string] }
+    if (-not $script:CatalogProblems.Contains($Text)) { $script:CatalogProblems.Add($Text) }
+    Write-Log $Text 'WARN'
+}
+
 function Test-ToolEntry {
-    # Rejects broken entries quietly (and logs why) so one typo never breaks the menu.
+    # Rejects broken entries (and says why) so one typo never breaks the menu.
     param($Entry, [string]$Key)
     if ($Entry -isnot [pscustomobject]) { return $false }
-    if ((Get-Prop $Entry 'Enabled' $true) -eq $false) { return $false }
-    if (-not (Get-Prop $Entry 'Name')) { Write-Log ('Entry {0} has no Name - skipped.' -f $Key) 'WARN'; return $false }
+    if ((Get-Prop $Entry 'Enabled' $true) -eq $false) { return $false }          # switched off on purpose: no warning
+    $where = [string]$script:CurrentSource
+    if (-not (Get-Prop $Entry 'Name')) { Add-CatalogProblem ('{0}: entry "{1}" has no "Name" - skipped.' -f $where, $Key); return $false }
+    $label = [string](Get-Prop $Entry 'Name')
     $type = Get-ToolType $Entry
     if ($type -eq 'group' -or $type -eq 'menu') {
-        if (-not (Get-Prop $Entry 'Items')) { Write-Log ('Entry {0} ({1}) has no Items - skipped.' -f $Key, $type) 'WARN'; return $false }
+        if (-not (Get-Prop $Entry 'Items')) { Add-CatalogProblem ('{0}: "{1}" is a {2} but has no "Items" - skipped.' -f $where, $label, $type); return $false }
         return $true
     }
-    if (@('exe', 'ps1', 'cmd', 'web') -notcontains $type) { Write-Log ('Entry {0}: unknown Type "{1}" - skipped.' -f $Key, $type) 'WARN'; return $false }
-    if (-not ((Get-Prop $Entry 'Url') -or (Get-Prop $Entry 'Path'))) { Write-Log ('Entry {0} has no Url or Path - skipped.' -f $Key) 'WARN'; return $false }
+    if (@('exe', 'ps1', 'cmd', 'web') -notcontains $type) { Add-CatalogProblem ('{0}: "{1}" has an unknown Type "{2}" (use exe, ps1, cmd or web) - skipped.' -f $where, $label, $type); return $false }
+    if (-not ((Get-Prop $Entry 'Url') -or (Get-Prop $Entry 'Path'))) { Add-CatalogProblem ('{0}: "{1}" has no "Url" - skipped.' -f $where, $label); return $false }
     return $true
 }
 
-function Add-ToolsFromObject {
-    param($Obj, [string]$Origin)
-    $added = 0
-    if ($Obj -isnot [pscustomobject]) { return 0 }
-    foreach ($p in $Obj.PSObject.Properties) {
-        if ($p.Name.StartsWith('_')) { continue }                       # "_help" style comment keys
-        $key = $p.Name.Trim().ToUpper()
-        if (@('0', 'R', 'T', 'W') -contains $key) { Write-Log ('Key {0} is reserved - skipped.' -f $key) 'WARN'; continue }
-        if (-not (Test-ToolEntry $p.Value $key)) { continue }
-        $minBuild = [int](Get-Prop $p.Value 'MinBuild' 0)               # e.g. 22000 = Windows 11 only
-        $maxBuild = [int](Get-Prop $p.Value 'MaxBuild' 0)
-        $build = Get-OsBuild
-        if (($minBuild -gt 0 -and $build -lt $minBuild) -or ($maxBuild -gt 0 -and $build -gt $maxBuild)) {
-            Write-Log ('Entry {0} hidden: not for Windows build {1}.' -f $key, $build); continue
+function Add-ToolEntry {
+    # Puts one tool into the catalog. $MenuKey = the menu it belongs to ('' = main screen). Returns $true when added.
+    param($Tool, [string]$Origin, [string]$MenuKey = '', [string]$Key = '')
+    if ($Tool -isnot [pscustomobject]) { Add-CatalogProblem ('{0}: something in the list is not a {{ ... }} block - skipped.' -f $script:CurrentSource); return $false }
+    if (-not $Key) { $Key = ([string](Get-Prop $Tool 'Id' '')).Trim().ToUpper() }
+    if (-not $Key) { $script:AutoKey++; $Key = 'T{0}' -f $script:AutoKey }            # no Id: an internal key is made up
+    if (@('0', 'R', 'T', 'W') -contains $Key) { Add-CatalogProblem ('{0}: the Id "{1}" is reserved - skipped.' -f $script:CurrentSource, $Key); return $false }
+    if (-not (Test-ToolEntry $Tool $Key)) { return $false }
+
+    $minBuild = [int](Get-Prop $Tool 'MinBuild' 0)               # e.g. 22000 = Windows 11 only
+    $maxBuild = [int](Get-Prop $Tool 'MaxBuild' 0)
+    $build = Get-OsBuild
+    if (($minBuild -gt 0 -and $build -lt $minBuild) -or ($maxBuild -gt 0 -and $build -gt $maxBuild)) {
+        Write-Log ('Entry {0} hidden: not for Windows build {1}.' -f $Key, $build); return $false
+    }
+    Add-Member -InputObject $Tool -NotePropertyName Origin -NotePropertyValue $Origin -Force
+    if ($MenuKey) { Add-Member -InputObject $Tool -NotePropertyName Menu -NotePropertyValue $MenuKey -Force }
+    $script:Catalog[$Key] = $Tool                                # same key again = the later file wins
+    if ($MenuKey) {
+        $menu = $script:Catalog[$MenuKey]
+        $items = @($menu.Items)
+        if ($items -notcontains $Key) { $menu.Items = @($items + $Key) }
+    }
+    return $true
+}
+
+function Add-MenuFromObject {
+    # One  { "Name": "Office", "Tools": [ ... ] }  block. A menu that already exists (same Name) gets the tools added.
+    param($Menu, [string]$Origin)
+    if ($Menu -isnot [pscustomobject]) { Add-CatalogProblem ('{0}: something in "Menus" is not a {{ ... }} block - skipped.' -f $script:CurrentSource); return 0 }
+    if ((Get-Prop $Menu 'Enabled' $true) -eq $false) { return 0 }
+    $name = ([string](Get-Prop $Menu 'Name' '')).Trim()
+    if (-not $name) { Add-CatalogProblem ('{0}: a menu has no "Name" - skipped.' -f $script:CurrentSource); return 0 }
+
+    $menuKey = $script:MenuByName[$name.ToLower()]
+    if (-not $menuKey) {
+        $script:MenuCount++
+        $menuKey = [string]$script:MenuCount                     # menus are numbered 1, 2, 3 ... in the order they appear
+        $script:MenuByName[$name.ToLower()] = $menuKey
+        $script:Catalog[$menuKey] = [pscustomobject]@{
+            Name = $name; Desc = [string](Get-Prop $Menu 'Desc' ''); Group = [string](Get-Prop $Menu 'Group' 'Categories')
+            Type = 'menu'; Items = @(); Origin = $Origin
         }
-        Add-Member -InputObject $p.Value -NotePropertyName Origin -NotePropertyValue $Origin -Force
-        $script:Catalog[$key] = $p.Value                                # same key again = later file wins
-        $added++
+    } else {
+        $desc = [string](Get-Prop $Menu 'Desc' '')
+        if ($desc) { $script:Catalog[$menuKey].Desc = $desc }
+    }
+    $added = 0
+    foreach ($tool in @(Get-Prop $Menu 'Tools' @())) {
+        if (Add-ToolEntry $tool $Origin $menuKey) { $added++ }
     }
     return $added
+}
+
+function Add-ToolsFromObject {
+    # Reads one tool-list file. Two layouts are understood (and may be mixed):
+    #   new:   { "Menus": [ { "Name": "...", "Tools": [ {...}, {...} ] } ], "Tools": [ {...} ], "OneClick": {...} }
+    #   older: { "A": {...}, "B": {...} }   - one block per key; add "Menu": "<menu number>" to place a tool in a menu
+    param($Obj, [string]$Origin, [string]$Source = '')
+    if ($Source) { $script:CurrentSource = $Source }
+    if ($Obj -isnot [pscustomobject]) { Add-CatalogProblem ('{0}: the file must be one JSON object that starts with {{ and ends with }}.' -f $script:CurrentSource); return 0 }
+    $added = 0
+
+    $oneClick = Get-Prop $Obj 'OneClick' $null
+    if ($oneClick -is [pscustomobject]) { $script:OneClickMeta = $oneClick }
+    foreach ($menu in @(Get-Prop $Obj 'Menus' @())) { $added += (Add-MenuFromObject $menu $Origin) }
+    foreach ($tool in @(Get-Prop $Obj 'Tools' @())) { if (Add-ToolEntry $tool $Origin) { $added++ } }
+
+    foreach ($p in $Obj.PSObject.Properties) {                    # older layout: one block per key
+        if ($p.Name.StartsWith('_') -or @('Menus', 'Tools', 'OneClick') -contains $p.Name) { continue }
+        if ($p.Value -isnot [pscustomobject]) { continue }
+        if (Add-ToolEntry $p.Value $Origin '' ($p.Name.Trim().ToUpper())) { $added++ }
+    }
+    return $added
+}
+
+function Add-AutoOneClick {
+    # Builds the one-click entry (key F) from the tools marked  "OneClick": true  - grouped into steps by "Step"
+    # (default 1; step 2 starts only after step 1 has finished). A file that defines its own "F" entry wins.
+    $existing = $script:Catalog['F']
+    if ($existing -and -not (Get-Prop $existing 'Auto' $false)) { return }
+    $steps = @{}
+    $any = $false
+    foreach ($k in @($script:Catalog.Keys)) {
+        $t = $script:Catalog[$k]
+        if ($null -ne (Get-Prop $t 'OneClick' $null)) { $any = $true }
+        if ((Get-Prop $t 'OneClick' $false) -eq $true) {
+            $n = [int](Get-Prop $t 'Step' 1)
+            if (-not $steps.ContainsKey($n)) { $steps[$n] = New-Object Collections.Generic.List[string] }
+            $steps[$n].Add($k)
+        }
+    }
+    if (-not $any) { return }
+    $items = @()
+    foreach ($n in @($steps.Keys | Sort-Object { [int]$_ })) { $items += , @($steps[$n]) }
+    $name = 'One-click setup'; $desc = 'Pick what to install, then start'
+    if ($script:OneClickMeta) { $name = [string](Get-Prop $script:OneClickMeta 'Name' $name); $desc = [string](Get-Prop $script:OneClickMeta 'Desc' $desc) }
+    $entry = [pscustomobject]@{ Name = $name; Desc = $desc; Group = 'Quick start'; Type = 'group'; Items = $items; Auto = $true; Origin = 'auto' }
+
+    $rebuilt = [ordered]@{ F = $entry }                           # keep it first in the main menu
+    foreach ($k in $script:Catalog.Keys) { if ($k -ne 'F') { $rebuilt[$k] = $script:Catalog[$k] } }
+    $script:Catalog = $rebuilt
 }
 
 function Import-AllTools {
     $script:Catalog = [ordered]@{}
     $script:CatalogState = 'online'
+    $script:CatalogProblems = New-Object Collections.Generic.List[string]
+    $script:MenuByName = @{}
+    $script:MenuCount = 0
+    $script:AutoKey = 0
+    $script:OneClickMeta = $null
+    $script:CurrentSource = ''
     $anyCache = $false; $anyFailed = $false
     $index = 0
 
     foreach ($entry in @($script:Config.Catalogs)) {
         $urls = @($entry | ForEach-Object { Expand-Vars ([string]$_) })       # one link, or a list of mirrors
+        $label = [IO.Path]::GetFileName(($urls[0] -split '\?')[0])           # for example "extra.json"
         $cacheName = 'catalog-{0}.json' -f $index
         $index++
 
         $obj = $null
         $text = Get-RemoteText -Urls $urls
         if ($text) {
-            $obj = ConvertFrom-JsonSafe $text $urls[0]
+            $obj = ConvertFrom-JsonSafe $text $label -Report
             if ($obj) { Save-Cache $cacheName $text }
         }
-        if (-not $obj) {
-            $obj = ConvertFrom-JsonSafe (Read-Cache $cacheName) ('cached ' + $cacheName)
+        if (-not $obj -and -not $text) {                                      # download failed: try the saved copy
+            $obj = ConvertFrom-JsonSafe (Read-Cache $cacheName) ('cached ' + $label)
             if ($obj) { $anyCache = $true; Write-Log ('Using cached copy of ' + $urls[0]) 'WARN' }
             else      { if ($index -le 1) { $anyFailed = $true }; Write-Log ('Could not load ' + $urls[0]) 'ERROR' }
         }
-        if ($obj) { [void](Add-ToolsFromObject $obj 'remote') }
+        if ($obj) { [void](Add-ToolsFromObject $obj 'remote' $label) }
     }
 
     $script:LocalCount = 0
     foreach ($f in @(Get-LocalFilePaths 'tools.local.json')) {
         $obj = Read-LocalJson $f
-        if ($obj) { $script:LocalCount += (Add-ToolsFromObject $obj 'local'); Write-Log ('Loaded ' + $f) }
+        if ($obj) { $script:LocalCount += (Add-ToolsFromObject $obj 'local' 'tools.local.json'); Write-Log ('Loaded ' + $f) }
     }
+
+    Add-AutoOneClick
 
     if ($anyFailed)    { $script:CatalogState = 'unavailable' }
     elseif ($anyCache) { $script:CatalogState = 'cached copy' }
@@ -756,6 +862,116 @@ function New-RunnerScript {
     return $path
 }
 
+function Get-OneClickOptions {
+    # The tick-list of the one-click setup: every tool, grouped by menu, with the default ticks. Used by the window
+    # AND the text menu, so both always show the same list.
+    param([string]$GroupKey)
+    $group = $script:Catalog[$GroupKey]
+    $list = New-Object Collections.Generic.List[object]
+    if (-not $group) { return , @() }
+
+    $defaults = @{}
+    foreach ($stage in @($group.Items)) { foreach ($k in @($stage)) { $defaults[([string]$k).Trim().ToUpper()] = $true } }
+    $seen = @{}
+
+    # an explicit list written in the entry itself (older tools.json layout)
+    foreach ($option in @(Get-Prop $group 'Options' @())) {
+        $k = ([string](Get-Prop $option 'Key' '')).Trim().ToUpper()
+        if (-not $k -or -not $script:Catalog.Contains($k)) { continue }
+        $seen[$k] = $true
+        $list.Add(@{ Key = $k; Name = [string](Get-Prop $option 'Name' $script:Catalog[$k].Name); Desc = [string](Get-Prop $option 'Desc' '')
+                     Group = [string](Get-Prop $option 'Group' 'Options'); Checked = [bool](Get-Prop $option 'Checked' $true) })
+    }
+
+    $usable = {
+        param($key)
+        $t = $script:Catalog[$key]
+        if ($key -eq $GroupKey -or $seen.ContainsKey($key)) { return $false }
+        if (@('exe', 'ps1', 'cmd', 'web') -notcontains (Get-ToolType $t)) { return $false }
+        if ((Get-Prop $t 'Show' $true) -eq $false -or (Get-Prop $t 'InOneClick' $true) -eq $false -or (Get-Prop $t 'Extra' $true) -eq $false) { return $false }
+        if (@(Get-Prop $t 'Options' @()).Count -gt 0) { return $false }
+        return $true
+    }
+    foreach ($menuKey in @($script:Catalog.Keys)) {                 # one section per menu
+        if ((Get-ToolType $script:Catalog[$menuKey]) -ne 'menu') { continue }
+        $menuName = [string]$script:Catalog[$menuKey].Name
+        foreach ($k in @(Get-MenuChildKeys $menuKey)) {
+            if (-not (& $usable $k)) { continue }
+            $seen[$k] = $true
+            $t = $script:Catalog[$k]
+            $list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = [string](Get-Prop $t 'Desc' ''); Group = $menuName; Checked = $defaults.ContainsKey($k) })
+        }
+    }
+    foreach ($k in @($script:Catalog.Keys)) {                       # anything not inside a menu
+        if (-not (& $usable $k)) { continue }
+        $seen[$k] = $true
+        $t = $script:Catalog[$k]
+        $list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = [string](Get-Prop $t 'Desc' ''); Group = 'Other tools'; Checked = $defaults.ContainsKey($k) })
+    }
+    return , @($list)
+}
+
+function Invoke-ToolGroup {
+    # Runs a list of steps. A step is a list of tool keys that start together; the next step starts after the
+    # previous one has finished. The last step is only started (its tools keep running on their own).
+    param([string]$Name, $StepList, [int]$Depth = 0)
+    $problems = 0
+    $steps = @($StepList)
+    $stepNumber = 0
+    foreach ($stage in $steps) {
+        $stepNumber++
+        $keys = @($stage | ForEach-Object { ([string]$_).Trim().ToUpper() })
+        $stepNames = @($keys | ForEach-Object { if ($script:Catalog.Contains($_)) { [string]$script:Catalog[$_].Name } else { $_ } })
+        Write-Status ('Step {0} of {1}: {2}' -f $stepNumber, $steps.Count, ($stepNames -join ', ')) 'Dim'
+
+        $running = New-Object Collections.Generic.List[object]
+        Start-Prefetch -Keys $keys
+        foreach ($k in $keys) {
+            $ok = Invoke-ToolByKey -Key $k -Depth ($Depth + 1) -InGroup $true
+            if (-not $ok) { $problems++ }
+            elseif ($script:LastStart) { $running.Add($script:LastStart) }
+        }
+
+        if ($stepNumber -ge $steps.Count) {
+            if ($running.Count -gt 0) { Write-Status ('{0} tool(s) started - they continue on their own.' -f $running.Count) 'Good' }
+            continue
+        }
+        foreach ($job in $running) {
+            Write-Status ('Waiting for {0} to finish...' -f $job.Name) 'Dim'
+            try { $job.Process.WaitForExit() } catch { }
+            $code = $null
+            try { $code = $job.Process.ExitCode } catch { }
+            if ($job.Type -ne 'exe' -and $null -ne $code -and $code -ne 0) {
+                Write-Status ('{0} finished with exit code {1}.' -f $job.Name, $code) 'Warn'
+                $problems++
+            } else {
+                Write-Status ('{0} finished.' -f $job.Name) 'Good'
+            }
+        }
+    }
+    $script:LastStart = $null
+    if ($problems -eq 0) { Write-Status ('{0}: done.' -f $Name) 'Good' }
+    else { Write-Status ('{0}: done, but {1} step(s) had problems (see above).' -f $Name, $problems) 'Warn' }
+    return ($problems -eq 0)
+}
+
+function Invoke-ToolSelection {
+    # Runs the one-click group's own steps, but only the ticked tools. Ticked tools that are in none of the steps
+    # start together in one extra last step.
+    param([string]$GroupKey, [string[]]$Keys)
+    $picked = @($Keys | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $_ })
+    $steps = New-Object System.Collections.ArrayList
+    $used = @{}
+    foreach ($stage in @($script:Catalog[$GroupKey].Items)) {
+        $keep = @(@($stage) | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $picked -contains $_ })
+        if ($keep.Count -gt 0) { [void]$steps.Add($keep); foreach ($k in $keep) { $used[$k] = $true } }
+    }
+    $more = @($picked | Where-Object { -not $used.ContainsKey($_) })
+    if ($more.Count -gt 0) { [void]$steps.Add($more) }
+    if ($steps.Count -eq 0) { Write-Status 'Nothing is ticked.' 'Warn'; return $false }
+    return (Invoke-ToolGroup -Name ([string]$script:Catalog[$GroupKey].Name) -StepList $steps.ToArray())
+}
+
 function Invoke-ToolByKey {
     # Runs one menu entry. Returns $true when it started (or, when waiting, finished) without problems.
     # InGroup = started by a group, so the tool's window does not stop at "press ENTER".
@@ -773,57 +989,21 @@ function Invoke-ToolByKey {
     Write-Status $name 'Info'
 
     try {
-        # ---- a group: its "Items" are steps. Steps run one after another; ----------------------
-        # ---- a step written as a list ["A","B"] starts all its tools together. -------------------
+        # ---- a group: its "Items" are steps (see Invoke-ToolGroup) ------------------------------
         if ($type -eq 'group') {
-            $problems = 0
-            $steps = @($tool.Items)
-            $stepNumber = 0
-            foreach ($stage in $steps) {
-                $stepNumber++
-                $keys = @($stage | ForEach-Object { ([string]$_).Trim().ToUpper() })
-                $stepNames = @($keys | ForEach-Object { if ($script:Catalog.Contains($_)) { [string]$script:Catalog[$_].Name } else { $_ } })
-                Write-Status ('Step {0} of {1}: {2}' -f $stepNumber, $steps.Count, ($stepNames -join ', ')) 'Dim'
-
-                $running = New-Object Collections.Generic.List[object]
-                Start-Prefetch -Keys $keys
-                foreach ($k in $keys) {
-                    $ok = Invoke-ToolByKey -Key $k -Depth ($Depth + 1) -InGroup $true
-                    if (-not $ok) { $problems++ }
-                    elseif ($script:LastStart) { $running.Add($script:LastStart) }
-                }
-
-                # The last step is only started, not waited for: its tools keep running on their own (an installer
-                # that waits for a click must not keep the whole menu busy). Earlier steps are waited for, because the
-                # next step may depend on them.
-                if ($stepNumber -ge $steps.Count) {
-                    if ($running.Count -gt 0) { Write-Status ('{0} tool(s) started - they continue on their own.' -f $running.Count) 'Good' }
-                    continue
-                }
-                foreach ($job in $running) {
-                    Write-Status ('Waiting for {0} to finish...' -f $job.Name) 'Dim'
-                    try { $job.Process.WaitForExit() } catch { }
-                    $code = $null
-                    try { $code = $job.Process.ExitCode } catch { }
-                    if ($job.Type -ne 'exe' -and $null -ne $code -and $code -ne 0) {
-                        Write-Status ('{0} finished with exit code {1}.' -f $job.Name, $code) 'Warn'
-                        $problems++
-                    } else {
-                        Write-Status ('{0} finished.' -f $job.Name) 'Good'
-                    }
-                }
-            }
-            $script:LastStart = $null
-            if ($problems -eq 0) { Write-Status ('{0}: done.' -f $name) 'Good' }
-            else { Write-Status ('{0}: done, but {1} step(s) had problems (see above).' -f $name, $problems) 'Warn' }
-            return ($problems -eq 0)
+            return (Invoke-ToolGroup -Name $name -StepList @($tool.Items) -Depth $Depth)
         }
 
         # ---- a single tool -------------------------------------------------------------------
         $file = Get-ToolFile -Tool $tool -Type $type
         if (-not $file) { Write-Status ('{0} was not started.' -f $name) 'Bad'; return $false }
 
-        $toolArgs = (([string](Get-Prop $tool 'Args' '')) + ' ' + $ExtraArgs).Trim()      # ExtraArgs: ticked options from the window
+        $baseArgs = [string](Get-Prop $tool 'Args' '')
+        if ($InGroup) {                                                         # started by the one-click setup: it may need other arguments
+            $oneClickArgs = Get-Prop $tool 'OneClickArgs' $null
+            if ($null -ne $oneClickArgs) { $baseArgs = [string]$oneClickArgs }
+        }
+        $toolArgs = ($baseArgs + ' ' + $ExtraArgs).Trim()                      # ExtraArgs: ticked options from the window
         $hidden   = [bool](Get-Prop $tool 'Hidden' $false)         # true = no console window (for tools with their own window)
         $keepOpen = [bool](Get-Prop $tool 'KeepOpen' $false)         # true = the window waits for ENTER when finished
         $style    = 'Normal'
@@ -982,6 +1162,11 @@ function Show-Dashboard {
         Write-Host ''
         foreach ($n in $script:Notes) { Write-StatusLine $n.Message $n.Kind }
     }
+    if ($script:CatalogProblems -and $script:CatalogProblems.Count -gt 0) {
+        Write-Host ''
+        foreach ($problem in @($script:CatalogProblems | Select-Object -First 6)) { Write-StatusLine $problem 'Warn' }
+        if ($script:CatalogProblems.Count -gt 6) { Write-Themed ('  ... and {0} more (see the log).' -f ($script:CatalogProblems.Count - 6)) 'Dim' }
+    }
     if ($script:Catalog.Count -eq 0) {
         Write-Host ''
         Write-Themed '  No tools were loaded. Check the internet connection, then press R to try again.' 'Warn'
@@ -1031,6 +1216,61 @@ function Show-Dashboard {
     Write-Host ''
 }
 
+function Show-ConsoleSelection {
+    # The text-menu version of the one-click tick-list (the window shows the same list with tick-boxes).
+    param([string]$GroupKey)
+    $options = @(Get-OneClickOptions $GroupKey)
+    if ($options.Count -eq 0) { return $false }
+    $ticked = @{}
+    for ($i = 0; $i -lt $options.Count; $i++) { $ticked[$i] = [bool]$options[$i].Checked }
+    $descWidth = [Math]::Max(0, $script:Width - 42)
+
+    while ($true) {
+        Clear-Host
+        Write-Banner
+        Write-Host ''
+        Write-Themed ('  ' + [string]$script:Catalog[$GroupKey].Name + '  -  choose what to run') 'Accent'
+        $lastGroup = $null
+        for ($i = 0; $i -lt $options.Count; $i++) {
+            $o = $options[$i]
+            if ($o.Group -ne $lastGroup) { Write-Host ''; Write-Themed ('  ' + ([string]$o.Group).ToUpper()) 'Group'; $lastGroup = $o.Group }
+            $box = '[ ]'; $role = 'Dim'
+            if ($ticked[$i]) { $box = '[x]'; $role = 'Good' }
+            Write-Host '  ' -NoNewline
+            Write-Themed (Format-Cell ('[{0}]' -f ($i + 1)) 5) 'Accent' -NoNewline
+            Write-Themed ($box + ' ') $role -NoNewline
+            Write-Themed (Format-Cell ([string]$o.Name) 24) 'Text' -NoNewline
+            if ($descWidth -gt 8) { Write-Themed (Format-Cell ([string]$o.Desc) $descWidth).TrimEnd() 'Dim' -NoNewline }
+            Write-Host ''
+        }
+        $count = @($ticked.Values | Where-Object { $_ }).Count
+        Write-Host ''
+        Write-Themed ('  Type numbers to tick / untick (example: 1,3)   [A] all   [N] none   [D] defaults') 'Group'
+        Write-Themed ('  [S] or ENTER = start the {0} ticked tools   [0] = cancel' -f $count) 'Group'
+        Write-Themed '  > ' 'Accent' -NoNewline
+        $raw = Read-Host
+        if ($null -eq $raw) { return $false }
+        $raw = $raw.Trim()
+        if ($raw -eq '0') { return $false }
+        if ($raw -eq '' -or $raw -ieq 'S') {
+            $keys = @(for ($i = 0; $i -lt $options.Count; $i++) { if ($ticked[$i]) { $options[$i].Key } })
+            if ($keys.Count -eq 0) { continue }
+            $script:Notes.Clear()
+            [void](Invoke-ToolSelection -GroupKey $GroupKey -Keys $keys)
+            return $true
+        }
+        foreach ($token in @($raw -split '[,\s]+' | Where-Object { $_ })) {
+            if ($token -ieq 'A') { for ($i = 0; $i -lt $options.Count; $i++) { $ticked[$i] = $true } }
+            elseif ($token -ieq 'N') { for ($i = 0; $i -lt $options.Count; $i++) { $ticked[$i] = $false } }
+            elseif ($token -ieq 'D') { for ($i = 0; $i -lt $options.Count; $i++) { $ticked[$i] = [bool]$options[$i].Checked } }
+            elseif ($token -match '^\d+$') {
+                $n = [int]$token - 1
+                if ($n -ge 0 -and $n -lt $options.Count) { $ticked[$n] = -not $ticked[$n] }
+            }
+        }
+    }
+}
+
 function Switch-Theme {
     # Console menu: [T] moves to the next theme in config.json.
     $names = @()
@@ -1074,6 +1314,10 @@ function Start-Menu {
             $entry = $script:Catalog[$k]
             if ($entry -and (Get-ToolType $entry) -eq 'menu') {
                 if ($Depth -lt 4) { Start-Menu -MenuKey $k -Depth ($Depth + 1) }
+                continue
+            }
+            if ($entry -and (Get-ToolType $entry) -eq 'group' -and @(Get-OneClickOptions $k).Count -gt 0) {
+                [void](Show-ConsoleSelection $k)                              # same tick-list as the window
                 continue
             }
             [void](Invoke-ToolByKey -Key $k)

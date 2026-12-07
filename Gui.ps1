@@ -268,7 +268,7 @@ function Get-SystemRows {
 function script:New-GuiWorker {
     # Writes worker.ps1 (the engine functions + the loaded settings) into the temp folder. Returns its path.
     $engine = @('Write-Log', 'Get-Prop', 'Expand-Vars', 'Add-CacheBuster', 'Test-PermanentFailure', 'Get-ToolType', 'Get-ToolDest',
-                'Start-Prefetch', 'Confirm-FileHash', 'Get-ToolFile', 'New-RunnerScript', 'Invoke-ToolByKey', 'Write-Status')
+                'Start-Prefetch', 'Confirm-FileHash', 'Get-ToolFile', 'New-RunnerScript', 'Invoke-ToolByKey', 'Invoke-ToolGroup', 'Invoke-ToolSelection', 'Write-Status')
     $functions = New-Object Text.StringBuilder
     foreach ($name in $engine) {
         $cmd = Get-Command -Name $name -CommandType Function -ErrorAction Stop
@@ -323,21 +323,9 @@ try {
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = ('PC details read ({0} items).' -f $rows.Count) })
     }
     elseif ($Key -eq 'SELECTION') {
-        # ExtraArgs = "<group key>|<ticked keys, comma separated>": run the group's own steps, but only the ticked tools.
-        # Ticked tools that are not in the group's steps start together in one extra last step.
+        # ExtraArgs = "<group key>|<ticked keys, comma separated>"
         $parts = $ExtraArgs -split '\|', 2
-        $groupKey = $parts[0].Trim().ToUpper()
-        $picked = @($parts[1] -split ',' | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ })
-        $steps = New-Object System.Collections.ArrayList
-        $used = @{}
-        foreach ($stage in @($script:Catalog[$groupKey].Items)) {
-            $keep = @(@($stage) | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $picked -contains $_ })
-            if ($keep.Count -gt 0) { [void]$steps.Add($keep); foreach ($k in $keep) { $used[$k] = $true } }
-        }
-        $more = @($picked | Where-Object { -not $used.ContainsKey($_) })
-        if ($more.Count -gt 0) { [void]$steps.Add($more) }
-        $script:Catalog['SEL'] = [pscustomobject]@{ Name = 'Selected tools'; Type = 'group'; Items = $steps.ToArray() }
-        [void](Invoke-ToolByKey -Key 'SEL')
+        [void](Invoke-ToolSelection -GroupKey $parts[0].Trim().ToUpper() -Keys @($parts[1] -split ','))
     }
     else {
         [void](Invoke-ToolByKey -Key $Key -ExtraArgs $ExtraArgs)
@@ -352,20 +340,35 @@ try {
     return $path
 }
 
+function script:ConvertTo-PsLiteral {
+    param([string]$Text)
+    return ("'" + $Text.Replace("'", "''") + "'")
+}
+
 function script:Start-GuiAction {
     # Starts a tool in its own hidden worker process. -Silent = a background lookup (no "running" indicator).
     param([string]$Key, [string]$ExtraArgs = '', [switch]$Silent, [string]$JsonPath = '')
     $statusFile = Join-Path $script:WorkDir ('status-{0}.log' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $label = $Key
+    if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
+    elseif ($script:Catalog.Contains($Key)) { $label = [string]$script:Catalog[$Key].Name }
+    if (-not $Silent) { Add-GuiLogLine 'Info' ('Starting {0} ...' -f $label) }
+
     $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
-    $argText = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Key {1} -StatusFile "{2}"' -f $script:GuiWorker, $Key, $statusFile
-    if ($ExtraArgs) { $argText += (' -ExtraArgs "{0}"' -f $ExtraArgs) }
+    # The command is passed encoded, so no quote or space in a path can break it, and any error inside the worker
+    # (even a typo in the worker script) is written to the status file instead of vanishing.
+    $call = '& {0} -Key {1} -StatusFile {2}' -f (ConvertTo-PsLiteral $script:GuiWorker), (ConvertTo-PsLiteral $Key), (ConvertTo-PsLiteral $statusFile)
+    if ($ExtraArgs) { $call += (' -ExtraArgs ' + (ConvertTo-PsLiteral $ExtraArgs)) }
+    $command = 'try { ' + $call + ' } catch { Add-Content -LiteralPath ' + (ConvertTo-PsLiteral $statusFile) + ' -Value ("Bad|Worker error: " + $_.Exception.Message) -Encoding UTF8 }'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     try {
-        $process = Start-Process -FilePath $psExe -ArgumentList $argText -WindowStyle Hidden -PassThru -ErrorAction Stop
+        $process = Start-Process -FilePath $psExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + $encoded) -WindowStyle Hidden -PassThru -ErrorAction Stop
         try { $null = $process.Handle } catch { }
-        $script:GuiJobs.Add(@{ Process = $process; Key = $Key; File = $statusFile; Read = 0; Silent = [bool]$Silent; Json = $JsonPath; Started = (Get-Date); Warned = $false })
+        $script:GuiJobs.Add(@{ Process = $process; Key = $Key; Label = $label; File = $statusFile; Read = 0; Lines = 0; Silent = [bool]$Silent
+                               Json = $JsonPath; Started = (Get-Date); Warned = $false })
     } catch {
-        Add-GuiLogLine 'Bad' ('Could not start {0}: {1}' -f $Key, $_.Exception.Message)
+        Add-GuiLogLine 'Bad' ('Could not start {0}: {1}' -f $label, $_.Exception.Message)
     }
     Update-GuiBusy
 }
@@ -376,38 +379,40 @@ function script:Update-GuiBusy {
     $running = @($script:GuiJobs | Where-Object { -not $_.Silent }).Count
     if ($running -gt 0) {
         $bar.Visibility = 'Visible'
-        $label.Text = ('ACTIVITY  -  {0} running' -f $running)
+        $label.Text = ('LIVE ACTIVITY  -  {0} running' -f $running)
     } else {
         $bar.Visibility = 'Hidden'
-        $label.Text = 'ACTIVITY'
+        $label.Text = 'LIVE ACTIVITY  (what is running, like a PowerShell window)'
     }
 }
 
 function script:Add-GuiLogLine {
     # One line in the live activity panel. Kind: Info, Good, Warn, Bad, Dim (details) or Out (output of a tool).
     param([string]$Kind, [string]$Message)
-    $role = 'Text'
-    switch ($Kind) {
-        'Good' { $tag = '[ ok ]'; $role = 'Good' }
-        'Warn' { $tag = '[ !! ]'; $role = 'Warn' }
-        'Bad'  { $tag = '[ xx ]'; $role = 'Bad' }
-        'Dim'  { $tag = '[ .. ]'; $role = 'Dim' }
-        'Out'  { $tag = '   |  '; $role = 'Dim' }
-        default { $tag = '[ .. ]' }
-    }
-    if ($Kind -eq 'Out') { $display = '         {0}{1}' -f $tag, $Message }
-    else { $display = '{0}  {1}  {2}' -f (Get-Date -Format 'HH:mm:ss'), $tag, $Message }
+    try {
+        $role = 'Text'
+        switch ($Kind) {
+            'Good' { $tag = '[ ok ]'; $role = 'Good' }
+            'Warn' { $tag = '[ !! ]'; $role = 'Warn' }
+            'Bad'  { $tag = '[ xx ]'; $role = 'Bad' }
+            'Dim'  { $tag = '[ .. ]'; $role = 'Dim' }
+            'Out'  { $tag = '   |  '; $role = 'Dim' }
+            default { $tag = '[ .. ]' }
+        }
+        if ($Kind -eq 'Out') { $display = '         {0}{1}' -f $tag, $Message }
+        else { $display = '{0}  {1}  {2}' -f (Get-Date -Format 'HH:mm:ss'), $tag, $Message }
 
-    $line = New-Object Windows.Controls.TextBlock
-    $line.Text = $display
-    $line.TextWrapping = 'Wrap'
-    $line.FontFamily = [Windows.Media.FontFamily]::new('Consolas')
-    $line.FontSize = 12
-    $line.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $role)
-    $log = $script:GuiWindow.FindName('LogPanel')
-    [void]$log.Children.Add($line)
-    while ($log.Children.Count -gt 600) { $log.Children.RemoveAt(0) }
-    $script:GuiWindow.FindName('LogScroll').ScrollToEnd()
+        $line = New-Object Windows.Controls.TextBlock
+        $line.Text = $display
+        $line.TextWrapping = 'Wrap'
+        $line.FontFamily = [Windows.Media.FontFamily]::new('Consolas')
+        $line.FontSize = 12
+        $line.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $role)
+        $log = $script:GuiWindow.FindName('LogPanel')
+        [void]$log.Children.Add($line)
+        while ($log.Children.Count -gt 600) { $log.Children.RemoveAt(0) }
+        $script:GuiWindow.FindName('LogScroll').ScrollToEnd()
+    } catch { Write-Log ('Activity line failed: ' + $_.Exception.Message) 'WARN' }
 }
 
 function script:Read-GuiJobOutput {
@@ -429,32 +434,43 @@ function script:Read-GuiJobOutput {
         Add-GuiLogLine $lines[$i].Substring(0, $split) $lines[$i].Substring($split + 1)
     }
     $Job.Read = $lines.Count
+    $Job.Lines = $lines.Count
 }
 
 function script:Update-GuiActivity {
     # Runs every 200 ms: shows new messages from the tools and tidies up finished ones.
-    try {
-        foreach ($job in @($script:GuiJobs)) {
-            Read-GuiJobOutput $job
+    foreach ($job in @($script:GuiJobs)) {
+        try {
+            try { Read-GuiJobOutput $job } catch { Write-Log ('Status read: ' + $_.Exception.Message) 'WARN' }
             $finished = $true
             try { $finished = $job.Process.HasExited } catch { }
             if ($finished) {
-                Read-GuiJobOutput $job                      # the last lines written just before it ended
+                try { Read-GuiJobOutput $job } catch { }                 # the last lines written just before it ended
                 [void]$script:GuiJobs.Remove($job)
+                $code = ''
+                try { $code = [string]$job.Process.ExitCode } catch { }
                 Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
-                if ($job.Key -eq 'SYSINFO' -and $job.Json) {
-                    try { Import-GuiSysInfo $job.Json } catch { Add-GuiLogLine 'Bad' ('System information: ' + $_.Exception.Message); Show-GuiInfoNote 'System information could not be shown.' }
+                if (-not $job.Silent) {
+                    if ($job.Lines -eq 0 -and $code -ne '0') { Add-GuiLogLine 'Warn' ('{0}: the helper ended without any message (exit code {1}). See the log in C:\ProgramData\BlueSetup\logs.' -f $job.Label, $code) }
+                    else { Add-GuiLogLine 'Dim' ('{0}: helper finished (exit code {1}).' -f $job.Label, $code) }
+                }
+                if ($job.Key -eq 'SYSINFO') {
+                    if ($job.Json) { Import-GuiSysInfo $job.Json }
                 }
             }
             elseif ($job.Key -eq 'SYSINFO' -and -not $job.Warned -and ((Get-Date) - $job.Started).TotalSeconds -gt 45) {
                 $job.Warned = $true
                 Add-GuiLogLine 'Warn' 'Reading the PC details is taking longer than usual (a slow disk or Windows management service)...'
             }
+        } catch {
+            Write-Log ('Window refresh error: ' + $_.Exception.Message) 'WARN'
+            try { Add-GuiLogLine 'Bad' ('Refresh problem: ' + $_.Exception.Message) } catch { }
+            try { [void]$script:GuiJobs.Remove($job) } catch { }
+            if ($job.Key -eq 'SYSINFO') { try { Show-GuiInfoNote 'System information could not be shown.' } catch { } }
         }
-        Update-GuiBusy
-        Update-GuiTerminal
-        Update-GuiReload
-    } catch { Write-Log ('Window refresh error: ' + $_.Exception.Message) 'WARN' }
+    }
+    try { Update-GuiBusy } catch { }
+    try { Update-GuiReload } catch { }
 }
 
 # ============================================================================
@@ -571,6 +587,16 @@ function script:Show-GuiPage {
     }
 }
 
+function script:Test-GuiTickPage {
+    # True for an entry that opens a tick-list: the one-click setup, or any entry with an "Options" list.
+    param([string]$Key)
+    $tool = $script:Catalog[$Key]
+    if (-not $tool) { return $false }
+    if (@(Get-Prop $tool 'Options' @()).Count -gt 0) { return $true }
+    if ((Get-ToolType $tool) -eq 'group') { return (@(Get-OneClickOptions $Key).Count -gt 0) }
+    return $false
+}
+
 function script:Invoke-GuiKey {
     # A card was clicked (or its number pressed): open a sub-menu, or start the tool.
     param([string]$Key)
@@ -579,7 +605,7 @@ function script:Invoke-GuiKey {
     if ((Get-ToolType $tool) -eq 'menu') {
         $script:GuiStack.Push($script:GuiMenuKey)
         Show-GuiPage $Key
-    } elseif (@(Get-Prop $tool 'Options' @()).Count -gt 0) {          # an entry with tick-boxes
+    } elseif (Test-GuiTickPage $Key) {                                # an entry with tick-boxes
         $script:GuiStack.Push($script:GuiMenuKey)
         Show-GuiOptions $Key
     } else {
@@ -596,7 +622,7 @@ function script:Invoke-GuiNav {
         $script:GuiStack.Clear()
         $script:GuiRoot = $Key
         Show-GuiPage $Key
-    } elseif (@(Get-Prop $tool 'Options' @()).Count -gt 0) {
+    } elseif (Test-GuiTickPage $Key) {
         $script:GuiStack.Clear()
         $script:GuiStack.Push($script:GuiRoot)
         Show-GuiOptions $Key
@@ -699,6 +725,7 @@ function script:Start-GuiSysInfo {
     $json = Join-Path $script:WorkDir 'sysinfo.json'
     Remove-Item -LiteralPath $json -Force -ErrorAction SilentlyContinue
     Show-GuiInfoNote 'Reading this PC''s details...'
+    Add-GuiLogLine 'Dim' 'Reading this PC''s details in the background...'
     Start-GuiAction 'SYSINFO' $json -Silent -JsonPath $json
 }
 
@@ -761,80 +788,6 @@ function script:Import-GuiSysInfo {
     $script:GuiAllText = (($rows | ForEach-Object { '{0,-14}: {1}' -f $_.Label, (([string]$_.Value) -replace '\s*\r?\n\s*', ', ') }) -join "`r`n")
     $script:GuiWindow.FindName('CopySerialBtn').IsEnabled = ($script:GuiSerial -and $script:GuiSerial -ne 'N/A')
     $script:GuiWindow.FindName('CopyAllBtn').IsEnabled = $true
-}
-
-# ============================================================================
-# 3c. TERMINAL  (a hidden administrator PowerShell, driven from the box at the bottom)
-# ============================================================================
-function script:Add-GuiTermText {
-    param([string]$Text)
-    $out = $script:GuiWindow.FindName('TermOut')
-    $out.AppendText($Text + "`r`n")
-    if ($out.Text.Length -gt 60000) { $out.Text = $out.Text.Substring(30000) }
-    $out.ScrollToEnd()
-}
-
-function script:Start-GuiTerminal {
-    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
-    $info = New-Object System.Diagnostics.ProcessStartInfo
-    $info.FileName = $psExe
-    $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass'
-    $info.UseShellExecute = $false
-    $info.CreateNoWindow = $true
-    $info.RedirectStandardInput = $true
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $info.StandardErrorEncoding = [Text.Encoding]::UTF8
-    $info.WorkingDirectory = $env:SystemDrive + '\'
-    $process = [System.Diagnostics.Process]::Start($info)
-    $process.StandardInput.AutoFlush = $true
-    $script:TermProc = $process
-    $script:TermOutTask = $process.StandardOutput.ReadLineAsync()
-    $script:TermErrTask = $process.StandardError.ReadLineAsync()
-    # no prompt text, no progress bars: only the output of the commands you type
-    $process.StandardInput.WriteLine("function prompt { '' }; `$ProgressPreference = 'SilentlyContinue'")
-}
-
-function script:Send-GuiTerminal {
-    param([string]$Text)
-    $command = $Text.Trim()
-    if (-not $command) { return }
-    $script:TermHistory.Add($command)
-    $script:TermHistoryPos = $script:TermHistory.Count
-    Add-GuiTermText ('PS> ' + $command)
-    try {
-        if (-not $script:TermProc -or $script:TermProc.HasExited) { Start-GuiTerminal }
-        $script:TermProc.StandardInput.WriteLine($command)
-    } catch { Add-GuiTermText ('[could not send the command: ' + $_.Exception.Message + ']') }
-}
-
-function script:Update-GuiTerminal {
-    # Runs on every refresh: shows any new output lines (without ever waiting for them).
-    if (-not $script:TermProc) { return }
-    for ($n = 0; $n -lt 2; $n++) {
-        if ($n -eq 0) { $task = $script:TermOutTask } else { $task = $script:TermErrTask }
-        $budget = 150
-        while ($task -and $task.IsCompleted -and $budget -gt 0) {
-            $budget--
-            $line = $null
-            try { $line = $task.Result } catch { }
-            if ($null -eq $line) { $task = $null; break }                       # that stream ended
-            if ($line -notmatch '^#< CLIXML' -and $line -notmatch '^<Objs ') { Add-GuiTermText $line }
-            if ($n -eq 0) { $task = $script:TermProc.StandardOutput.ReadLineAsync() } else { $task = $script:TermProc.StandardError.ReadLineAsync() }
-        }
-        if ($n -eq 0) { $script:TermOutTask = $task } else { $script:TermErrTask = $task }
-    }
-    if (-not $script:TermOutTask -and -not $script:TermErrTask) {
-        Add-GuiTermText '[terminal closed - type a command to start a new one]'
-        $script:TermProc = $null
-    }
-}
-
-function script:Stop-GuiTerminal {
-    if ($script:TermProc) { try { if (-not $script:TermProc.HasExited) { $script:TermProc.Kill() } } catch { } }
-    $script:TermProc = $null
 }
 
 # ============================================================================
@@ -961,44 +914,26 @@ function script:Show-GuiOptions {
     [void]$bar.Children.Add($apply)
     [void]$page.Children.Add($bar)
 
-    # the entry's own options, grouped by their "Group"
-    $groups = [ordered]@{}
-    $listed = @{}
-    foreach ($option in @($tool.Options)) {
-        $g = [string](Get-Prop $option 'Group' 'Options')
-        if (-not $groups.Contains($g)) { $groups[$g] = New-Object Collections.Generic.List[object] }
-        $groups[$g].Add($option)
-    }
-    foreach ($g in $groups.Keys) {
-        Add-GuiOptionHeading $page $g
-        foreach ($option in $groups[$g]) {
-            if ($isGroup) {
-                $value = ([string](Get-Prop $option 'Key' '')).ToUpper()
-                $listed[$value] = $true
-            } else {
-                $value = [string](Get-Prop $option 'Arg' '')
-            }
-            Add-GuiOptionRow $page ([string](Get-Prop $option 'Name' $value)) ([string](Get-Prop $option 'Desc' '')) $value ([bool](Get-Prop $option 'Checked' $true))
-        }
-    }
-
-    # one-click setup: every other tool in the lists can be added with a tick (unticked by default)
     if ($isGroup) {
-        $extras = @()
-        foreach ($k in $script:Catalog.Keys) {
-            $t = $script:Catalog[$k]
-            if ($k -eq $Key -or $listed.ContainsKey($k)) { continue }
-            if (@('exe', 'ps1', 'cmd', 'web') -notcontains (Get-ToolType $t)) { continue }
-            if ((Get-Prop $t 'Show' $true) -eq $false -or (Get-Prop $t 'Extra' $true) -eq $false) { continue }
-            if (@(Get-Prop $t 'Options' @()).Count -gt 0) { continue }
-            $extras += $k
+        # the one-click setup: every tool, one section per menu, defaults pre-ticked (same list as the text menu)
+        $lastGroup = $null
+        foreach ($opt in @(Get-OneClickOptions $Key)) {
+            if ($opt.Group -ne $lastGroup) { Add-GuiOptionHeading $page ([string]$opt.Group); $lastGroup = $opt.Group }
+            Add-GuiOptionRow $page ([string]$opt.Name) ([string]$opt.Desc) ([string]$opt.Key) ([bool]$opt.Checked)
         }
-        if ($extras.Count -gt 0) {
-            Add-GuiOptionHeading $page 'More tools you can add'
-            foreach ($k in $extras) {
-                $t = $script:Catalog[$k]
-                $detail = ((([string](Get-Prop $t 'Group' '')) + '  -  ' + ([string](Get-Prop $t 'Desc' ''))).Trim(' ', '-'))
-                Add-GuiOptionRow $page ([string]$t.Name) $detail $k $false
+    } else {
+        # an entry with its own "Options" (the Windows settings): each tick becomes an argument
+        $groups = [ordered]@{}
+        foreach ($option in @($tool.Options)) {
+            $g = [string](Get-Prop $option 'Group' 'Options')
+            if (-not $groups.Contains($g)) { $groups[$g] = New-Object Collections.Generic.List[object] }
+            $groups[$g].Add($option)
+        }
+        foreach ($g in $groups.Keys) {
+            Add-GuiOptionHeading $page $g
+            foreach ($option in $groups[$g]) {
+                $value = [string](Get-Prop $option 'Arg' '')
+                Add-GuiOptionRow $page ([string](Get-Prop $option 'Name' $value)) ([string](Get-Prop $option 'Desc' '')) $value ([bool](Get-Prop $option 'Checked' $true))
             }
         }
     }
@@ -1032,6 +967,7 @@ function script:Update-GuiReload {
         Show-GuiPage $script:GuiRoot
         $script:GuiWindow.FindName('SubText').Text = ('{0}   |   {1} tools' -f (Get-OsLabel), $script:Catalog.Count)
         Add-GuiLogLine 'Good' ('Lists reloaded - {0} tools.' -f $script:Catalog.Count)
+        if ($script:CatalogProblems) { foreach ($problem in @($script:CatalogProblems)) { Add-GuiLogLine 'Warn' $problem } }
     } catch { Add-GuiLogLine 'Bad' ('Reload failed: ' + $_.Exception.Message) }
 }
 
@@ -1171,7 +1107,6 @@ $script:GuiXaml = @'
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
-      <RowDefinition Height="150"/>
     </Grid.RowDefinitions>
 
     <!-- title bar: name, buttons, and this PC's details with copy buttons -->
@@ -1214,7 +1149,7 @@ $script:GuiXaml = @'
         <ColumnDefinition Width="250"/>
         <ColumnDefinition Width="*" MinWidth="420"/>
         <ColumnDefinition Width="6"/>
-        <ColumnDefinition Width="380" MinWidth="240"/>
+        <ColumnDefinition Width="470" MinWidth="260"/>
       </Grid.ColumnDefinitions>
 
       <Border Grid.Column="0" Background="{DynamicResource Panel}">
@@ -1245,7 +1180,7 @@ $script:GuiXaml = @'
             <Button x:Name="LogClearBtn" DockPanel.Dock="Right" Style="{StaticResource NavBtn}" Padding="10,2" FontSize="11" Content="Clear"/>
             <ProgressBar x:Name="BusyBar" DockPanel.Dock="Right" Width="70" Height="5" Margin="0,0,10,0" IsIndeterminate="True" Visibility="Hidden"
                          Foreground="{DynamicResource Accent}" Background="{DynamicResource Card}" BorderThickness="0"/>
-            <TextBlock x:Name="ActivityLabel" Text="LIVE ACTIVITY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" VerticalAlignment="Center"/>
+            <TextBlock x:Name="ActivityLabel" Text="LIVE ACTIVITY  (what is running, like a PowerShell window)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" VerticalAlignment="Center"/>
           </DockPanel>
           <ScrollViewer x:Name="LogScroll" VerticalScrollBarVisibility="Auto">
             <StackPanel x:Name="LogPanel"/>
@@ -1254,22 +1189,6 @@ $script:GuiXaml = @'
       </Border>
     </Grid>
 
-    <!-- command box -->
-    <Border Grid.Row="2" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource CardHover}" BorderThickness="0,1,0,0" Padding="20,8,20,10">
-      <DockPanel>
-        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
-          <Button x:Name="TermClearBtn" DockPanel.Dock="Right" Style="{StaticResource NavBtn}" Padding="10,2" FontSize="11" Content="Clear"/>
-          <TextBlock Text="COMMAND BOX  -  type a PowerShell command (administrator), ENTER to run, Up/Down for history" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" VerticalAlignment="Center"/>
-        </DockPanel>
-        <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
-          <TextBlock Text="PS&gt;" FontFamily="Consolas" FontSize="13" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-          <TextBox x:Name="TermIn" FontFamily="Consolas" FontSize="13" Background="{DynamicResource Card}" Foreground="{DynamicResource Text}"
-                   CaretBrush="{DynamicResource Accent}" BorderThickness="0" Padding="8,6"/>
-        </DockPanel>
-        <TextBox x:Name="TermOut" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12.5"
-                 Background="Transparent" Foreground="{DynamicResource Text}" BorderThickness="0"/>
-      </DockPanel>
-    </Border>
   </Grid>
 </Window>
 '@
@@ -1286,11 +1205,6 @@ function script:Show-GuiMenu {
     $script:GuiAllText     = ''
     $script:GuiReloadPending = $false
     $script:GuiOptionIsGroup = $false
-    $script:TermProc       = $null
-    $script:TermOutTask    = $null
-    $script:TermErrTask    = $null
-    $script:TermHistory    = New-Object Collections.Generic.List[string]
-    $script:TermHistoryPos = 0
     $timer = $null
     try {
         Initialize-WpfAssemblies
@@ -1334,30 +1248,7 @@ function script:Show-GuiMenu {
             if (Set-GuiClipboard $script:GuiAllText) { Show-GuiCopied $sender 'Copy all' }
         })
 
-        # terminal box
-        $termIn = $w.FindName('TermIn')
-        $termIn.Add_KeyDown({
-            param($sender, $e)
-            $name = $e.Key.ToString()
-            if ($name -eq 'Return') {
-                $text = $sender.Text
-                $sender.Text = ''
-                Send-GuiTerminal $text
-                $e.Handled = $true
-            }
-            elseif ($name -eq 'Up') {
-                if ($script:TermHistoryPos -gt 0) { $script:TermHistoryPos--; $sender.Text = $script:TermHistory[$script:TermHistoryPos]; $sender.CaretIndex = $sender.Text.Length }
-                $e.Handled = $true
-            }
-            elseif ($name -eq 'Down') {
-                if ($script:TermHistoryPos -lt ($script:TermHistory.Count - 1)) { $script:TermHistoryPos++; $sender.Text = $script:TermHistory[$script:TermHistoryPos]; $sender.CaretIndex = $sender.Text.Length }
-                else { $script:TermHistoryPos = $script:TermHistory.Count; $sender.Text = '' }
-                $e.Handled = $true
-            }
-        })
-        $w.FindName('TermClearBtn').Add_Click({ $script:GuiWindow.FindName('TermOut').Clear() })
         $w.FindName('LogClearBtn').Add_Click({ $script:GuiWindow.FindName('LogPanel').Children.Clear() })
-        Add-GuiTermText 'Type a PowerShell command and press ENTER (runs as administrator in the background; Up/Down = history). What the tools are doing is shown in Live activity on the right.'
 
         Build-GuiThemeList
         Set-GuiTheme (Resolve-ThemeName ([string]$script:Config.Theme))
@@ -1367,6 +1258,13 @@ function script:Show-GuiMenu {
 
         # the worker script that tools run in (a separate hidden PowerShell process per click)
         $script:GuiWorker = New-GuiWorker
+        $parseErrors = $null; $parseTokens = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($script:GuiWorker, [ref]$parseTokens, [ref]$parseErrors)
+        if ($parseErrors -and $parseErrors.Count -gt 0) {
+            Add-GuiLogLine 'Bad' ('The helper script has a problem: {0} (line {1}). Tools cannot start until this is fixed.' -f $parseErrors[0].Message, $parseErrors[0].Extent.StartLineNumber)
+        }
+        Add-GuiLogLine 'Info' ('Ready - {0} tools loaded (lists: {1}).' -f $script:Catalog.Count, $script:CatalogState)
+        if ($script:CatalogProblems) { foreach ($problem in @($script:CatalogProblems)) { Add-GuiLogLine 'Warn' $problem } }
 
         # refreshes the activity log, the terminal and reloads every 200 ms
         $timer = New-Object Windows.Threading.DispatcherTimer
@@ -1421,6 +1319,5 @@ function script:Show-GuiMenu {
     }
     finally {
         if ($timer) { try { $timer.Stop() } catch { } }
-        Stop-GuiTerminal
     }
 }

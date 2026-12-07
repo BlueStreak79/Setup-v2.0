@@ -1,413 +1,356 @@
 {
-  "_help": "One entry per menu item. Fields: Name, Desc, Group, Type (exe, ps1, cmd, web, group, menu), Url (one link or a list of backup links) or Path, Args, Sha256, Hidden (no console window), Show (false = not in the menu, but a group can run it), Enabled, MinBuild / MaxBuild (Windows build range), KeepOpen, Menu (put this entry inside the sub-menu with that key - no need to edit the menu), Options (tick-box list shown in the window: entry D ticks settings, entry F ticks tools - every other tool is offered as an extra unless it has \\\"Extra\\\": false). A menu's Items are the keys shown inside it. A group's Items are steps run in order; a step written as a list, like [\"A\",\"B\"], starts those tools together. Links can use {Base}, {Scripts}, {Apps} from config.json. Keys 0, R, T and W are reserved. Run Update-ToolHashes.ps1 after changing any file that has a Sha256.",
-  "F": {
+  "_how_to_add": [
+    "TO ADD A TOOL: find the menu it belongs to below (Setup, Office, Tweaks, Diagnostics), then copy one {...} block inside that the menu \"Tools\" list and change it.",
+    "A tool needs: \"Id\" (any short unique word, no spaces), \"Name\", \"Type\" (exe, ps1, cmd or web) and \"Url\". Everything else is optional.",
+    "Menus are numbered by their order in this file (1 = Setup, 2 = Office ...). Inside a menu the tools are numbered 1, 2, 3 ... automatically, in the order shown.",
+    "ONE-CLICK SETUP: it lists every tool. \"OneClick\": true = ticked by default. \"Step\": 2 = starts after step 1 has finished. \"OneClickArgs\" = other arguments when started from there.",
+    "Other options: \"Args\", \"Sha256\" (checked before running), \"Hidden\" (no console window), \"Enabled\": false (hide), \"MinBuild\"/\"MaxBuild\" (Windows version), \"InOneClick\": false (leave out of the one-click list).",
+    "Put your own tools in extra.json instead (same layout) so this file can stay as it is. After changing a file listed here, run Update-ToolHashes.ps1.",
+    "Links can use {Base}, {Scripts}, {Apps} from config.json."
+  ],
+  "OneClick": {
     "Name": "One-click setup",
-    "Group": "Quick start",
-    "Desc": "Pick what to install, then start",
-    "Type": "group",
-    "Items": [
-      [
-        "C",
-        "365",
-        "Y2",
-        "Y1",
-        "K"
+    "Desc": "Pick what to install, then start"
+  },
+  "Menus": [
+    {
+      "Name": "Setup",
+      "Desc": "Winget, apps, settings, activation",
+      "Tools": [
+        {
+          "Id": "WINGET",
+          "Name": "Winget",
+          "Desc": "Install or repair winget",
+          "Group": "Install and update",
+          "Type": "ps1",
+          "Url": "{Scripts}/Winget.ps1",
+          "Sha256": "e0648e4bbd23ee6d98a8f555252ef292f4744a05e36caac6406e9fcaf53d7fef",
+          "OneClick": false
+        },
+        {
+          "Id": "NINITE",
+          "Name": "Ninite apps",
+          "Desc": "Your Ninite app bundle",
+          "Group": "Install and update",
+          "Type": "exe",
+          "Url": "{Apps}/Ninite.exe",
+          "Sha256": "fec2b190ab5b41bca83d614d436213b248a15d16ad5f4e19c670780ea45465a8",
+          "OneClick": true
+        },
+        {
+          "Id": "SETTINGS",
+          "Name": "Settings: apply all",
+          "Desc": "Theme, taskbar, Explorer, clock",
+          "Group": "Windows",
+          "Type": "ps1",
+          "Url": "{Scripts}/Settings.ps1",
+          "Args": "-All",
+          "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b",
+          "OneClick": true,
+          "OneClickArgs": "-All -NoElevate -NoRestartExplorer"
+        },
+        {
+          "Id": "SETTINGSPICK",
+          "Name": "Settings: choose",
+          "Desc": "Tick the settings you want",
+          "Group": "Windows",
+          "Type": "ps1",
+          "Url": "{Scripts}/Settings.ps1",
+          "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b",
+          "KeepOpen": true,
+          "Options": [
+            {
+              "Group": "Appearance",
+              "Name": "Light / dark theme",
+              "Desc": "Sets Windows and apps to light or dark (see Settings.ps1 config)",
+              "Arg": "-Theme",
+              "Checked": true
+            },
+            {
+              "Group": "Appearance",
+              "Name": "Show desktop icons",
+              "Desc": "This PC, Network, User files and Control Panel on the desktop",
+              "Arg": "-DesktopIcons",
+              "Checked": true
+            },
+            {
+              "Group": "Taskbar",
+              "Name": "Search as an icon only",
+              "Desc": "Shrinks the taskbar search box to a single icon",
+              "Arg": "-TaskbarSearchIcon",
+              "Checked": true
+            },
+            {
+              "Group": "Taskbar",
+              "Name": "Combine taskbar buttons",
+              "Desc": "Combine buttons only when the taskbar is full (change the mode in Settings.ps1)",
+              "Arg": "-TaskbarCombine",
+              "Checked": true
+            },
+            {
+              "Group": "Taskbar",
+              "Name": "End task in taskbar menu",
+              "Desc": "Right-click an app on the taskbar to end it (Windows 11)",
+              "Arg": "-EndTask",
+              "Checked": true
+            },
+            {
+              "Group": "Taskbar",
+              "Name": "Battery percentage",
+              "Desc": "Shows the battery percentage in the taskbar (Windows 11)",
+              "Arg": "-BatteryPercent",
+              "Checked": true
+            },
+            {
+              "Group": "File Explorer",
+              "Name": "Open Explorer at This PC",
+              "Desc": "Instead of Home / Quick Access",
+              "Arg": "-ExplorerThisPC",
+              "Checked": true
+            },
+            {
+              "Group": "File Explorer",
+              "Name": "Hide Quick Access history",
+              "Desc": "Stops showing recent files and folders",
+              "Arg": "-HideQuickAccessHistory",
+              "Checked": true
+            },
+            {
+              "Group": "Clock and system",
+              "Name": "Set the time zone",
+              "Desc": "Uses the time zone written in Settings.ps1",
+              "Arg": "-TimeZone",
+              "Checked": true
+            },
+            {
+              "Group": "Clock and system",
+              "Name": "12-hour clock",
+              "Desc": "Switches the clock to 12-hour format",
+              "Arg": "-TimeFormat12h",
+              "Checked": true
+            },
+            {
+              "Group": "Clock and system",
+              "Name": "Long file paths",
+              "Desc": "Allows paths longer than 260 characters (Windows 11)",
+              "Arg": "-LongPaths",
+              "Checked": true
+            },
+            {
+              "Group": "Careful - changes that are hard to undo",
+              "Name": "Turn off disk encryption",
+              "Desc": "Decrypts BitLocker / device encryption on every drive (asks you to type YES)",
+              "Arg": "-DisableEncryption",
+              "Checked": false
+            },
+            {
+              "Group": "Careful - changes that are hard to undo",
+              "Name": "Turn off Smart App Control",
+              "Desc": "One-way switch: cannot be turned back on without resetting Windows (Windows 11)",
+              "Arg": "-SmartAppControl",
+              "Checked": false
+            }
+          ]
+        },
+        {
+          "Id": "OEM",
+          "Name": "Activate Windows (OEM)",
+          "Desc": "Key from BIOS; pop-up if none",
+          "Group": "Windows",
+          "Type": "ps1",
+          "Url": "{Scripts}/OemActivate.ps1",
+          "Sha256": "88bd07807170bfa9faf8c4923c8d7a416e5be54dc57059ca9ab6d8e0e56b3bfd",
+          "Hidden": true,
+          "OneClick": true
+        }
       ]
-    ],
-    "Options": [
-      {
-        "Group": "Install",
-        "Name": "Ninite apps",
-        "Desc": "Your Ninite app bundle (browsers, 7-Zip, WinRAR ...)",
-        "Key": "C",
-        "Checked": true
-      },
-      {
-        "Group": "Install",
-        "Name": "Microsoft 365",
-        "Desc": "Starts the Microsoft 365 installer",
-        "Key": "365",
-        "Checked": true
-      },
-      {
-        "Group": "Windows",
-        "Name": "Silent debloat",
-        "Desc": "Win11Debloat with its default choices, no questions asked",
-        "Key": "Y2",
-        "Checked": true
-      },
-      {
-        "Group": "Windows",
-        "Name": "Windows settings",
-        "Desc": "Theme, taskbar, Explorer, clock - applies everything without restarting Explorer",
-        "Key": "Y1",
-        "Checked": true
-      },
-      {
-        "Group": "Windows",
-        "Name": "Activate Windows (OEM key)",
-        "Desc": "Uses the key stored in the BIOS; a pop-up says if there is none",
-        "Key": "K",
-        "Checked": true
-      }
-    ]
-  },
-  "1": {
-    "Name": "Setup",
-    "Group": "Categories",
-    "Desc": "Winget, apps, settings, OEM",
-    "Type": "menu",
-    "Items": [
-      "A",
-      "C",
-      "B",
-      "D",
-      "K"
-    ]
-  },
-  "2": {
-    "Name": "Office",
-    "Group": "Categories",
-    "Desc": "Microsoft 365 and older versions",
-    "Type": "menu",
-    "Items": [
-      "365",
-      "24",
-      "21",
-      "19",
-      "16",
-      "13"
-    ]
-  },
-  "3": {
-    "Name": "Tweaks",
-    "Group": "Categories",
-    "Desc": "Debloat and Windows utilities",
-    "Type": "menu",
-    "Items": [
-      "E",
-      "G"
-    ]
-  },
-  "4": {
-    "Name": "Diagnostics",
-    "Group": "Categories",
-    "Desc": "Hardware test tools",
-    "Type": "menu",
-    "Items": [
-      "D1",
-      "D2",
-      "D3",
-      "D4",
-      "D5",
-      "D6",
-      "D7",
-      "D8"
-    ]
-  },
-  "I": {
-    "Name": "System information",
-    "Group": "Info",
-    "Desc": "Model, serial, specs, copy",
-    "Type": "ps1",
-    "Url": "{Scripts}/SystemInfo.ps1",
-    "Hidden": true,
-    "Sha256": "a7f0cf78526a1fcf6ef05ae520dd989e9f4abdbe437d62eacafdd4b6e947738f",
-    "Extra": false
-  },
-  "A": {
-    "Name": "Winget",
-    "Group": "Install and update",
-    "Desc": "Install or repair winget",
-    "Type": "ps1",
-    "Url": "{Scripts}/Winget.ps1",
-    "Sha256": "e0648e4bbd23ee6d98a8f555252ef292f4744a05e36caac6406e9fcaf53d7fef"
-  },
-  "C": {
-    "Name": "Ninite apps",
-    "Group": "Install and update",
-    "Desc": "Your Ninite app bundle",
-    "Type": "exe",
-    "Url": "{Apps}/Ninite.exe",
-    "Sha256": "fec2b190ab5b41bca83d614d436213b248a15d16ad5f4e19c670780ea45465a8"
-  },
-  "B": {
-    "Name": "Settings: apply all",
-    "Group": "Windows",
-    "Desc": "Theme, taskbar, Explorer, clock",
-    "Type": "ps1",
-    "Url": "{Scripts}/Settings.ps1",
-    "Args": "-All",
-    "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b"
-  },
-  "D": {
-    "Name": "Settings: choose",
-    "Group": "Windows",
-    "Desc": "Tick the settings you want",
-    "Type": "ps1",
-    "Url": "{Scripts}/Settings.ps1",
-    "KeepOpen": true,
-    "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b",
-    "Options": [
-      {
-        "Group": "Appearance",
-        "Name": "Light / dark theme",
-        "Desc": "Sets Windows and apps to light or dark (see Settings.ps1 config)",
-        "Arg": "-Theme",
-        "Checked": true
-      },
-      {
-        "Group": "Appearance",
-        "Name": "Show desktop icons",
-        "Desc": "This PC, Network, User files and Control Panel on the desktop",
-        "Arg": "-DesktopIcons",
-        "Checked": true
-      },
-      {
-        "Group": "Taskbar",
-        "Name": "Search as an icon only",
-        "Desc": "Shrinks the taskbar search box to a single icon",
-        "Arg": "-TaskbarSearchIcon",
-        "Checked": true
-      },
-      {
-        "Group": "Taskbar",
-        "Name": "Combine taskbar buttons",
-        "Desc": "Combine buttons only when the taskbar is full (change the mode in Settings.ps1)",
-        "Arg": "-TaskbarCombine",
-        "Checked": true
-      },
-      {
-        "Group": "Taskbar",
-        "Name": "End task in taskbar menu",
-        "Desc": "Right-click an app on the taskbar to end it (Windows 11)",
-        "Arg": "-EndTask",
-        "Checked": true
-      },
-      {
-        "Group": "Taskbar",
-        "Name": "Battery percentage",
-        "Desc": "Shows the battery percentage in the taskbar (Windows 11)",
-        "Arg": "-BatteryPercent",
-        "Checked": true
-      },
-      {
-        "Group": "File Explorer",
-        "Name": "Open Explorer at This PC",
-        "Desc": "Instead of Home / Quick Access",
-        "Arg": "-ExplorerThisPC",
-        "Checked": true
-      },
-      {
-        "Group": "File Explorer",
-        "Name": "Hide Quick Access history",
-        "Desc": "Stops showing recent files and folders",
-        "Arg": "-HideQuickAccessHistory",
-        "Checked": true
-      },
-      {
-        "Group": "Clock and system",
-        "Name": "Set the time zone",
-        "Desc": "Uses the time zone written in Settings.ps1",
-        "Arg": "-TimeZone",
-        "Checked": true
-      },
-      {
-        "Group": "Clock and system",
-        "Name": "12-hour clock",
-        "Desc": "Switches the clock to 12-hour format",
-        "Arg": "-TimeFormat12h",
-        "Checked": true
-      },
-      {
-        "Group": "Clock and system",
-        "Name": "Long file paths",
-        "Desc": "Allows paths longer than 260 characters (Windows 11)",
-        "Arg": "-LongPaths",
-        "Checked": true
-      },
-      {
-        "Group": "Careful - changes that are hard to undo",
-        "Name": "Turn off disk encryption",
-        "Desc": "Decrypts BitLocker / device encryption on every drive (asks you to type YES)",
-        "Arg": "-DisableEncryption",
-        "Checked": false
-      },
-      {
-        "Group": "Careful - changes that are hard to undo",
-        "Name": "Turn off Smart App Control",
-        "Desc": "One-way switch: cannot be turned back on without resetting Windows (Windows 11)",
-        "Arg": "-SmartAppControl",
-        "Checked": false
-      }
-    ]
-  },
-  "K": {
-    "Name": "Activate Windows (OEM)",
-    "Group": "Windows",
-    "Desc": "Key from BIOS; pop-up if none",
-    "Type": "ps1",
-    "Url": "{Scripts}/OemActivate.ps1",
-    "Hidden": true,
-    "Sha256": "88bd07807170bfa9faf8c4923c8d7a416e5be54dc57059ca9ab6d8e0e56b3bfd"
-  },
-  "365": {
-    "Name": "Microsoft 365",
-    "Group": "Current versions",
-    "Desc": "Starts the Microsoft 365 installer",
-    "Type": "exe",
-    "Url": "{Apps}/365.exe",
-    "Sha256": "be1259aa53e801ec8d210b9f6d291e1390eefa393c737c2353112750f8aeffd1"
-  },
-  "24": {
-    "Name": "Office 2024",
-    "Group": "Current versions",
-    "Desc": "Starts the Office 2024 installer",
-    "Type": "exe",
-    "Url": "{Apps}/24.exe",
-    "Sha256": "71e2a4d29f9072741d4c8174dd67fd85672497ce3644536f0b71de5a022f26e5"
-  },
-  "21": {
-    "Name": "Office 2021",
-    "Group": "Current versions",
-    "Desc": "Starts the Office 2021 installer",
-    "Type": "exe",
-    "Url": "{Apps}/21.exe",
-    "Sha256": "87edf8c6a4c53d79a7de4c2441629a3a2f1f40bf570512721d53619a28bdd7f9"
-  },
-  "19": {
-    "Name": "Office 2019",
-    "Group": "Older versions",
-    "Desc": "Starts the Office 2019 installer",
-    "Type": "exe",
-    "Url": "{Apps}/19.exe",
-    "Sha256": "9ce751f64393e17e552d7622915b38ae2c6d31c4c75f6d9b3bfe581ef7c336b4"
-  },
-  "16": {
-    "Name": "Office 2016",
-    "Group": "Older versions",
-    "Desc": "Starts the Office 2016 installer",
-    "Type": "exe",
-    "Url": "{Apps}/16.exe",
-    "Sha256": "ddc577e3e7f27f1a4f291dbf238e5ace0dee082118807f0420799bf4d31a1786"
-  },
-  "13": {
-    "Name": "Office 2013",
-    "Group": "Older versions",
-    "Desc": "Starts the Office 2013 installer",
-    "Type": "exe",
-    "Url": "{Apps}/13.exe",
-    "Sha256": "65f5b38db99e3cf000b75cbb66676a2592bcbc713dc4c26d49fe0755c6540c93"
-  },
-  "E": {
-    "Name": "Win11Debloat",
-    "Group": "Tweaks",
-    "Desc": "Opens its window (Win 10 + 11)",
-    "Type": "web",
-    "Url": [
-      "https://debloat.raphi.re/",
-      "https://raw.githubusercontent.com/Raphire/Win11Debloat/master/Get.ps1"
-    ]
-  },
-  "G": {
-    "Name": "Chris Titus utility",
-    "Group": "Tweaks",
-    "Desc": "WinUtil: installs and tweaks",
-    "Type": "web",
-    "Url": "https://christitus.com/win"
-  },
-  "D1": {
-    "Name": "LCDtest",
-    "Group": "Hardware tests",
-    "Desc": "Screen colours, dead pixels",
-    "Type": "exe",
-    "Url": "{Apps}/LCDtest.exe",
-    "Sha256": "e13614440ce62553c27acb1b6b4099a1d8fb59031a9ef77c3c3cc42af0c4c084",
-    "Extra": false
-  },
-  "D2": {
-    "Name": "Camera",
-    "Group": "Hardware tests",
-    "Desc": "Webcam test",
-    "Type": "exe",
-    "Url": "{Apps}/Camera.exe",
-    "Sha256": "c1984aefaca42b0d727f95fa31d2d9db5123bd211888cf07faa0ade203d9d3e3",
-    "Extra": false
-  },
-  "D3": {
-    "Name": "AquaKeyTest",
-    "Group": "Hardware tests",
-    "Desc": "Keyboard tester",
-    "Type": "exe",
-    "Url": "{Apps}/AquaKeyTest.exe",
-    "Sha256": "18fb0569c364d39564d14242769896407e80be8588260ed6e955026298077acd",
-    "Extra": false
-  },
-  "D4": {
-    "Name": "MemTest64",
-    "Group": "Hardware tests",
-    "Desc": "RAM stress test",
-    "Type": "exe",
-    "Url": "{Apps}/MemTest64.exe",
-    "Sha256": "e0e3e405f90a44fedef0ccc0b428c65e753d39df7963c3c23fe3ae77d36971f9",
-    "Extra": false
-  },
-  "D5": {
-    "Name": "BatteryInfoView",
-    "Group": "Information",
-    "Desc": "Battery health and details",
-    "Type": "exe",
-    "Url": "{Apps}/BatteryInfoView.exe",
-    "Sha256": "cadd8c7dbf3a52880128352e6a1c2ea875df847582240e3f40a15fdd18a7cdfd",
-    "Extra": false
-  },
-  "D6": {
-    "Name": "OemKey",
-    "Group": "Information",
-    "Desc": "Key stored in the BIOS",
-    "Type": "exe",
-    "Url": "{Apps}/OemKey.exe",
-    "Sha256": "290bec729f5dd21229736e12790e276f62554b1fae4989b9544e627878612463",
-    "Extra": false
-  },
-  "D7": {
-    "Name": "ShowKeyPlus",
-    "Group": "Information",
-    "Desc": "Installed Windows key, edition",
-    "Type": "exe",
-    "Url": "{Apps}/ShowKeyPlus.exe",
-    "Sha256": "5c79be402e002592d747877826a4bc95cef666e1ddc1177d3c7d3a97b9db87bf",
-    "Extra": false
-  },
-  "D8": {
-    "Name": "lusrmgr",
-    "Group": "Information",
-    "Desc": "Local users and groups",
-    "Type": "exe",
-    "Url": "{Apps}/lusrmgr.exe",
-    "Sha256": "976d1b08533bd9b2352f631a6c5ff074e675457e773e4d4c185f28308df26b79",
-    "Extra": false
-  },
-  "Y1": {
-    "Name": "Settings (quiet)",
-    "Group": "Helpers",
-    "Desc": "Apply all, no Explorer restart",
-    "Type": "ps1",
-    "Url": "{Scripts}/Settings.ps1",
-    "Args": "-All -NoElevate -NoRestartExplorer",
-    "Show": false,
-    "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b"
-  },
-  "Y2": {
-    "Name": "Win11Debloat (silent)",
-    "Group": "Helpers",
-    "Desc": "Defaults, no questions",
-    "Type": "web",
-    "Url": [
-      "https://debloat.raphi.re/",
-      "https://raw.githubusercontent.com/Raphire/Win11Debloat/master/Get.ps1"
-    ],
-    "Args": "-RunDefaults -Silent",
-    "Show": false
-  }
+    },
+    {
+      "Name": "Office",
+      "Desc": "Microsoft 365 and older versions",
+      "Tools": [
+        {
+          "Id": "M365",
+          "Name": "Microsoft 365",
+          "Desc": "Microsoft 365 installer",
+          "Group": "Current versions",
+          "Type": "exe",
+          "Url": "{Apps}/365.exe",
+          "Sha256": "be1259aa53e801ec8d210b9f6d291e1390eefa393c737c2353112750f8aeffd1",
+          "OneClick": true
+        },
+        {
+          "Id": "O2024",
+          "Name": "Office 2024",
+          "Desc": "Office 2024 installer",
+          "Group": "Current versions",
+          "Type": "exe",
+          "Url": "{Apps}/24.exe",
+          "Sha256": "71e2a4d29f9072741d4c8174dd67fd85672497ce3644536f0b71de5a022f26e5"
+        },
+        {
+          "Id": "O2021",
+          "Name": "Office 2021",
+          "Desc": "Office 2021 installer",
+          "Group": "Current versions",
+          "Type": "exe",
+          "Url": "{Apps}/21.exe",
+          "Sha256": "87edf8c6a4c53d79a7de4c2441629a3a2f1f40bf570512721d53619a28bdd7f9"
+        },
+        {
+          "Id": "O2019",
+          "Name": "Office 2019",
+          "Desc": "Office 2019 installer",
+          "Group": "Older versions",
+          "Type": "exe",
+          "Url": "{Apps}/19.exe",
+          "Sha256": "9ce751f64393e17e552d7622915b38ae2c6d31c4c75f6d9b3bfe581ef7c336b4"
+        },
+        {
+          "Id": "O2016",
+          "Name": "Office 2016",
+          "Desc": "Office 2016 installer",
+          "Group": "Older versions",
+          "Type": "exe",
+          "Url": "{Apps}/16.exe",
+          "Sha256": "ddc577e3e7f27f1a4f291dbf238e5ace0dee082118807f0420799bf4d31a1786"
+        },
+        {
+          "Id": "O2013",
+          "Name": "Office 2013",
+          "Desc": "Office 2013 installer",
+          "Group": "Older versions",
+          "Type": "exe",
+          "Url": "{Apps}/13.exe",
+          "Sha256": "65f5b38db99e3cf000b75cbb66676a2592bcbc713dc4c26d49fe0755c6540c93"
+        }
+      ]
+    },
+    {
+      "Name": "Tweaks",
+      "Desc": "Debloat and Windows utilities",
+      "Tools": [
+        {
+          "Id": "DEBLOAT",
+          "Name": "Win11Debloat",
+          "Desc": "Opens its window (Win 10 + 11)",
+          "Group": "Tweaks",
+          "Type": "web",
+          "Url": [
+            "https://debloat.raphi.re/",
+            "https://raw.githubusercontent.com/Raphire/Win11Debloat/master/Get.ps1"
+          ],
+          "OneClick": true,
+          "OneClickArgs": "-RunDefaults -Silent"
+        },
+        {
+          "Id": "WINUTIL",
+          "Name": "Chris Titus utility",
+          "Desc": "WinUtil: installs and tweaks",
+          "Group": "Tweaks",
+          "Type": "web",
+          "Url": "https://christitus.com/win"
+        }
+      ]
+    },
+    {
+      "Name": "Diagnostics",
+      "Desc": "Hardware test tools",
+      "Tools": [
+        {
+          "Id": "LCDTEST",
+          "Name": "LCDtest",
+          "Desc": "Screen colours, dead pixels",
+          "Group": "Hardware tests",
+          "Type": "exe",
+          "Url": "{Apps}/LCDtest.exe",
+          "Sha256": "e13614440ce62553c27acb1b6b4099a1d8fb59031a9ef77c3c3cc42af0c4c084",
+          "InOneClick": false
+        },
+        {
+          "Id": "CAMERA",
+          "Name": "Camera",
+          "Desc": "Webcam test",
+          "Group": "Hardware tests",
+          "Type": "exe",
+          "Url": "{Apps}/Camera.exe",
+          "Sha256": "c1984aefaca42b0d727f95fa31d2d9db5123bd211888cf07faa0ade203d9d3e3",
+          "InOneClick": false
+        },
+        {
+          "Id": "AQUAKEY",
+          "Name": "AquaKeyTest",
+          "Desc": "Keyboard tester",
+          "Group": "Hardware tests",
+          "Type": "exe",
+          "Url": "{Apps}/AquaKeyTest.exe",
+          "Sha256": "18fb0569c364d39564d14242769896407e80be8588260ed6e955026298077acd",
+          "InOneClick": false
+        },
+        {
+          "Id": "MEMTEST",
+          "Name": "MemTest64",
+          "Desc": "RAM stress test",
+          "Group": "Hardware tests",
+          "Type": "exe",
+          "Url": "{Apps}/MemTest64.exe",
+          "Sha256": "e0e3e405f90a44fedef0ccc0b428c65e753d39df7963c3c23fe3ae77d36971f9",
+          "InOneClick": false
+        },
+        {
+          "Id": "BATTERY",
+          "Name": "BatteryInfoView",
+          "Desc": "Battery health and details",
+          "Group": "Information",
+          "Type": "exe",
+          "Url": "{Apps}/BatteryInfoView.exe",
+          "Sha256": "cadd8c7dbf3a52880128352e6a1c2ea875df847582240e3f40a15fdd18a7cdfd",
+          "InOneClick": false
+        },
+        {
+          "Id": "OEMKEY",
+          "Name": "OemKey",
+          "Desc": "Key stored in the BIOS",
+          "Group": "Information",
+          "Type": "exe",
+          "Url": "{Apps}/OemKey.exe",
+          "Sha256": "290bec729f5dd21229736e12790e276f62554b1fae4989b9544e627878612463",
+          "InOneClick": false
+        },
+        {
+          "Id": "SHOWKEY",
+          "Name": "ShowKeyPlus",
+          "Desc": "Installed Windows key, edition",
+          "Group": "Information",
+          "Type": "exe",
+          "Url": "{Apps}/ShowKeyPlus.exe",
+          "Sha256": "5c79be402e002592d747877826a4bc95cef666e1ddc1177d3c7d3a97b9db87bf",
+          "InOneClick": false
+        },
+        {
+          "Id": "LUSRMGR",
+          "Name": "lusrmgr",
+          "Desc": "Local users and groups",
+          "Group": "Information",
+          "Type": "exe",
+          "Url": "{Apps}/lusrmgr.exe",
+          "Sha256": "976d1b08533bd9b2352f631a6c5ff074e675457e773e4d4c185f28308df26b79",
+          "InOneClick": false
+        }
+      ]
+    }
+  ],
+  "Tools": [
+    {
+      "Id": "I",
+      "Name": "System information",
+      "Desc": "Model, serial, specs, copy",
+      "Group": "Info",
+      "Type": "ps1",
+      "Url": "{Scripts}/SystemInfo.ps1",
+      "Sha256": "a7f0cf78526a1fcf6ef05ae520dd989e9f4abdbe437d62eacafdd4b6e947738f",
+      "Hidden": true,
+      "InOneClick": false
+    }
+  ]
 }
