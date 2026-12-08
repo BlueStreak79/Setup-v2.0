@@ -6,6 +6,8 @@
   "Theme": "Aurora",
   "_ui": "\"gui\" = the window (with theme dots, numbered cards, activity log). \"console\" = the text menu. If the window cannot open, the text menu is used automatically.",
   "Ui": "gui",
+  "_activity": "Where the Live activity panel sits in the window: Right, Left, Bottom or Hidden. You can also change it any time from the 3-line menu (top right) and drag its edge to resize it.",
+  "ActivityPosition": "Right",
   "GuiUrl": "{Base}/Gui.ps1",
   "_themes": "Pick one name from Themes below (25 ready-made). Copy any block and change the colours to make your own - it appears in the window's Theme drop-down automatically.",
   "Background": "Black",

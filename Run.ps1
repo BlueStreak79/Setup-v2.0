@@ -730,9 +730,9 @@ function Get-ToolDest {
     return (Join-Path $script:WorkDir ('{0}.{1}' -f $safeName, $ext))
 }
 
-function Start-Prefetch {
-    # Downloads the files of several tools at the same time (instead of one after another).
-    # Best effort only: anything that fails here is simply downloaded again, with retries, when its turn comes.
+function Begin-Prefetch {
+    # Starts downloading the files of several tools at the same time and returns at once with a list of running downloads.
+    # (Plain links - the files are checked by their hash afterwards, so an old cached copy is simply downloaded again.)
     param([string[]]$Keys)
     $jobs = New-Object Collections.Generic.List[object]
     foreach ($k in $Keys) {
@@ -744,12 +744,21 @@ function Start-Prefetch {
             if (Get-Prop $tool 'Path') { continue }
             $dest = Get-ToolDest $tool $type
             if (Test-Path -LiteralPath $dest) { continue }
-            $url = Add-CacheBuster (Expand-Vars ([string]@(Get-Prop $tool 'Url')[0]))
+            $url = Expand-Vars ([string]@(Get-Prop $tool 'Url')[0])
             $client = New-Object Net.WebClient
             $jobs.Add(@{ Client = $client; Task = $client.DownloadFileTaskAsync($url, $dest); Dest = $dest })
         } catch { Write-Log ('Prefetch could not start for {0} : {1}' -f $k, $_.Exception.Message) 'WARN' }
     }
-    if ($jobs.Count -lt 2) {                                       # one file gains nothing from this
+    return , $jobs
+}
+
+function Wait-Prefetch {
+    # Waits for the downloads of Begin-Prefetch and tidies up. Anything that failed is simply downloaded again,
+    # with retries, when its turn comes.
+    param($Jobs)
+    $jobs = @($Jobs)
+    if ($jobs.Count -eq 0) { return }
+    if ($jobs.Count -lt 2) {                                       # one file gains nothing from announcing it
         foreach ($j in $jobs) { try { $j.Task.Wait(180000) | Out-Null } catch { } }
     } else {
         Write-Status ('Downloading {0} files at the same time...' -f $jobs.Count) 'Dim'
@@ -764,6 +773,11 @@ function Start-Prefetch {
         }
         try { $j.Client.Dispose() } catch { }
     }
+}
+
+function Start-Prefetch {
+    param([string[]]$Keys)
+    Wait-Prefetch (Begin-Prefetch -Keys $Keys)
 }
 
 function Get-ToolFile {
@@ -792,12 +806,23 @@ function Get-ToolFile {
     }
 
     foreach ($url in $urls) {
+        $bust = $false
         for ($try = 1; $try -le 3; $try++) {
             Write-Status ('Downloading {0} (attempt {1}/3)...' -f $name, $try) 'Info'
             $permanent = $false
             try {
-                Invoke-WebRequest -Uri (Add-CacheBuster $url) -OutFile $dest -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
+                $fetchUrl = $url
+                if ($bust) { $fetchUrl = Add-CacheBuster $url }
+                Invoke-WebRequest -Uri $fetchUrl -OutFile $dest -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
                 if ((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Length -gt 0)) {
+                    if ($sha -and $script:Config.VerifyHashes -and -not $bust) {          # the first copy may come from an old cache: look quietly
+                        if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ine $sha.Trim()) {
+                            Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+                            $bust = $true
+                            Write-Log ('Hash differs for {0} - fetching a fresh copy.' -f $name) 'WARN'
+                            continue
+                        }
+                    }
                     if (Confirm-FileHash $dest $sha) { return $dest }
                     Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
                     break                                   # wrong file: retrying the same link will not help, try the next one
@@ -1008,6 +1033,9 @@ function Invoke-ToolByKey {
         $keepOpen = [bool](Get-Prop $tool 'KeepOpen' $false)         # true = the window waits for ENTER when finished
         $style    = 'Normal'
         if ($hidden) { $style = 'Hidden' }
+        elseif ($script:GuiQueue -and @('ps1', 'web') -contains $type -and -not $keepOpen -and -not [bool](Get-Prop $tool 'Visible' $false)) {
+            $style = 'Hidden'                                                     # the window's Live activity shows what they print
+        }
 
         $sp = @{ PassThru = $true; WindowStyle = $style }
         if ($type -eq 'exe' -or $type -eq 'cmd') {

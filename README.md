@@ -17,6 +17,7 @@ A window opens (or the text menu - see below). Nothing stays on the PC: every fi
 | change the default theme | config.json | `"Theme": "Gold"` or `"Theme": 12` (number = position in the Theme menu) |
 | move the repo / change links | config.json | change `Vars` |
 | switch window <-> text menu | config.json | `"Ui": "gui"` or `"Ui": "console"` |
+| where Live activity sits | config.json | `"ActivityPosition": "Right"` (or Left, Bottom, Hidden) - also in the 3-line menu |
 
 Start from **extra.example.json**: rename it to extra.json. (If you already have an extra.json with your own tools, keep it - the older "one block per key" layout still works.)
 
@@ -34,11 +35,13 @@ The main screen: **F** one-click setup, **1-4** the menus, **I** system informat
 
 ## The window
 
-- **Title bar:** this PC's model, serial, CPU, RAM, storage, graphics and Windows version with **Copy serial** / **Copy all**; **Theme** (25 themes, numbered), **Reload**, **Text menu**.
-- **Right: Live activity** - a PowerShell-style log of everything that runs: the commands started, steps, process IDs and whatever the PowerShell tools print.
-- **One-click setup** opens a tick-list: every tool, one section per menu, your defaults pre-ticked. Untick, tick extras, press Start (or "Run defaults now").
-- **Settings: choose** shows each Windows setting as a tick-box.
-- Every click runs in its own hidden process, so the window cannot freeze. If the window cannot open, the text menu starts and says why.
+- **3-line menu (top right):** switch to the text menu, reload the tool lists, open the log folder, move the Live activity panel (Right / Left / Bottom / Hide), clear it, and pick a theme (25, numbered).
+  The panel's edge can be dragged to make it bigger or smaller; the **Move** button on the panel cycles its position.
+- **Title bar:** this PC's model, serial, CPU, RAM, storage, graphics and Windows version with **Copy serial** / **Copy all**. The quick facts appear first, memory / drives / graphics a moment later.
+- **Live activity** is a PowerShell-style log of everything that runs: the commands started, steps, process IDs and whatever the PowerShell tools print. PowerShell tools run hidden - this panel is where you watch them.
+- **One-click setup** opens a tick-list: every tool, one section per menu, your defaults pre-ticked. Untick, tick extras, press Start (or "Run defaults now"). **Settings: choose** shows each Windows setting as a tick-box.
+- **Speed:** a helper PowerShell is kept loaded and waiting (and starts downloading the one-click tools), so a click starts a tool at once. Tool files are fetched without waiting for GitHub's cache; a changed file is detected by its hash and downloaded fresh.
+- Every click runs outside the window, so the window cannot freeze. If the window cannot open, the text menu starts and says why.
 
 ## The text menu (same lists, same numbering)
 
