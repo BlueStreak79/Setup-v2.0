@@ -3,35 +3,32 @@
     The window version of Blue's Setup menu. Loaded by Run.ps1 - it is not run on its own.
 
 .DESCRIPTION
-    Left side : the one-click button, the categories (sub-menus) and quick actions.
-    Right side: the tools of the chosen category as numbered cards (click one, or press its number).
-    Top right : colour-theme dots - click one to change the whole look live.
-    Bottom    : an activity log that shows what each tool is doing.
+    Title bar : this PC's details (Copy serial / Copy all) and a 3-line menu: text menu, reload, theme,
+                where the Live activity panel sits (right / left / bottom / hidden), clear, open logs.
+    Left      : the one-click button, the menus and quick actions.
+    Middle    : the tools of the chosen menu as numbered cards (click one, or press its number).
+    Activity  : a PowerShell-style log of everything that runs. You can drag its edge to resize it.
 
-    Tools run on background threads, so the window never freezes while something downloads or installs.
-    It uses the same engine as the text menu (Invoke-ToolByKey in Run.ps1), so downloads, hash checks,
-    mirrors and groups behave exactly the same. If anything stops the window from opening, Run.ps1
-    simply shows the text menu instead.
+    Every click is handed to a hidden helper PowerShell process (one is kept warmed up, so tools start at once),
+    so the window itself never waits for a download or an installer. It uses the same engine as the text menu
+    (Invoke-ToolByKey in Run.ps1). If anything stops the window from opening, Run.ps1 shows the text menu instead.
 #>
 
 # ============================================================================
 # 1. COLOURS AND THEMES
 # ============================================================================
-function script:New-GuiBrush {
+function script:ConvertTo-GuiColor {
     param([string]$Hex)
-    $color = [Windows.Media.ColorConverter]::ConvertFromString($Hex)
-    return (New-Object Windows.Media.SolidColorBrush $color)
+    return [Windows.Media.Color][Windows.Media.ColorConverter]::ConvertFromString($Hex)
 }
 
 function script:New-GuiGradient {
     param([string]$From, [string]$To)
-    $brush = New-Object Windows.Media.LinearGradientBrush
-    $brush.StartPoint = New-Object Windows.Point 0, 0
-    $brush.EndPoint   = New-Object Windows.Point 1, 0
-    $c1 = [Windows.Media.ColorConverter]::ConvertFromString($From)
-    $c2 = [Windows.Media.ColorConverter]::ConvertFromString($To)
-    [void]$brush.GradientStops.Add((New-Object Windows.Media.GradientStop -ArgumentList $c1, 0.0))
-    [void]$brush.GradientStops.Add((New-Object Windows.Media.GradientStop -ArgumentList $c2, 1.0))
+    $brush = [Windows.Media.LinearGradientBrush]::new()
+    $brush.StartPoint = [Windows.Point]::new(0, 0)
+    $brush.EndPoint   = [Windows.Point]::new(1, 0)
+    [void]$brush.GradientStops.Add([Windows.Media.GradientStop]::new((ConvertTo-GuiColor $From), 0.0))
+    [void]$brush.GradientStops.Add([Windows.Media.GradientStop]::new((ConvertTo-GuiColor $To), 1.0))
     return $brush
 }
 
@@ -65,105 +62,511 @@ function script:Set-GuiTheme {
         Accent = $c['Accent']; Group = $c['Group']; Text = $c['Text']; Dim = $c['Dim']
         Good = $c['Good']; Warn = $c['Warn']; Bad = $c['Bad']; Border = $c['Border']
     }
-    foreach ($key in $colors.Keys) { $script:GuiWindow.Resources[$key] = New-GuiBrush $colors[$key] }
-    $script:GuiWindow.Resources['Grad'] = New-GuiGradient $c['GradientFrom'] $c['GradientTo']
-
-    foreach ($chip in $script:GuiChips) {
-        if ($chip.Tag -eq $Name) { $chip.BorderBrush = $script:GuiWindow.Resources['Text'] }
-        else { $chip.BorderBrush = [Windows.Media.Brushes]::Transparent }
+    # The window's colours are brushes in its resource list. Changing the Color of each existing brush
+    # re-colours everything at once and never hands WPF a new object. (If a brush ever turns out to be
+    # locked, a fresh one is put in its place instead.)
+    foreach ($key in $colors.Keys) {
+        $color = ConvertTo-GuiColor $colors[$key]
+        $existing = $script:GuiWindow.Resources[$key]
+        if ($existing -is [Windows.Media.SolidColorBrush] -and -not $existing.IsFrozen) { $existing.Color = $color }
+        else { $script:GuiWindow.Resources[$key] = [Windows.Media.SolidColorBrush]::new($color) }
     }
+    $fromColor = ConvertTo-GuiColor $c['GradientFrom']
+    $toColor   = ConvertTo-GuiColor $c['GradientTo']
+    $grad = $script:GuiWindow.Resources['Grad']
+    if ($grad -is [Windows.Media.LinearGradientBrush] -and -not $grad.IsFrozen -and $grad.GradientStops.Count -ge 2) {
+        $grad.GradientStops[0].Color = $fromColor
+        $grad.GradientStops[1].Color = $toColor
+    } else {
+        $script:GuiWindow.Resources['Grad'] = New-GuiGradient $c['GradientFrom'] $c['GradientTo']
+    }
+
     $script:GuiThemeName = $Name
+    $themeNames = @()
+    if ($script:Config.Themes) { $themeNames = @($script:Config.Themes.PSObject.Properties | ForEach-Object { $_.Name }) }
+    $themeNumber = [Array]::IndexOf($themeNames, $Name) + 1
+    $script:GuiWindow.FindName('MenuThemeBtn').Content = ('Theme {0}:  {1}' -f $themeNumber, $Name)
+    foreach ($themeName in @($script:GuiThemeItems.Keys)) {                 # mark the current one in the drop-down
+        $role = 'Card'
+        if ($themeName -eq $Name) { $role = 'CardHover' }
+        $script:GuiThemeItems[$themeName].SetResourceReference([Windows.Controls.Control]::BackgroundProperty, $role)
+    }
+}
+
+function script:Build-GuiThemeList {
+    # One row per theme in config.json (colour swatch + name) inside the Theme drop-down.
+    $list = $script:GuiWindow.FindName('ThemeList')
+    $list.Children.Clear()
+    $script:GuiThemeItems = @{}
+    if (-not $script:Config.Themes) { return }
+    $themeNumber = 0
+    foreach ($prop in $script:Config.Themes.PSObject.Properties) {
+        $themeNumber++
+        $colors = Get-GuiThemeColors $prop.Name
+        $item = New-Object Windows.Controls.Button
+        $item.Style = $script:GuiWindow.FindResource('NavBtn')
+        $item.Padding = New-Object Windows.Thickness 10, 7, 10, 7
+        $item.Margin = New-Object Windows.Thickness 0, 0, 0, 3
+        $item.HorizontalContentAlignment = 'Left'
+        $item.Tag = $prop.Name
+
+        $row = New-Object Windows.Controls.StackPanel
+        $row.Orientation = 'Horizontal'
+        $swatch = New-Object Windows.Controls.Border
+        $swatch.Width = 46; $swatch.Height = 16
+        $swatch.CornerRadius = New-Object Windows.CornerRadius 5
+        $swatch.Margin = New-Object Windows.Thickness 0, 0, 12, 0
+        $swatch.Background = New-GuiGradient $colors['GradientFrom'] $colors['GradientTo']
+        $label = New-Object Windows.Controls.TextBlock
+        $label.Text = ('{0,2}   {1}' -f $themeNumber, $prop.Name)
+        $label.FontFamily = [Windows.Media.FontFamily]::new('Consolas')
+        $label.VerticalAlignment = 'Center'
+        $label.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+        [void]$row.Children.Add($swatch)
+        [void]$row.Children.Add($label)
+        $item.Content = $row
+
+        $item.Add_Click({
+            param($sender, $e)
+            Set-GuiTheme ([string]$sender.Tag)
+        })
+        [void]$list.Children.Add($item)
+        $script:GuiThemeItems[[string]$prop.Name] = $item
+    }
 }
 
 # ============================================================================
-# 2. RUNNING TOOLS ON BACKGROUND THREADS
+# 2. HELPER PROCESSES  (every tool runs outside the window, so the window never waits)
 # ============================================================================
-function script:New-GuiPool {
-    # A pool of background PowerShell sessions that know the engine functions from Run.ps1.
-    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    $engine = @('Write-Log', 'Get-Prop', 'Expand-Vars', 'Test-PermanentFailure', 'Get-ToolType', 'Get-ToolDest',
-                'Start-Prefetch', 'Confirm-FileHash', 'Get-ToolFile', 'New-RunnerScript', 'Invoke-ToolByKey', 'Write-Status')
+
+# Reading this PC's details (model, serial, CPU ...). It runs inside a helper in two stages: the quick facts first,
+# the slower ones (memory modules, drives, graphics) second - so most of the title bar fills in within a second or two.
+$script:GuiSysInfoCode = @'
+function Get-CimSafe {
+    param([string]$Class)
+    try { return @(Get-CimInstance -ClassName $Class -ErrorAction Stop) } catch { return @() }
+}
+function Join-Text {
+    param([object[]]$Parts, [string]$Separator = ' ')
+    $clean = @($Parts | Where-Object { $_ -and ([string]$_).Trim() } | ForEach-Object { ([string]$_).Trim() })
+    return ($clean -join $Separator)
+}
+function Get-OrNA {
+    param($Text)
+    if ($null -eq $Text -or [string]::IsNullOrWhiteSpace([string]$Text)) { return 'N/A' }
+    return ([string]$Text).Trim()
+}
+function Format-Size {
+    param([double]$Bytes)
+    $gb = [math]::Round($Bytes / 1e9)
+    if ($gb -ge 1000) { return ('{0} TB' -f [math]::Round($gb / 1000, 2)) }
+    return ('{0} GB' -f $gb)
+}
+function New-InfoRow {
+    param([string]$Label, $Value)
+    return [pscustomobject]@{ Label = $Label; Value = (Get-OrNA $Value) }
+}
+function Get-QuickRows {
+    $cs   = Get-CimSafe Win32_ComputerSystem | Select-Object -First 1
+    $bios = Get-CimSafe Win32_BIOS           | Select-Object -First 1
+    $bb   = Get-CimSafe Win32_BaseBoard      | Select-Object -First 1
+    $os   = Get-CimSafe Win32_OperatingSystem | Select-Object -First 1
+    $cpus = @(Get-CimSafe Win32_Processor)
+
+    $cpuText = ''
+    if ($cpus.Count -gt 0) {
+        $cores   = ($cpus | Measure-Object -Property NumberOfCores -Sum).Sum
+        $threads = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+        $cpuText = (([string]$cpus[0].Name) -replace '\s+', ' ').Trim()
+        if ($cores -and $threads) { $cpuText += ('  ({0} cores / {1} threads)' -f $cores, $threads) }
+    }
+    $biosDate = ''
+    if ($bios -and $bios.ReleaseDate) { $biosDate = '(' + $bios.ReleaseDate.ToString('yyyy-MM-dd') + ')' }
+
+    $caption = ''; $versionText = ''; $installed = ''
+    if ($os) {
+        $caption = [string]$os.Caption
+        if ([int]$os.BuildNumber -ge 22000) { $caption = $caption -replace 'Windows 10', 'Windows 11' }
+        $display = ''; $ubr = ''
+        try {
+            $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+            $display = [string]$cv.DisplayVersion
+            $ubr = [string]$cv.UBR
+        } catch { }
+        $build = [string]$os.BuildNumber
+        if ($ubr) { $build += '.' + $ubr }
+        $versionText = Join-Text @($display, ('(build {0})' -f $build), [string]$os.OSArchitecture) ', '
+        $versionText = $versionText -replace ', \(build', '  (build'
+        if ($os.InstallDate) { $installed = $os.InstallDate.ToString('yyyy-MM-dd') }
+    }
+    $total = ''
+    if ($cs) { $total = ('{0} GB' -f [math]::Round($cs.TotalPhysicalMemory / 1GB)) }
+
+    $rows = New-Object Collections.Generic.List[object]
+    $rows.Add((New-InfoRow 'Computer name' $env:COMPUTERNAME))
+    $rows.Add((New-InfoRow 'Model' (Join-Text @($cs.Manufacturer, $cs.Model))))
+    $rows.Add((New-InfoRow 'Serial number' $bios.SerialNumber))
+    $rows.Add((New-InfoRow 'BIOS' (Join-Text @($bios.SMBIOSBIOSVersion, $biosDate))))
+    $rows.Add((New-InfoRow 'Motherboard' (Join-Text @($bb.Manufacturer, $bb.Product))))
+    $rows.Add((New-InfoRow 'Processor' $cpuText))
+    $rows.Add((New-InfoRow 'Memory' $total))
+    $rows.Add((New-InfoRow 'Windows' $caption))
+    $rows.Add((New-InfoRow 'Version' $versionText))
+    $rows.Add((New-InfoRow 'Installed' $installed))
+    return @($rows)
+}
+function Get-SlowRows {
+    $ramTypes = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 34 = 'DDR5'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 35 = 'LPDDR5' }
+    $cs = Get-CimSafe Win32_ComputerSystem | Select-Object -First 1
+    $memory = ''
+    if ($cs) { $memory = ('{0} GB' -f [math]::Round($cs.TotalPhysicalMemory / 1GB)) }
+    $modules = @(Get-CimSafe Win32_PhysicalMemory)
+    if ($modules.Count -gt 0) {
+        $sizes = ($modules | ForEach-Object { '{0} GB' -f [math]::Round($_.Capacity / 1GB) }) -join ' + '
+        $type = $ramTypes[[int]$modules[0].SMBIOSMemoryType]
+        $speed = $modules[0].ConfiguredClockSpeed
+        if (-not $speed) { $speed = $modules[0].Speed }
+        $speedText = ''
+        if ($speed) { $speedText = ('{0} MHz' -f $speed) }
+        $memory = ('{0}  ({1})' -f $memory, (Join-Text @($sizes, (Join-Text @($type, $speedText))) ', '))
+    }
+
+    $disks = @()
+    foreach ($d in (Get-CimSafe Win32_DiskDrive)) {
+        if ([string]$d.InterfaceType -eq 'USB') { continue }                 # internal drives only
+        $kind = ''
+        $id = ([string]$d.Model + ' ' + [string]$d.PNPDeviceID)
+        if ($id -match 'NVMe') { $kind = 'NVMe' }
+        if ($id -match 'SSD') { $kind = Join-Text @($kind, 'SSD') }
+        $disks += ('{0}  ({1})' -f (Get-OrNA $d.Model), (Join-Text @($kind, (Format-Size $d.Size)) ', '))
+    }
+    $gpus = @(Get-CimSafe Win32_VideoController | ForEach-Object { $_.Name })
+
+    $rows = New-Object Collections.Generic.List[object]
+    $rows.Add((New-InfoRow 'Memory' $memory))
+    $rows.Add((New-InfoRow 'Storage' ($disks -join "`n")))
+    $rows.Add((New-InfoRow 'Graphics' ($gpus -join "`n")))
+    return @($rows)
+}
+'@
+
+function script:New-GuiWorker {
+    # Writes worker.ps1 (the engine functions + the loaded settings) into the temp folder. Returns its path.
+    $engine = @('Write-Log', 'Get-Prop', 'Expand-Vars', 'Add-CacheBuster', 'Test-PermanentFailure', 'Get-ToolType', 'Get-ToolDest',
+                'Begin-Prefetch', 'Wait-Prefetch', 'Start-Prefetch', 'Confirm-FileHash', 'Get-ToolFile', 'New-RunnerScript',
+                'Invoke-ToolByKey', 'Invoke-ToolGroup', 'Invoke-ToolSelection', 'Write-Status')
+    $functions = New-Object Text.StringBuilder
     foreach ($name in $engine) {
         $cmd = Get-Command -Name $name -CommandType Function -ErrorAction Stop
-        $entry = New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry -ArgumentList $name, $cmd.Definition
-        $iss.Commands.Add($entry)
+        [void]$functions.AppendLine('function ' + $name + ' {')
+        [void]$functions.AppendLine($cmd.Definition)
+        [void]$functions.AppendLine('}')
+        [void]$functions.AppendLine('')
     }
-    $shared = [ordered]@{
-        Config = $script:Config; Vars = $script:Vars; Catalog = $script:Catalog; WorkDir = $script:WorkDir
-        LogFile = $script:LogFile; CacheDir = $script:CacheDir; GuiQueue = $script:GuiQueue; ProgressPreference = 'SilentlyContinue'
-    }
-    foreach ($key in $shared.Keys) {
-        $var = New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry -ArgumentList $key, $shared[$key], ''
-        $iss.Variables.Add($var)
-    }
-    $pool = [runspacefactory]::CreateRunspacePool(1, 6, $iss, $Host)
-    $pool.ApartmentState = 'MTA'
-    $pool.Open()
 
-    # Self-test: the engine must see its shared variables inside the pool, otherwise the window cannot work.
-    $probe = [powershell]::Create()
-    $probe.RunspacePool = $pool
-    [void]$probe.AddScript("Expand-Vars '{Base}'")
-    $result = @($probe.Invoke())
-    $probe.Dispose()
-    if ($result.Count -eq 0 -or [string]$result[0] -eq '{Base}' -or -not [string]$result[0]) { throw 'The background session could not see its settings.' }
-    return $pool
+    # the loaded settings and tool list, handed to the helper as a file
+    $statePath = Join-Path $script:WorkDir 'state.xml'
+    $state = [pscustomobject]@{
+        Config = $script:Config; Vars = $script:Vars; Catalog = $script:Catalog
+        WorkDir = $script:WorkDir; LogFile = $script:LogFile; CacheDir = $script:CacheDir
+    }
+    Export-Clixml -InputObject $state -LiteralPath $statePath -Depth 10
+
+    $template = @'
+param([string]$Key, [string]$StatusFile, [string]$ExtraArgs = '', [string]$CommandFile = '', [int]$ParentPid = 0)
+$ProgressPreference = 'SilentlyContinue'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+$env:BLUESETUP_STATUS = $StatusFile        # tools started from here copy their output into this file
+
+@@FUNCTIONS@@
+@@SYSINFO@@
+$state = Import-Clixml -LiteralPath '@@STATE@@'
+$script:Config   = $state.Config
+$script:Vars     = $state.Vars
+$script:Catalog  = $state.Catalog
+$script:WorkDir  = $state.WorkDir
+$script:LogFile  = $state.LogFile
+$script:CacheDir = $state.CacheDir
+
+# Write-Status looks for $script:GuiQueue: here it appends every line to the status file the window reads.
+$statusStream = [IO.File]::Open($StatusFile, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+$statusWriter = New-Object IO.StreamWriter($statusStream, (New-Object Text.UTF8Encoding($false)))
+$statusWriter.AutoFlush = $true
+$sink = {
+    param($item)
+    try { $statusWriter.WriteLine(('{0}|{1}' -f $item.Kind, (([string]$item.Message) -replace '[\r\n]+', ' '))) } catch { }
+}.GetNewClosure()
+$script:GuiQueue = New-Object psobject
+Add-Member -InputObject $script:GuiQueue -MemberType ScriptMethod -Name Enqueue -Value $sink
+
+# A "warm" helper is started ahead of time: it loads everything, starts downloading the one-click tools, then waits
+# for the window to hand it a command (a small text file). That is why a click starts a tool almost instantly.
+$prefetch = $null
+if ($CommandFile) {
+    try {
+        $defaults = @()
+        foreach ($stage in @($script:Catalog['F'].Items)) { foreach ($k in @($stage)) { $defaults += ([string]$k).Trim().ToUpper() } }
+        if ($defaults.Count -gt 0) { $prefetch = Begin-Prefetch -Keys $defaults }
+    } catch { }
+    [IO.File]::WriteAllText($CommandFile + '.ready', '1')
+    $idle = 0
+    while (-not (Test-Path -LiteralPath $CommandFile)) {
+        Start-Sleep -Milliseconds 50
+        $idle++
+        if ($idle % 50 -eq 0) {                                           # about every 2.5 seconds
+            if ($ParentPid -gt 0 -and -not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { return }   # the window is gone
+            if ($idle -gt 30000) { return }                               # waited 25 minutes: give up
+        }
+    }
+    $commandLines = [IO.File]::ReadAllLines($CommandFile)
+    $Key = $commandLines[0]
+    $ExtraArgs = ''
+    if ($commandLines.Count -gt 1) { $ExtraArgs = $commandLines[1] }
+    if ($prefetch) { Wait-Prefetch $prefetch }
+}
+
+try {
+    if ($Key -eq 'SYSINFO') {
+        # ExtraArgs = the JSON file to write (the second stage goes to the same name + ".2")
+        $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'Reading this PC''s details...' })
+        $quick = @(Get-QuickRows)
+        [IO.File]::WriteAllText($ExtraArgs + '.tmp', (ConvertTo-Json -InputObject $quick -Depth 3), (New-Object Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath ($ExtraArgs + '.tmp') -Destination $ExtraArgs -Force
+        $slow = @(Get-SlowRows)
+        [IO.File]::WriteAllText($ExtraArgs + '.2.tmp', (ConvertTo-Json -InputObject $slow -Depth 3), (New-Object Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath ($ExtraArgs + '.2.tmp') -Destination ($ExtraArgs + '.2') -Force
+        $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'PC details are complete.' })
+    }
+    elseif ($Key -eq 'SELECTION') {
+        # ExtraArgs = "<group key>|<ticked keys, comma separated>"
+        $parts = $ExtraArgs -split '\|', 2
+        [void](Invoke-ToolSelection -GroupKey $parts[0].Trim().ToUpper() -Keys @($parts[1] -split ','))
+    }
+    elseif ($Key -ne 'WARM') {
+        [void](Invoke-ToolByKey -Key $Key -ExtraArgs $ExtraArgs)
+    }
+} catch {
+    $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Bad'; Message = ('Stopped: ' + $_.Exception.Message) })
+}
+'@
+    $text = $template.Replace('@@FUNCTIONS@@', $functions.ToString()).Replace('@@SYSINFO@@', $script:GuiSysInfoCode).Replace('@@STATE@@', $statePath.Replace("'", "''"))
+    $path = Join-Path $script:WorkDir 'worker.ps1'
+    [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($true)))
+    return $path
+}
+
+function script:ConvertTo-PsLiteral {
+    param([string]$Text)
+    return ("'" + $Text.Replace("'", "''") + "'")
+}
+
+function script:Start-GuiProcess {
+    # Starts worker.ps1 hidden. The command is passed encoded, so no quote or space in a path can break it, and any
+    # error inside the helper (even a typo in the helper script) is written to the status file instead of vanishing.
+    # It is started directly (no Windows shell involved), which is quicker and cannot stall the window.
+    param([string]$Key, [string]$StatusFile, [string]$ExtraArgs = '', [string]$CommandFile = '')
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
+    $call = '& {0} -Key {1} -StatusFile {2}' -f (ConvertTo-PsLiteral $script:GuiWorker), (ConvertTo-PsLiteral $Key), (ConvertTo-PsLiteral $StatusFile)
+    if ($ExtraArgs)   { $call += (' -ExtraArgs ' + (ConvertTo-PsLiteral $ExtraArgs)) }
+    if ($CommandFile) { $call += (' -CommandFile ' + (ConvertTo-PsLiteral $CommandFile) + ' -ParentPid ' + $PID) }
+    $command = 'try { ' + $call + ' } catch { Add-Content -LiteralPath ' + (ConvertTo-PsLiteral $StatusFile) + ' -Value ("Bad|Helper error: " + $_.Exception.Message) -Encoding UTF8 }'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $psExe
+    $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $encoded
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+    return [System.Diagnostics.Process]::Start($info)
+}
+
+function script:Start-GuiWarmWorker {
+    # Keeps one helper loaded and waiting, so the next click does not pay for starting PowerShell.
+    try {
+        $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $status = Join-Path $script:WorkDir ('status-{0}.log' -f $id)
+        $command = Join-Path $script:WorkDir ('cmd-{0}.txt' -f $id)
+        $process = Start-GuiProcess -Key 'WARM' -StatusFile $status -CommandFile $command
+        $script:GuiWarm = @{ Process = $process; Status = $status; Command = $command }
+    } catch {
+        $script:GuiWarm = $null
+        Write-Log ('Could not start a warm helper: ' + $_.Exception.Message) 'WARN'
+    }
+}
+
+function script:Stop-GuiWarmWorker {
+    if ($script:GuiWarm) { try { if (-not $script:GuiWarm.Process.HasExited) { $script:GuiWarm.Process.Kill() } } catch { } }
+    $script:GuiWarm = $null
 }
 
 function script:Start-GuiAction {
-    param([string]$Key)
-    $shell = [powershell]::Create()
-    $shell.RunspacePool = $script:GuiPool
-    [void]$shell.AddCommand('Invoke-ToolByKey').AddParameter('Key', $Key)
-    $script:GuiJobs.Add(@{ Shell = $shell; Handle = $shell.BeginInvoke(); Key = $Key })
+    # Runs a tool in a helper process. -Silent = a background lookup (no "running" indicator).
+    param([string]$Key, [string]$ExtraArgs = '', [switch]$Silent, [string]$JsonPath = '')
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $label = $Key
+    if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
+    elseif ($script:Catalog.Contains($Key)) { $label = [string]$script:Catalog[$Key].Name }
+    if (-not $Silent) { Add-GuiLogLine 'Info' ('Starting {0} ...' -f $label) }
+
+    try {
+        $warm = $script:GuiWarm
+        $ready = $false
+        if ($warm -and $Key -ne 'SYSINFO') {
+            try { $ready = (-not $warm.Process.HasExited) -and (Test-Path -LiteralPath ($warm.Command + '.ready')) } catch { $ready = $false }
+        }
+        if ($ready) {
+            # hand the command to the helper that is already waiting
+            $tmp = $warm.Command + '.tmp'
+            [IO.File]::WriteAllLines($tmp, [string[]]@($Key, $ExtraArgs))
+            Move-Item -LiteralPath $tmp -Destination $warm.Command -Force
+            $process = $warm.Process
+            $statusFile = $warm.Status
+            $script:GuiWarm = $null
+            $script:GuiWarmDue = (Get-Date).AddMilliseconds(600)           # the next warm helper is prepared shortly after, not during the click
+        } else {
+            $statusFile = Join-Path $script:WorkDir ('status-{0}.log' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+            $process = Start-GuiProcess -Key $Key -StatusFile $statusFile -ExtraArgs $ExtraArgs
+        }
+        $script:GuiJobs.Add(@{ Process = $process; Key = $Key; Label = $label; File = $statusFile; Offset = 0; Partial = ''
+                               Pending = (New-Object 'Collections.Generic.Queue[string]'); Lines = 0; Silent = [bool]$Silent
+                               Json = $JsonPath; Started = (Get-Date); Warned = $false; Got1 = $false; Got2 = $false })
+    } catch {
+        Add-GuiLogLine 'Bad' ('Could not start {0}: {1}' -f $label, $_.Exception.Message)
+    }
     Update-GuiBusy
+    if ($clock.ElapsedMilliseconds -gt 250) { Write-Log ('PERF: starting {0} took {1} ms' -f $label, $clock.ElapsedMilliseconds) 'PERF' }
 }
 
 function script:Update-GuiBusy {
     $bar = $script:GuiWindow.FindName('BusyBar')
-    if ($script:GuiJobs.Count -gt 0) { $bar.Visibility = 'Visible' } else { $bar.Visibility = 'Hidden' }
+    $label = $script:GuiWindow.FindName('ActivityLabel')
+    $running = @($script:GuiJobs | Where-Object { -not $_.Silent }).Count
+    if ($running -gt 0) { $text = ('LIVE ACTIVITY  -  {0} running' -f $running); $visible = 'Visible' }
+    else { $text = 'LIVE ACTIVITY'; $visible = 'Hidden' }
+    if ($label.Text -ne $text) { $label.Text = $text }
+    if ([string]$bar.Visibility -ne $visible) { $bar.Visibility = $visible }
+}
+
+# ---------------------------------------------------------------- the activity log
+function script:Add-GuiLogLines {
+    # Adds lines to the Live activity panel with a single, cheap call.
+    # Each item: @{ Kind = Info | Good | Warn | Bad | Dim | Out ; Message = '...' }
+    param($Items)
+    $list = @($Items)
+    if ($list.Count -eq 0) { return }
+    try {
+        $box = $script:GuiWindow.FindName('LogBox')
+        $time = Get-Date -Format 'HH:mm:ss'
+        $text = New-Object Text.StringBuilder
+        foreach ($item in $list) {
+            switch ([string]$item.Kind) {
+                'Good' { $tag = '[ ok ]' }
+                'Warn' { $tag = '[ !! ]' }
+                'Bad'  { $tag = '[ xx ]' }
+                'Out'  { $tag = '   |  ' }
+                default { $tag = '[ .. ]' }
+            }
+            if ([string]$item.Kind -eq 'Out') { [void]$text.Append('         ' + $tag + [string]$item.Message + "`r`n") }
+            else { [void]$text.Append($time + '  ' + $tag + '  ' + [string]$item.Message + "`r`n") }
+        }
+        $box.AppendText($text.ToString())
+        $script:GuiLogChars += $text.Length
+        if ($script:GuiLogChars -gt 40000) {                                    # keep the log short so it stays quick
+            $all = $box.Text
+            $box.Text = $all.Substring($all.Length - 20000)
+            $script:GuiLogChars = 20000
+        }
+        $box.ScrollToEnd()
+    } catch { Write-Log ('Activity lines failed: ' + $_.Exception.Message) 'WARN' }
 }
 
 function script:Add-GuiLogLine {
     param([string]$Kind, [string]$Message)
-    $tag = '[ .. ]'; $role = 'Text'
-    switch ($Kind) {
-        'Good' { $tag = '[ ok ]'; $role = 'Good' }
-        'Warn' { $tag = '[ !! ]'; $role = 'Warn' }
-        'Bad'  { $tag = '[ xx ]'; $role = 'Bad' }
-        'Dim'  { $tag = '      '; $role = 'Dim' }
+    Add-GuiLogLines @(@{ Kind = $Kind; Message = $Message })
+}
+
+function script:Read-GuiJobOutput {
+    # Reads only what a helper has added to its status file since the last look (never the whole file again).
+    param($Job)
+    if (-not (Test-Path -LiteralPath $Job.File)) { return }
+    $buffer = $null; $count = 0
+    try {
+        $stream = [IO.File]::Open($Job.File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            if ($stream.Length -le $Job.Offset) { return }
+            [void]$stream.Seek($Job.Offset, [IO.SeekOrigin]::Begin)
+            $buffer = New-Object byte[] 65536
+            $count = $stream.Read($buffer, 0, $buffer.Length)
+            $Job.Offset += $count
+        } finally { $stream.Dispose() }
+    } catch { return }
+    if ($count -le 0) { return }
+    $text = $Job.Partial + [Text.Encoding]::UTF8.GetString($buffer, 0, $count).TrimStart([char]0xFEFF)
+    $parts = $text -split "`r?`n"
+    $Job.Partial = [string]$parts[$parts.Count - 1]                         # an unfinished last line waits for the next read
+    for ($i = 0; $i -lt $parts.Count - 1; $i++) { if ($parts[$i] -ne '') { $Job.Pending.Enqueue([string]$parts[$i]) } }
+    if ($Job.Pending.Count -gt 3000) {                                       # a very chatty tool: skip the oldest lines
+        $skipped = $Job.Pending.Count - 800
+        for ($i = 0; $i -lt $skipped; $i++) { [void]$Job.Pending.Dequeue() }
+        $Job.Pending.Enqueue(('Warn|{0} lines were skipped to keep the window quick (the log file has them all).' -f $skipped))
     }
-    $line = New-Object Windows.Controls.TextBlock
-    $line.Text = ('{0}  {1}' -f $tag, $Message)
-    $line.TextWrapping = 'Wrap'
-    $line.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
-    $line.FontSize = 12.5
-    $line.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $role)
-    $log = $script:GuiWindow.FindName('LogPanel')
-    [void]$log.Children.Add($line)
-    while ($log.Children.Count -gt 250) { $log.Children.RemoveAt(0) }
-    $script:GuiWindow.FindName('LogScroll').ScrollToEnd()
 }
 
 function script:Update-GuiActivity {
-    # Runs every 200 ms: shows new messages from the tools and tidies up finished ones.
-    # TryDequeue needs a variable that is $null on EVERY call. After the first message the variable holds an object,
-    # and passing it again as [ref] throws "Argument types do not match" - so it is cleared each time round.
-    $item = $null
-    while ($script:GuiQueue -and $script:GuiQueue.TryDequeue([ref]$item)) {
-        $kind = [string]$item.Kind; $message = [string]$item.Message
-        $item = $null
-        Add-GuiLogLine $kind $message
+    # Runs every 200 ms. It does a small, fixed amount of work each time, so the window always stays responsive.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    if ($script:GuiWarmDue -and (Get-Date) -ge $script:GuiWarmDue) {           # prepare the next waiting helper
+        $script:GuiWarmDue = $null
+        if (-not $script:GuiWarm) { Start-GuiWarmWorker }
     }
-
+    if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
+    $batch = New-Object Collections.Generic.List[object]
+    $budget = 25
     foreach ($job in @($script:GuiJobs)) {
-        if (-not $job.Handle.IsCompleted) { continue }
-        try { [void]$job.Shell.EndInvoke($job.Handle) }
-        catch { Add-GuiLogLine 'Bad' ('Tool {0} stopped: {1}' -f $job.Key, $_.Exception.Message); Write-Log ('GUI job error: ' + $_.Exception.Message) 'ERROR' }
-        try { $job.Shell.Dispose() } catch { }
-        [void]$script:GuiJobs.Remove($job)
+        try {
+            try { Read-GuiJobOutput $job } catch { Write-Log ('Status read: ' + $_.Exception.Message) 'WARN' }
+            $finished = $true
+            try { $finished = $job.Process.HasExited } catch { }
+
+            while ($budget -gt 0 -and $job.Pending.Count -gt 0) {          # show a limited number of lines per refresh
+                $line = $job.Pending.Dequeue()
+                $budget--
+                $job.Lines++
+                $split = $line.IndexOf('|')
+                if ($split -lt 1) { $batch.Add(@{ Kind = 'Out'; Message = $line }) }
+                else { $batch.Add(@{ Kind = $line.Substring(0, $split); Message = $line.Substring($split + 1) }) }
+            }
+
+            if ($job.Key -eq 'SYSINFO') { Update-GuiSysInfoFiles $job }
+
+            if ($finished) {
+                try { Read-GuiJobOutput $job } catch { }                    # the last lines written just before it ended
+                if ($job.Pending.Count -gt 0) { continue }                  # finish after every line has been shown
+                [void]$script:GuiJobs.Remove($job)
+                $code = ''
+                try { $code = [string]$job.Process.ExitCode } catch { }
+                Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
+                if (-not $job.Silent) {
+                    if ($job.Lines -eq 0 -and $code -ne '0') { $batch.Add(@{ Kind = 'Warn'; Message = ('{0}: the helper ended without any message (exit code {1}). See the log in C:\ProgramData\BlueSetup\logs.' -f $job.Label, $code) }) }
+                    else { $batch.Add(@{ Kind = 'Dim'; Message = ('{0}: helper finished (exit code {1}).' -f $job.Label, $code) }) }
+                }
+                if ($job.Key -eq 'SYSINFO') { Update-GuiSysInfoFiles $job; if (-not $job.Got1) { Show-GuiInfoNote 'System information could not be read (see Live activity).' } }
+            }
+            elseif ($job.Key -eq 'SYSINFO' -and -not $job.Warned -and ((Get-Date) - $job.Started).TotalSeconds -gt 45) {
+                $job.Warned = $true
+                $batch.Add(@{ Kind = 'Warn'; Message = 'Reading the PC details is taking longer than usual (a slow disk or Windows management service)...' })
+            }
+        } catch {
+            Write-Log ('Window refresh error: ' + $_.Exception.Message) 'WARN'
+            $batch.Add(@{ Kind = 'Bad'; Message = ('Refresh problem: ' + $_.Exception.Message) })
+            try { [void]$script:GuiJobs.Remove($job) } catch { }
+        }
     }
-    Update-GuiBusy
+    if ($batch.Count -gt 0) { Add-GuiLogLines $batch }
+    try { Update-GuiBusy } catch { }
+    try { Update-GuiReload } catch { }
+    if ($clock.ElapsedMilliseconds -gt 250) { Write-Log ('PERF: window refresh took {0} ms ({1} jobs, {2} lines)' -f $clock.ElapsedMilliseconds, $script:GuiJobs.Count, $batch.Count) 'PERF' }
 }
 
 # ============================================================================
@@ -176,7 +579,7 @@ function script:New-GuiCard {
 
     $card = New-Object Windows.Controls.Button
     $card.Style  = $script:GuiWindow.FindResource('CardBtn')
-    $card.Width  = 300
+    $card.Width  = 268
     $card.Margin = New-Object Windows.Thickness 0, 0, 12, 12
     $card.Tag    = $Key
 
@@ -280,6 +683,16 @@ function script:Show-GuiPage {
     }
 }
 
+function script:Test-GuiTickPage {
+    # True for an entry that opens a tick-list: the one-click setup, or any entry with an "Options" list.
+    param([string]$Key)
+    $tool = $script:Catalog[$Key]
+    if (-not $tool) { return $false }
+    if (@(Get-Prop $tool 'Options' @()).Count -gt 0) { return $true }
+    if ((Get-ToolType $tool) -eq 'group') { return (@(Get-OneClickOptions $Key).Count -gt 0) }
+    return $false
+}
+
 function script:Invoke-GuiKey {
     # A card was clicked (or its number pressed): open a sub-menu, or start the tool.
     param([string]$Key)
@@ -288,6 +701,9 @@ function script:Invoke-GuiKey {
     if ((Get-ToolType $tool) -eq 'menu') {
         $script:GuiStack.Push($script:GuiMenuKey)
         Show-GuiPage $Key
+    } elseif (Test-GuiTickPage $Key) {                                # an entry with tick-boxes
+        $script:GuiStack.Push($script:GuiMenuKey)
+        Show-GuiOptions $Key
     } else {
         Start-GuiAction $Key
     }
@@ -302,6 +718,10 @@ function script:Invoke-GuiNav {
         $script:GuiStack.Clear()
         $script:GuiRoot = $Key
         Show-GuiPage $Key
+    } elseif (Test-GuiTickPage $Key) {
+        $script:GuiStack.Clear()
+        $script:GuiStack.Push($script:GuiRoot)
+        Show-GuiOptions $Key
     } else {
         Start-GuiAction $Key
     }
@@ -362,27 +782,365 @@ function script:Build-GuiSidebar {
     if ($menuKeys.Count -gt 0) { $script:GuiRoot = $menuKeys[0] } else { $script:GuiRoot = '' }
 }
 
-function script:Set-ConsoleVisible {
-    # Hides the text console behind the window (classic console only; Windows Terminal is left alone).
-    param([bool]$Visible)
-    if ($Host.Name -ne 'ConsoleHost' -or $env:WT_SESSION) { return }
+# ============================================================================
+# 3a. SMALL HELPERS
+# ============================================================================
+function script:Set-GuiClipboard {
+    # The clipboard is sometimes briefly locked by another program, so try a few times.
+    param([string]$Text)
+    for ($i = 0; $i -lt 5; $i++) {
+        try { [Windows.Clipboard]::SetText($Text); return $true } catch { Start-Sleep -Milliseconds 100 }
+    }
+    return $false
+}
+
+function script:Show-GuiCopied {
+    # Flips a button's label to "Copied!" for a moment.
+    param($Button, [string]$Original)
+    $Button.Content = 'Copied!'
+    $timer = New-Object Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(1400)
+    $timer.Add_Tick({ param($s, $e) $s.Stop(); $Button.Content = $Original }.GetNewClosure())
+    $timer.Start()
+}
+
+function script:Show-GuiInfoNote {
+    param([string]$Text)
+    $panel = $script:GuiWindow.FindName('InfoPanel')
+    $panel.Children.Clear()
+    $note = New-Object Windows.Controls.TextBlock
+    $note.Text = $Text
+    $note.FontSize = 12.5
+    $note.Margin = New-Object Windows.Thickness 0, 8, 0, 4
+    $note.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$panel.Children.Add($note)
+}
+
+# ============================================================================
+# 3b. SYSTEM INFORMATION IN THE TITLE BAR  (fills in as the helper finishes each stage)
+# ============================================================================
+function script:Import-GuiSysInfoRows {
+    # Adds the rows of one JSON file to the details we know so far. Returns $true when the file was read.
+    param([string]$Path)
     try {
-        if (-not ('BlueNative.Win' -as [type])) {
-            $members = @'
-[System.Runtime.InteropServices.DllImport("kernel32.dll")]
-public static extern System.IntPtr GetConsoleWindow();
-[System.Runtime.InteropServices.DllImport("user32.dll")]
-public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
-'@
-            Add-Type -Namespace BlueNative -Name Win -MemberDefinition $members
+        $rows = @(Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
+        if ($rows.Count -eq 0) { return $false }
+        foreach ($row in $rows) { $script:GuiSysMap[[string]$row.Label] = [string]$row.Value }
+        return $true
+    } catch { return $false }          # a half-written file: try again on the next refresh
+}
+
+function script:Show-GuiSysTiles {
+    # Draws the little label/value tiles under the title from what is known so far.
+    $panel = $script:GuiWindow.FindName('InfoPanel')
+    $panel.Children.Clear()
+    foreach ($label in @('Model', 'Serial number', 'Processor', 'Memory', 'Storage', 'Graphics', 'Windows', 'Version')) {
+        if (-not $script:GuiSysMap.Contains($label)) { continue }
+        $value = ([string]$script:GuiSysMap[$label]) -replace '\s*\r?\n\s*', ' / '
+        try {
+            $tile = New-Object Windows.Controls.Border
+            $tile.CornerRadius = New-Object Windows.CornerRadius 8
+            $tile.Padding = New-Object Windows.Thickness 10, 4, 10, 4
+            $tile.Margin = New-Object Windows.Thickness 0, 6, 8, 0
+            $tile.ToolTip = ('{0}: {1}' -f $label, $value)
+            $tile.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+            $line = New-Object Windows.Controls.StackPanel
+            $line.Orientation = 'Horizontal'
+
+            $name = New-Object Windows.Controls.TextBlock
+            $name.Text = $label + '  '
+            $name.FontSize = 11
+            $name.VerticalAlignment = 'Center'
+            $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+
+            $text = New-Object Windows.Controls.TextBlock
+            $text.Text = $value
+            $text.FontSize = 12.5
+            $text.MaxWidth = 330
+            $text.TextTrimming = 'CharacterEllipsis'
+            $text.VerticalAlignment = 'Center'
+            if ($label -eq 'Serial number') {
+                $text.FontWeight = [Windows.FontWeights]::Bold
+                $text.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Accent')
+            } else {
+                $text.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+            }
+            [void]$line.Children.Add($name)
+            [void]$line.Children.Add($text)
+            $tile.Child = $line
+            [void]$panel.Children.Add($tile)
+        } catch { Write-Log ('Tile {0}: {1}' -f $label, $_.Exception.Message) 'WARN' }
+    }
+    if ($script:GuiSysPending) {
+        $more = New-Object Windows.Controls.TextBlock
+        $more.Text = 'more details loading...'
+        $more.FontSize = 11.5
+        $more.Margin = New-Object Windows.Thickness 2, 12, 0, 0
+        $more.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        [void]$panel.Children.Add($more)
+    }
+
+    $script:GuiSerial = ''
+    if ($script:GuiSysMap.Contains('Serial number')) { $script:GuiSerial = [string]$script:GuiSysMap['Serial number'] }
+    $script:GuiAllText = (($script:GuiSysMap.Keys | ForEach-Object { '{0,-14}: {1}' -f $_, (([string]$script:GuiSysMap[$_]) -replace '\s*\r?\n\s*', ', ') }) -join "`r`n")
+    $script:GuiWindow.FindName('CopySerialBtn').IsEnabled = ($script:GuiSerial -and $script:GuiSerial -ne 'N/A')
+    $script:GuiWindow.FindName('CopyAllBtn').IsEnabled = ($script:GuiSysMap.Count -gt 0)
+}
+
+function script:Update-GuiSysInfoFiles {
+    # Looks (cheaply) for the two files the helper writes: the quick facts first, the slower ones after.
+    param($Job)
+    if (-not $Job.Got1 -and (Test-Path -LiteralPath $Job.Json)) {
+        if (Import-GuiSysInfoRows $Job.Json) { $Job.Got1 = $true; Show-GuiSysTiles }
+    }
+    if (-not $Job.Got2 -and (Test-Path -LiteralPath ($Job.Json + '.2'))) {
+        if (Import-GuiSysInfoRows ($Job.Json + '.2')) { $Job.Got2 = $true; $script:GuiSysPending = $false; Show-GuiSysTiles }
+    }
+}
+
+function script:Start-GuiSysInfo {
+    $json = Join-Path $script:WorkDir 'sysinfo.json'
+    foreach ($f in @($json, ($json + '.2'))) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    $script:GuiSysMap = [ordered]@{}
+    $script:GuiSysPending = $true
+    Show-GuiInfoNote 'Reading this PC''s details...'
+    Start-GuiAction 'SYSINFO' $json -Silent -JsonPath $json
+}
+
+# ============================================================================
+# 3e. RELOAD  (picks up tools you just added to the repo, without closing the window)
+# ============================================================================
+function script:Start-GuiReload {
+    if ($script:GuiReloadPending) { return }
+    $urls = @()
+    foreach ($entry in @($script:Config.Catalogs)) { $urls += [string]@($entry | ForEach-Object { Expand-Vars ([string]$_) })[0] }
+    Start-TextPrefetch -Urls $urls
+    $script:GuiReloadPending = $true
+    $script:GuiReloadStarted = Get-Date
+    Add-GuiLogLine 'Info' 'Reloading the tool lists...'
+}
+
+function script:Update-GuiReload {
+    # Runs on every refresh: once the downloads have arrived, rebuild the menus.
+    if (-not $script:GuiReloadPending) { return }
+    $waiting = @($script:TextPrefetch.Values | Where-Object { -not $_.IsCompleted })
+    if ($waiting.Count -gt 0 -and ((Get-Date) - $script:GuiReloadStarted).TotalSeconds -lt 25) { return }
+    $script:GuiReloadPending = $false
+    try {
+        Import-AllTools
+        Stop-GuiWarmWorker                                    # the waiting helper still has the old lists
+        $script:GuiWorker = New-GuiWorker
+        $script:GuiWarmDue = Get-Date                         # a fresh one is started by the next refresh
+        Build-GuiSidebar
+        $script:GuiStack.Clear()
+        Show-GuiPage $script:GuiRoot
+        $script:GuiWindow.FindName('SubText').Text = ('{0}   |   {1} tools' -f (Get-OsLabel), $script:Catalog.Count)
+        Add-GuiLogLine 'Good' ('Lists reloaded - {0} tools.' -f $script:Catalog.Count)
+        if ($script:CatalogProblems) { foreach ($problem in @($script:CatalogProblems)) { Add-GuiLogLine 'Warn' $problem } }
+    } catch { Add-GuiLogLine 'Bad' ('Reload failed: ' + $_.Exception.Message) }
+}
+
+# ============================================================================
+# 3f. WHERE THE LIVE ACTIVITY PANEL SITS  (right / left / bottom / hidden)
+# ============================================================================
+function script:Set-GuiActivityPosition {
+    param([string]$Position)
+    $w = $script:GuiWindow
+    $grid = $w.FindName('BodyGrid')
+    $panel = $w.FindName('ActivityPanel')
+    $cols = $grid.ColumnDefinitions
+    $rows = $grid.RowDefinitions
+    $splitLeft = $w.FindName('SplitLeft'); $splitRight = $w.FindName('SplitRight'); $splitBottom = $w.FindName('SplitBottom')
+
+    # close everything first, then open the one place that is wanted
+    foreach ($i in 1, 2, 4, 5) { $cols[$i].Width = [Windows.GridLength]::new(0); $cols[$i].MinWidth = 0 }
+    $rows[1].Height = [Windows.GridLength]::new(0)
+    $rows[2].Height = [Windows.GridLength]::new(0)
+    $rows[2].MinHeight = 0
+    foreach ($splitter in @($splitLeft, $splitRight, $splitBottom)) { $splitter.Visibility = 'Collapsed' }
+    $panel.Visibility = 'Visible'
+
+    switch ($Position) {
+        'Left' {
+            $cols[1].Width = [Windows.GridLength]::new(440); $cols[1].MinWidth = 240; $cols[2].Width = [Windows.GridLength]::new(6)
+            [Windows.Controls.Grid]::SetColumn($panel, 1); [Windows.Controls.Grid]::SetRow($panel, 0)
+            [Windows.Controls.Grid]::SetColumnSpan($panel, 1); [Windows.Controls.Grid]::SetRowSpan($panel, 1)
+            $splitLeft.Visibility = 'Visible'
         }
-        $handle = [BlueNative.Win]::GetConsoleWindow()
-        if ($handle -ne [IntPtr]::Zero) {
-            $command = 0
-            if ($Visible) { $command = 5 }
-            [void][BlueNative.Win]::ShowWindow($handle, $command)
+        'Bottom' {
+            $rows[1].Height = [Windows.GridLength]::new(6); $rows[2].Height = [Windows.GridLength]::new(230); $rows[2].MinHeight = 110
+            [Windows.Controls.Grid]::SetColumn($panel, 0); [Windows.Controls.Grid]::SetRow($panel, 2)
+            [Windows.Controls.Grid]::SetColumnSpan($panel, 6); [Windows.Controls.Grid]::SetRowSpan($panel, 1)
+            $splitBottom.Visibility = 'Visible'
         }
-    } catch { }
+        'Hidden' { $panel.Visibility = 'Collapsed' }
+        default {
+            $Position = 'Right'
+            $cols[4].Width = [Windows.GridLength]::new(6); $cols[5].Width = [Windows.GridLength]::new(470); $cols[5].MinWidth = 260
+            [Windows.Controls.Grid]::SetColumn($panel, 5); [Windows.Controls.Grid]::SetRow($panel, 0)
+            [Windows.Controls.Grid]::SetColumnSpan($panel, 1); [Windows.Controls.Grid]::SetRowSpan($panel, 3)
+            $splitRight.Visibility = 'Visible'
+        }
+    }
+    $script:GuiActivityPos = $Position
+    foreach ($name in 'Right', 'Left', 'Bottom', 'Hidden') {                 # mark the active choice in the menu
+        $button = $w.FindName('MenuAct' + $name)
+        if ($button) {
+            $role = 'Card'
+            if ($name -eq $Position) { $role = 'CardHover' }
+            $button.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, $role)
+        }
+    }
+}
+
+# ============================================================================
+# 3d. TICK-BOX PAGES  (the one-click setup, and entries with "Options" such as the Windows settings)
+# ============================================================================
+function script:Update-GuiOptionCount {
+    $count = @($script:GuiOptionBoxes | Where-Object { $_.Box.IsChecked }).Count
+    if ($script:GuiOptionIsGroup) { $script:GuiApplyBtn.Content = ('Start selected ({0})' -f $count) }
+    else { $script:GuiApplyBtn.Content = ('Apply selected ({0})' -f $count) }
+    $script:GuiApplyBtn.IsEnabled = ($count -gt 0)
+}
+
+function script:Add-GuiOptionRow {
+    # One tick-box card. $Value = the argument (settings page) or the tool key (one-click page) it stands for.
+    param($Page, [string]$Name, [string]$Desc, [string]$Value, [bool]$Checked)
+    $card = New-Object Windows.Controls.Border
+    $card.CornerRadius = New-Object Windows.CornerRadius 10
+    $card.Padding = New-Object Windows.Thickness 14, 9, 14, 9
+    $card.Margin = New-Object Windows.Thickness 0, 0, 0, 7
+    $card.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+
+    $box = New-Object Windows.Controls.CheckBox
+    $box.Style = $script:GuiWindow.FindResource('TickBox')
+    $box.IsChecked = $Checked
+
+    $stack = New-Object Windows.Controls.StackPanel
+    $title = New-Object Windows.Controls.TextBlock
+    $title.Text = $Name
+    $title.FontWeight = [Windows.FontWeights]::SemiBold
+    $title.TextWrapping = 'Wrap'
+    $title.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$stack.Children.Add($title)
+    if ($Desc) {
+        $detail = New-Object Windows.Controls.TextBlock
+        $detail.Text = $Desc
+        $detail.FontSize = 12
+        $detail.TextWrapping = 'Wrap'
+        $detail.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        [void]$stack.Children.Add($detail)
+    }
+    $box.Content = $stack
+    $box.Add_Checked({ Update-GuiOptionCount })
+    $box.Add_Unchecked({ Update-GuiOptionCount })
+    $script:GuiOptionBoxes.Add(@{ Box = $box; Value = $Value; Default = $Checked })
+    $card.Child = $box
+    [void]$Page.Children.Add($card)
+}
+
+function script:Add-GuiOptionHeading {
+    param($Page, [string]$Text)
+    $head = New-Object Windows.Controls.TextBlock
+    $head.Text = $Text.ToUpper()
+    $head.FontSize = 12
+    $head.FontWeight = [Windows.FontWeights]::SemiBold
+    $head.Margin = New-Object Windows.Thickness 2, 14, 0, 8
+    $head.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Group')
+    [void]$Page.Children.Add($head)
+}
+
+function script:Show-GuiOptions {
+    # A tick-box page for an entry with "Options". For a normal tool the ticks become arguments (Windows settings);
+    # for a group (the one-click setup) the ticks are the tools to run. Ticked by default = the entry's "Checked" values.
+    param([string]$Key)
+    $tool = $script:Catalog[$Key]
+    $isGroup = ((Get-ToolType $tool) -eq 'group')
+    $w = $script:GuiWindow
+    $page = $w.FindName('Page')
+    $page.Children.Clear()
+    $script:GuiPageKeys = New-Object Collections.Generic.List[string]     # number keys do nothing here
+    $script:GuiMenuKey = ''
+    $script:GuiOptionBoxes = New-Object Collections.Generic.List[object]
+    $script:GuiOptionIsGroup = $isGroup
+    $w.FindName('PageTitle').Text = [string]$tool.Name
+    $w.FindName('BackBtn').Visibility = 'Visible'
+
+    if ($isGroup) {
+        $intro = New-Object Windows.Controls.TextBlock
+        $intro.Text = 'Everything ticked starts together. The ticks you see are the defaults - untick what you do not need, tick more to add extras, then press Start.'
+        $intro.TextWrapping = 'Wrap'
+        $intro.FontSize = 12.5
+        $intro.Margin = New-Object Windows.Thickness 0, 2, 0, 8
+        $intro.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        [void]$page.Children.Add($intro)
+    }
+
+    # buttons
+    $bar = New-Object Windows.Controls.WrapPanel
+    $bar.Margin = New-Object Windows.Thickness 0, 2, 0, 4
+    $newButton = {
+        param($text, $styleName)
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $script:GuiWindow.FindResource($styleName)
+        $b.Content = $text
+        $b.Padding = New-Object Windows.Thickness 14, 7, 14, 7
+        $b.Margin = New-Object Windows.Thickness 0, 0, 8, 6
+        $b
+    }
+    $defaults = & $newButton 'Defaults' 'NavBtn'
+    $defaults.Add_Click({ foreach ($o in $script:GuiOptionBoxes) { $o.Box.IsChecked = $o.Default } })
+    $all = & $newButton 'Select all' 'NavBtn'
+    $all.Add_Click({ foreach ($o in $script:GuiOptionBoxes) { $o.Box.IsChecked = $true } })
+    $none = & $newButton 'Select none' 'NavBtn'
+    $none.Add_Click({ foreach ($o in $script:GuiOptionBoxes) { $o.Box.IsChecked = $false } })
+    $apply = & $newButton 'Start' 'PrimaryBtn'
+    $apply.FontSize = 13.5
+    $apply.Padding = New-Object Windows.Thickness 20, 8, 20, 8
+    $apply.Tag = @{ Key = $Key; IsGroup = $isGroup }
+    $apply.Add_Click({
+        param($sender, $e)
+        $info = $sender.Tag
+        $values = @($script:GuiOptionBoxes | Where-Object { $_.Box.IsChecked } | ForEach-Object { [string]$_.Value })
+        if ($values.Count -eq 0) { Add-GuiLogLine 'Warn' 'Nothing is ticked.'; return }
+        if ($info.IsGroup) { Start-GuiAction 'SELECTION' ('{0}|{1}' -f $info.Key, ($values -join ',')) }
+        else { Start-GuiAction ([string]$info.Key) ($values -join ' ') }
+    })
+    $script:GuiApplyBtn = $apply
+    [void]$bar.Children.Add($defaults); [void]$bar.Children.Add($all); [void]$bar.Children.Add($none)
+    if ($isGroup) {
+        $now = & $newButton 'Run defaults now' 'NavBtn'
+        $now.Tag = $Key
+        $now.Add_Click({ param($sender, $e) Start-GuiAction ([string]$sender.Tag) })
+        [void]$bar.Children.Add($now)
+    }
+    [void]$bar.Children.Add($apply)
+    [void]$page.Children.Add($bar)
+
+    if ($isGroup) {
+        # the one-click setup: every tool, one section per menu, defaults pre-ticked (same list as the text menu)
+        $lastGroup = $null
+        foreach ($opt in @(Get-OneClickOptions $Key)) {
+            if ($opt.Group -ne $lastGroup) { Add-GuiOptionHeading $page ([string]$opt.Group); $lastGroup = $opt.Group }
+            Add-GuiOptionRow $page ([string]$opt.Name) ([string]$opt.Desc) ([string]$opt.Key) ([bool]$opt.Checked)
+        }
+    } else {
+        # an entry with its own "Options" (the Windows settings): each tick becomes an argument
+        $groups = [ordered]@{}
+        foreach ($option in @($tool.Options)) {
+            $g = [string](Get-Prop $option 'Group' 'Options')
+            if (-not $groups.Contains($g)) { $groups[$g] = New-Object Collections.Generic.List[object] }
+            $groups[$g].Add($option)
+        }
+        foreach ($g in $groups.Keys) {
+            Add-GuiOptionHeading $page $g
+            foreach ($option in $groups[$g]) {
+                $value = [string](Get-Prop $option 'Arg' '')
+                Add-GuiOptionRow $page ([string](Get-Prop $option 'Name' $value)) ([string](Get-Prop $option 'Desc' '')) $value ([bool](Get-Prop $option 'Checked' $true))
+            }
+        }
+    }
+    Update-GuiOptionCount
 }
 
 # ============================================================================
@@ -391,7 +1149,7 @@ public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
 $script:GuiXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Setup" Width="1060" Height="720" MinWidth="880" MinHeight="580"
+        Title="Setup" Width="1180" Height="800" MinWidth="900" MinHeight="560"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}"
         FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
@@ -427,6 +1185,9 @@ $script:GuiXaml = @'
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Box" Property="Background" Value="{DynamicResource CardHover}"/>
               </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Box" Property="Opacity" Value="0.4"/>
+              </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -449,6 +1210,9 @@ $script:GuiXaml = @'
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Box" Property="Opacity" Value="0.88"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Box" Property="Opacity" Value="0.4"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -481,16 +1245,30 @@ $script:GuiXaml = @'
       </Setter>
     </Style>
 
-    <Style x:Key="ChipBtn" TargetType="Button">
-      <Setter Property="Width" Value="26"/>
-      <Setter Property="Height" Value="26"/>
-      <Setter Property="Margin" Value="4,0,0,0"/>
+    <Style x:Key="TickBox" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="2" CornerRadius="13"/>
+          <ControlTemplate TargetType="CheckBox">
+            <StackPanel Orientation="Horizontal" Background="Transparent">
+              <Border x:Name="Box" Width="24" Height="24" CornerRadius="7" BorderThickness="2"
+                      Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Dim}" VerticalAlignment="Center">
+                <Path x:Name="Tick" Data="M 4,12 L 9,17 L 19,6" Stroke="{DynamicResource Bg}" StrokeThickness="2.8"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+              </Border>
+              <ContentPresenter Margin="14,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Accent}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -501,36 +1279,89 @@ $script:GuiXaml = @'
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
-      <RowDefinition Height="170"/>
     </Grid.RowDefinitions>
 
-    <Border Grid.Row="0" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Grad}" BorderThickness="0,0,0,3" Padding="26,16">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-          <TextBlock Text="Theme" Foreground="{DynamicResource Dim}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-          <StackPanel x:Name="ThemeChips" Orientation="Horizontal"/>
-          <Border x:Name="AdminBadge" CornerRadius="10" Padding="11,4" Margin="20,0,0,0" Background="{DynamicResource Card}">
-            <TextBlock x:Name="AdminText" FontSize="12" FontWeight="SemiBold"/>
-          </Border>
-        </StackPanel>
-        <StackPanel>
-          <TextBlock x:Name="TitleText" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource Grad}"/>
-          <TextBlock x:Name="SubText" FontSize="13" Foreground="{DynamicResource Dim}" Margin="0,2,0,0"/>
-        </StackPanel>
-      </DockPanel>
+    <!-- title bar -->
+    <Border Grid.Row="0" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Grad}" BorderThickness="0,0,0,3" Padding="24,12,20,10">
+      <StackPanel>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Border x:Name="AdminBadge" CornerRadius="10" Padding="11,4" Background="{DynamicResource Card}" VerticalAlignment="Center">
+              <TextBlock x:Name="AdminText" FontSize="12" FontWeight="SemiBold"/>
+            </Border>
+            <Button x:Name="MenuBtn" Style="{StaticResource NavBtn}" Padding="13,11" Margin="14,0,0,0" ToolTip="Menu">
+              <Path Data="M 0,0 L 18,0 M 0,6.5 L 18,6.5 M 0,13 L 18,13" Stroke="{DynamicResource Text}" StrokeThickness="2.2"
+                    StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </Button>
+            <Popup x:Name="MainMenuPopup" PlacementTarget="{Binding ElementName=MenuBtn}" Placement="Bottom" HorizontalOffset="-276"
+                   StaysOpen="False" AllowsTransparency="True">
+              <Border Width="320" Margin="0,6,10,10" Padding="10" CornerRadius="12" Background="{DynamicResource Panel}"
+                      BorderBrush="{DynamicResource Border}" BorderThickness="1">
+                <ScrollViewer MaxHeight="620" VerticalScrollBarVisibility="Auto">
+                  <StackPanel>
+                    <TextBlock Text="VIEW" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,2,0,6"/>
+                    <Button x:Name="MenuTextBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Switch to the text menu"/>
+                    <Button x:Name="MenuReloadBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Reload the tool lists"/>
+                    <Button x:Name="MenuLogsBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Open the log folder"/>
+
+                    <TextBlock Text="LIVE ACTIVITY PANEL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
+                    <UniformGrid Columns="4" Margin="0,0,0,4">
+                      <Button x:Name="MenuActRight" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Right"/>
+                      <Button x:Name="MenuActLeft" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Left"/>
+                      <Button x:Name="MenuActBottom" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Bottom"/>
+                      <Button x:Name="MenuActHidden" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0" FontSize="12.5" Content="Hide"/>
+                    </UniformGrid>
+                    <TextBlock Text="Drag the edge of the panel to make it bigger or smaller." FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource Dim}" Margin="4,0,0,4"/>
+                    <Button x:Name="MenuClearBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,4,0,4" Content="Clear the activity log"/>
+
+                    <TextBlock Text="THEME" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
+                    <Button x:Name="MenuThemeBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Theme"/>
+                    <ScrollViewer x:Name="ThemeScroll" MaxHeight="260" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                      <StackPanel x:Name="ThemeList"/>
+                    </ScrollViewer>
+                  </StackPanel>
+                </ScrollViewer>
+              </Border>
+            </Popup>
+          </StackPanel>
+          <StackPanel>
+            <TextBlock x:Name="TitleText" FontSize="27" FontWeight="Bold" Foreground="{DynamicResource Grad}"/>
+            <TextBlock x:Name="SubText" FontSize="13" Foreground="{DynamicResource Dim}" Margin="0,2,0,0"/>
+          </StackPanel>
+        </DockPanel>
+        <DockPanel Margin="0,8,0,0">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+            <Button x:Name="CopySerialBtn" Style="{StaticResource PrimaryBtn}" Padding="14,6" FontSize="12.5" Margin="8,6,0,0" Content="Copy serial" IsEnabled="False"/>
+            <Button x:Name="CopyAllBtn" Style="{StaticResource NavBtn}" Padding="14,6" FontSize="12.5" Margin="8,6,0,0" Content="Copy all" IsEnabled="False"/>
+          </StackPanel>
+          <WrapPanel x:Name="InfoPanel"/>
+        </DockPanel>
+      </StackPanel>
     </Border>
 
-    <Grid Grid.Row="1">
+    <!-- body: sidebar | (activity on the left) | page | (activity on the right) | (activity at the bottom) -->
+    <Grid Grid.Row="1" x:Name="BodyGrid">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="270"/>
-        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="250"/>
+        <ColumnDefinition Width="0"/>
+        <ColumnDefinition Width="0"/>
+        <ColumnDefinition Width="*" MinWidth="380"/>
+        <ColumnDefinition Width="6"/>
+        <ColumnDefinition Width="470"/>
       </Grid.ColumnDefinitions>
-      <Border Grid.Column="0" Background="{DynamicResource Panel}">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="0"/>
+        <RowDefinition Height="0"/>
+      </Grid.RowDefinitions>
+
+      <Border Grid.Column="0" Grid.Row="0" Background="{DynamicResource Panel}">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel x:Name="Sidebar" Margin="18,18,18,12"/>
+          <StackPanel x:Name="Sidebar" Margin="16,16,16,12"/>
         </ScrollViewer>
       </Border>
-      <Grid Grid.Column="1" Margin="26,18,10,6">
+
+      <Grid Grid.Column="3" Grid.Row="0" Margin="22,14,8,6">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
@@ -540,23 +1371,33 @@ $script:GuiXaml = @'
           <TextBlock x:Name="PageTitle" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Text}" VerticalAlignment="Center"/>
         </DockPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-          <StackPanel x:Name="Page" Margin="0,10,16,10"/>
+          <StackPanel x:Name="Page" Margin="0,8,12,10"/>
         </ScrollViewer>
       </Grid>
-    </Grid>
 
-    <Border Grid.Row="2" Background="{DynamicResource Panel}" Padding="20,10,20,10">
-      <DockPanel>
-        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-          <ProgressBar x:Name="BusyBar" DockPanel.Dock="Right" Width="150" Height="6" IsIndeterminate="True" Visibility="Hidden"
-                       Foreground="{DynamicResource Accent}" Background="{DynamicResource Card}" BorderThickness="0"/>
-          <TextBlock Text="ACTIVITY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}"/>
+      <GridSplitter x:Name="SplitLeft" Grid.Column="2" Grid.Row="0" Width="6" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
+                    Background="{DynamicResource CardHover}" Visibility="Collapsed"/>
+      <GridSplitter x:Name="SplitRight" Grid.Column="4" Grid.Row="0" Grid.RowSpan="3" Width="6" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
+                    Background="{DynamicResource CardHover}"/>
+      <GridSplitter x:Name="SplitBottom" Grid.Column="0" Grid.ColumnSpan="6" Grid.Row="1" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="{DynamicResource CardHover}" Visibility="Collapsed"/>
+
+      <!-- Live activity: a PowerShell-style log. Its place is changed from the menu. -->
+      <Border x:Name="ActivityPanel" Grid.Column="5" Grid.Row="0" Grid.RowSpan="3" Background="{DynamicResource Panel}" Padding="16,12,14,10">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button x:Name="LogClearBtn" DockPanel.Dock="Right" Style="{StaticResource NavBtn}" Padding="10,2" FontSize="11" Content="Clear"/>
+            <Button x:Name="ActivityMoveBtn" DockPanel.Dock="Right" Style="{StaticResource NavBtn}" Padding="10,2" FontSize="11" Margin="0,0,6,0" Content="Move" ToolTip="Right / bottom / left"/>
+            <ProgressBar x:Name="BusyBar" DockPanel.Dock="Right" Width="60" Height="5" Margin="0,0,10,0" IsIndeterminate="True" Visibility="Hidden"
+                         Foreground="{DynamicResource Accent}" Background="{DynamicResource Card}" BorderThickness="0"/>
+            <TextBlock x:Name="ActivityLabel" Text="LIVE ACTIVITY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" VerticalAlignment="Center"/>
+          </DockPanel>
+          <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Padding="0"
+                   FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Text}"
+                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"/>
         </DockPanel>
-        <ScrollViewer x:Name="LogScroll" VerticalScrollBarVisibility="Auto">
-          <StackPanel x:Name="LogPanel"/>
-        </ScrollViewer>
-      </DockPanel>
-    </Border>
+      </Border>
+    </Grid>
   </Grid>
 </Window>
 '@
@@ -564,25 +1405,44 @@ $script:GuiXaml = @'
 function script:Show-GuiMenu {
     # Builds and shows the window. Returns $true when it was shown (and closed), $false when it could not be built.
     $shown = $false
-    $script:GuiQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
-    $script:GuiJobs  = New-Object Collections.Generic.List[object]
-    $script:GuiStack = New-Object Collections.Generic.Stack[string]
-    $script:GuiChips = @()
-    $script:GuiNav   = @{}
-    $script:GuiPool  = $null
+    $script:GuiJobs        = New-Object Collections.Generic.List[object]
+    $script:GuiStack       = New-Object Collections.Generic.Stack[string]
+    $script:GuiNav         = @{}
+    $script:GuiThemeItems  = @{}
+    $script:GuiWorker      = ''
+    $script:GuiWarm        = $null
+    $script:GuiSerial      = ''
+    $script:GuiAllText     = ''
+    $script:GuiSysMap      = [ordered]@{}
+    $script:GuiSysPending  = $false
+    $script:GuiReloadPending = $false
+    $script:GuiOptionIsGroup = $false
+    $script:GuiLogChars    = 0
+    $script:GuiWarmDue     = $null
+    $script:GuiActivityPos = 'Right'
     $timer = $null
     try {
-        Add-Type -AssemblyName PresentationFramework
-        Add-Type -AssemblyName PresentationCore
-        Add-Type -AssemblyName WindowsBase
+        Initialize-WpfAssemblies
 
         $script:GuiWindow = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$script:GuiXaml)))
         $w = $script:GuiWindow
+
+        # fit the window to this screen's usable area (above the taskbar) and centre it
+        $area = [Windows.SystemParameters]::WorkArea
+        $w.WindowStartupLocation = 'Manual'
+        $w.MaxWidth  = $area.Width
+        $w.MaxHeight = $area.Height
+        $w.Width  = [Math]::Min(1200, [Math]::Floor($area.Width * 0.94))
+        $w.Height = [Math]::Min(820,  [Math]::Floor($area.Height * 0.94))
+        $w.Left = $area.Left + [Math]::Floor(($area.Width - $w.Width) / 2)
+        $w.Top  = $area.Top + [Math]::Floor(($area.Height - $w.Height) / 2)
         $w.Title = [string]$script:Config.Title
         $w.FindName('TitleText').Text = [string]$script:Config.Title
         $w.FindName('SubText').Text = ('{0}   |   {1} tools' -f (Get-OsLabel), $script:Catalog.Count)
-        $w.FindName('BackBtn').Content = '< Back'
-        $w.FindName('BackBtn').Add_Click({
+
+        $back = $w.FindName('BackBtn')
+        $back.Content = '< Back'
+        $back.Add_Click({
             if ($script:GuiStack.Count -gt 0) { Show-GuiPage ($script:GuiStack.Pop()) }
         })
 
@@ -590,36 +1450,82 @@ function script:Show-GuiMenu {
         if (Test-IsAdmin) { $adminText.Text = 'Administrator'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good') }
         else { $adminText.Text = 'Not administrator'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn') }
 
-        # theme dots: one per theme in config.json
-        $chipHost = $w.FindName('ThemeChips')
-        if ($script:Config.Themes) {
-            foreach ($prop in $script:Config.Themes.PSObject.Properties) {
-                $colors = Get-GuiThemeColors $prop.Name
-                $chip = New-Object Windows.Controls.Button
-                $chip.Style = $w.FindResource('ChipBtn')
-                $chip.Background = New-GuiGradient $colors['GradientFrom'] $colors['GradientTo']
-                $chip.BorderBrush = [Windows.Media.Brushes]::Transparent
-                $chip.Tag = $prop.Name
-                $chip.ToolTip = $prop.Name
-                $chip.Add_Click({ param($sender, $e) Set-GuiTheme ([string]$sender.Tag) })
-                [void]$chipHost.Children.Add($chip)
-                $script:GuiChips += $chip
-            }
+        # ---- the 3-line menu ----
+        $w.FindName('MenuBtn').Add_Click({ $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $true })
+        $w.FindName('MenuTextBtn').Add_Click({
+            $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
+            $script:GuiSwitchToConsole = $true
+            $script:GuiWindow.Close()
+        })
+        $w.FindName('MenuReloadBtn').Add_Click({
+            $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
+            Start-GuiReload
+        })
+        $w.FindName('MenuLogsBtn').Add_Click({
+            $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
+            try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f (Join-Path $script:AppFolder 'logs')) } catch { Add-GuiLogLine 'Warn' 'The log folder could not be opened.' }
+        })
+        foreach ($position in 'Right', 'Left', 'Bottom', 'Hidden') {
+            $positionButton = $w.FindName('MenuAct' + $position)
+            $positionButton.Tag = $position
+            $positionButton.Add_Click({ param($sender, $e) Set-GuiActivityPosition ([string]$sender.Tag) })
         }
+        $clearLog = {
+            $script:GuiWindow.FindName('LogBox').Clear()
+            $script:GuiLogChars = 0
+        }
+        $w.FindName('MenuClearBtn').Add_Click($clearLog)
+        $w.FindName('LogClearBtn').Add_Click($clearLog)
+        $w.FindName('ActivityMoveBtn').Add_Click({                           # Right -> Bottom -> Left -> Right
+            $next = 'Bottom'
+            if ($script:GuiActivityPos -eq 'Bottom') { $next = 'Left' } elseif ($script:GuiActivityPos -eq 'Left') { $next = 'Right' }
+            Set-GuiActivityPosition $next
+        })
+        $w.FindName('MenuThemeBtn').Add_Click({
+            $scroll = $script:GuiWindow.FindName('ThemeScroll')
+            if ([string]$scroll.Visibility -eq 'Visible') { $scroll.Visibility = 'Collapsed' } else { $scroll.Visibility = 'Visible' }
+        })
+        $w.FindName('CopySerialBtn').Add_Click({
+            param($sender, $e)
+            if (Set-GuiClipboard $script:GuiSerial) { Show-GuiCopied $sender 'Copy serial' }
+        })
+        $w.FindName('CopyAllBtn').Add_Click({
+            param($sender, $e)
+            if (Set-GuiClipboard $script:GuiAllText) { Show-GuiCopied $sender 'Copy all' }
+        })
 
-        Set-GuiTheme ([string]$script:Config.Theme)
+        Build-GuiThemeList
+        Set-GuiTheme (Resolve-ThemeName ([string]$script:Config.Theme))
         Build-GuiSidebar
         Show-GuiPage $script:GuiRoot
+        Set-GuiActivityPosition ([string](Get-Prop $script:Config 'ActivityPosition' 'Right'))
+        Show-GuiInfoNote 'Reading this PC''s details...'
 
-        # background sessions for the tools (this also proves the setup works before the window is shown)
-        $script:GuiPool = New-GuiPool
+        # The helper script, a waiting ("warm") helper and the system-information helper all start now, so they are
+        # loading while the window is still being drawn.
+        $script:GuiWorker = New-GuiWorker
+        $parseErrors = $null; $parseTokens = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($script:GuiWorker, [ref]$parseTokens, [ref]$parseErrors)
+        if ($parseErrors -and $parseErrors.Count -gt 0) {
+            Add-GuiLogLine 'Bad' ('The helper script has a problem: {0} (line {1}). Tools cannot start until this is fixed.' -f $parseErrors[0].Message, $parseErrors[0].Extent.StartLineNumber)
+        }
+        Start-GuiWarmWorker
+        Start-GuiSysInfo
+        Add-GuiLogLine 'Info' ('Ready - {0} tools loaded (lists: {1}).' -f $script:Catalog.Count, $script:CatalogState)
+        if ($script:CatalogProblems) { foreach ($problem in @($script:CatalogProblems)) { Add-GuiLogLine 'Warn' $problem } }
 
-        # activity log + job tidy-up
+        # refreshes the activity log, the system information and reloads every 200 ms
         $timer = New-Object Windows.Threading.DispatcherTimer
-        $timer.Interval = [TimeSpan]::FromMilliseconds(200)
+        $timer.Interval = [TimeSpan]::FromMilliseconds(250)
+        $script:GuiTickErrors = 0
         $timer.Add_Tick({
             try { Update-GuiActivity }
-            catch { if (-not $script:GuiTickLogged) { $script:GuiTickLogged = $true; Write-Log ('Window refresh error: ' + $_.Exception.Message) 'ERROR' } }   # never let one bad refresh close the window
+            catch {
+                $script:GuiTickErrors = $script:GuiTickErrors + 1
+                if ($script:GuiTickErrors -le 5) {                                   # the first few only, so the log stays readable
+                    Write-Log ('Window refresh failed: ' + $_.Exception.Message + ' | ' + ([string]$_.InvocationInfo.PositionMessage -replace '\s+', ' ') + ' | stack: ' + ([string]$_.ScriptStackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$_.Exception.InnerException) 'ERROR'
+                }
+            }
         })
         $timer.Start()
 
@@ -634,9 +1540,10 @@ function script:Show-GuiMenu {
 
         $w.Add_Closing({
             param($sender, $e)
-            if ($script:GuiJobs.Count -gt 0) {
+            $running = @($script:GuiJobs | Where-Object { -not $_.Silent }).Count
+            if ($running -gt 0) {
                 $answer = [Windows.MessageBox]::Show('Something is still running. Close anyway?', [string]$script:Config.Title, 'YesNo', 'Question')
-                if ($answer -ne 'Yes') { $e.Cancel = $true }
+                if ($answer -ne 'Yes') { $e.Cancel = $true; $script:GuiSwitchToConsole = $false }
             }
         })
 
@@ -645,11 +1552,19 @@ function script:Show-GuiMenu {
         $w.Add_ContentRendered({
             if (-not $script:GuiFirstRender) { return }
             $script:GuiFirstRender = $false
-            Set-ConsoleVisible $false
-            $auto = [string]$env:BLUESETUP_RUN
-            if (-not $auto) { $auto = [string]$script:Config.AutoRun }
-            $auto = $auto.Trim().ToUpper()
-            if ($auto -and $script:Catalog.Contains($auto) -and (Get-ToolType $script:Catalog[$auto]) -ne 'menu') { Start-GuiAction $auto }
+            try { Set-ConsoleVisible $false } catch { }
+            try {
+                $auto = [string]$env:BLUESETUP_RUN
+                if (-not $auto) { $auto = [string]$script:Config.AutoRun }
+                $auto = $auto.Trim().ToUpper()
+                if ($auto -and $script:Catalog.Contains($auto) -and (Get-ToolType $script:Catalog[$auto]) -ne 'menu') { Start-GuiAction $auto }
+            } catch { Add-GuiLogLine 'Warn' ('AutoRun: ' + $_.Exception.Message) }
+        })
+
+        $w.Dispatcher.Add_UnhandledException({
+            param($sender, $e)
+            try { Write-Log ('Window event error: ' + $e.Exception.Message + ' | ' + ([string]$e.Exception.StackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$e.Exception.InnerException) 'ERROR' } catch { }
+            $e.Handled = $true
         })
 
         Write-Log 'Window opened.'
@@ -658,14 +1573,14 @@ function script:Show-GuiMenu {
         return $true
     }
     catch {
-        Write-Log ('Window error: ' + $_.Exception.Message) 'ERROR'
+        Write-Log ('Window error: ' + $_.Exception.Message + ' | stack: ' + ([string]$_.ScriptStackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$_.Exception.InnerException) 'ERROR'
+        $script:GuiFallbackReason = ('{0}  [Gui.ps1 line {1}: {2}]' -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber, ([string]$_.InvocationInfo.Line).Trim())
         if ($shown) { return $true }          # it was open and the person used it - do not open the text menu on top
         Set-ConsoleVisible $true
         return $false
     }
     finally {
         if ($timer) { try { $timer.Stop() } catch { } }
-        if ($script:GuiPool) { try { [void]$script:GuiPool.CloseAsync() } catch { } }
-        $script:GuiQueue = $null              # back to printing status lines in the console
+        Stop-GuiWarmWorker
     }
 }
