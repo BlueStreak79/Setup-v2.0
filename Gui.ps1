@@ -378,7 +378,11 @@ function script:Start-GuiProcess {
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
-    return [System.Diagnostics.Process]::Start($info)
+    $process = [System.Diagnostics.Process]::Start($info)
+    # Helpers (and the tools they start) run slightly below the window's priority. On a slow or busy PC the window
+    # then still answers clicks while installers and downloads are working.
+    try { $process.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
+    return $process
 }
 
 function script:Start-GuiWarmWorker {
@@ -404,6 +408,7 @@ function script:Start-GuiAction {
     # Runs a tool in a helper process. -Silent = a background lookup (no "running" indicator).
     param([string]$Key, [string]$ExtraArgs = '', [switch]$Silent, [string]$JsonPath = '')
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $script:GuiWorker) { $script:GuiWorker = New-GuiWorker }          # normally already made by the start-up steps
     $label = $Key
     if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
     elseif ($script:Catalog.Contains($Key)) { $label = [string]$script:Catalog[$Key].Name }
@@ -513,9 +518,48 @@ function script:Read-GuiJobOutput {
     }
 }
 
+function script:Invoke-GuiBootStep {
+    # Background preparation, one small step at a time, started only after the window is visible and responding:
+    #   step 0: write the helper script    step 1: read this PC's details    step 2: start the waiting ("warm") helper
+    # so a slow PC never has to load several PowerShell processes at once while the window is still appearing.
+    try {
+        switch ($script:GuiBootStep) {
+            0 {
+                $script:GuiWorker = New-GuiWorker
+                $parseErrors = $null; $parseTokens = $null
+                [void][System.Management.Automation.Language.Parser]::ParseFile($script:GuiWorker, [ref]$parseTokens, [ref]$parseErrors)
+                if ($parseErrors -and $parseErrors.Count -gt 0) {
+                    Add-GuiLogLine 'Bad' ('The helper script has a problem: {0} (line {1}). Tools cannot start until this is fixed.' -f $parseErrors[0].Message, $parseErrors[0].Extent.StartLineNumber)
+                }
+                $script:GuiBootStep = 1
+                $script:GuiBootDue = (Get-Date).AddMilliseconds(400)
+            }
+            1 {
+                Start-GuiSysInfo
+                $script:GuiBootStep = 2
+                $script:GuiBootDue = (Get-Date).AddMilliseconds(500)
+            }
+            2 {
+                $info = $script:GuiJobs | Where-Object { $_.Key -eq 'SYSINFO' } | Select-Object -First 1
+                $waited = 0
+                if ($info) { $waited = ((Get-Date) - $info.Started).TotalSeconds }
+                if ($info -and $waited -lt 25) { $script:GuiBootDue = (Get-Date).AddMilliseconds(500); return }   # let the details finish first
+                if ((Get-Prop $script:Config 'WarmHelper' $true) -ne $false) { Start-GuiWarmWorker }
+                $script:GuiBootStep = 3
+            }
+        }
+    } catch {
+        Write-Log ('Start-up step {0}: {1}' -f $script:GuiBootStep, $_.Exception.Message) 'WARN'
+        Add-GuiLogLine 'Warn' ('Start-up step {0} failed: {1}' -f $script:GuiBootStep, $_.Exception.Message)
+        $script:GuiBootStep++
+        $script:GuiBootDue = (Get-Date).AddMilliseconds(500)
+    }
+}
+
 function script:Update-GuiActivity {
     # Runs every 200 ms. It does a small, fixed amount of work each time, so the window always stays responsive.
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    if ($script:GuiBootStep -lt 3 -and (Get-Date) -ge $script:GuiBootDue) { Invoke-GuiBootStep }
     if ($script:GuiWarmDue -and (Get-Date) -ge $script:GuiWarmDue) {           # prepare the next waiting helper
         $script:GuiWarmDue = $null
         if (-not $script:GuiWarm) { Start-GuiWarmWorker }
@@ -1419,10 +1463,14 @@ function script:Show-GuiMenu {
     $script:GuiOptionIsGroup = $false
     $script:GuiLogChars    = 0
     $script:GuiWarmDue     = $null
+    $script:GuiBootStep    = 0
+    $script:GuiBootDue     = [datetime]::MaxValue          # set when the window is on screen
     $script:GuiActivityPos = 'Right'
     $timer = $null
     try {
         Initialize-WpfAssemblies
+        # the window's own process gets a little more priority than its helpers, so it stays responsive on slow PCs
+        try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal } catch { }
 
         $script:GuiWindow = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$script:GuiXaml)))
         $w = $script:GuiWindow
@@ -1501,33 +1549,14 @@ function script:Show-GuiMenu {
         Set-GuiActivityPosition ([string](Get-Prop $script:Config 'ActivityPosition' 'Right'))
         Show-GuiInfoNote 'Reading this PC''s details...'
 
-        # The helper script, a waiting ("warm") helper and the system-information helper all start now, so they are
-        # loading while the window is still being drawn.
-        $script:GuiWorker = New-GuiWorker
-        $parseErrors = $null; $parseTokens = $null
-        [void][System.Management.Automation.Language.Parser]::ParseFile($script:GuiWorker, [ref]$parseTokens, [ref]$parseErrors)
-        if ($parseErrors -and $parseErrors.Count -gt 0) {
-            Add-GuiLogLine 'Bad' ('The helper script has a problem: {0} (line {1}). Tools cannot start until this is fixed.' -f $parseErrors[0].Message, $parseErrors[0].Extent.StartLineNumber)
-        }
-        Start-GuiWarmWorker
-        Start-GuiSysInfo
+        # (The helper script, this PC's details and the waiting helper are prepared AFTER the window is on screen - see Invoke-GuiBootStep.)
         Add-GuiLogLine 'Info' ('Ready - {0} tools loaded (lists: {1}).' -f $script:Catalog.Count, $script:CatalogState)
         if ($script:CatalogProblems) { foreach ($problem in @($script:CatalogProblems)) { Add-GuiLogLine 'Warn' $problem } }
 
         # refreshes the activity log, the system information and reloads every 200 ms
         $timer = New-Object Windows.Threading.DispatcherTimer
         $timer.Interval = [TimeSpan]::FromMilliseconds(250)
-        $script:GuiTickErrors = 0
-        $timer.Add_Tick({
-            try { Update-GuiActivity }
-            catch {
-                $script:GuiTickErrors = $script:GuiTickErrors + 1
-                if ($script:GuiTickErrors -le 5) {
-                    try { Add-GuiLogLine 'Bad' ('Refresh error: ' + $_.Exception.Message) } catch { }
-                    Write-Log ('Window refresh failed: ' + $_.Exception.Message + ' | ' + ([string]$_.InvocationInfo.PositionMessage -replace '\s+', ' ') + ' | stack: ' + ([string]$_.ScriptStackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$_.Exception.InnerException) 'ERROR'
-                }
-            }
-        })
+        $timer.Add_Tick({ Update-GuiActivity })
         $timer.Start()
 
         # keys 1-9 start the numbered cards of the current page
@@ -1553,6 +1582,7 @@ function script:Show-GuiMenu {
         $w.Add_ContentRendered({
             if (-not $script:GuiFirstRender) { return }
             $script:GuiFirstRender = $false
+            $script:GuiBootDue = (Get-Date).AddMilliseconds(900)                 # start the background preparation shortly after the first paint
             try { Set-ConsoleVisible $false } catch { }
             try {
                 $auto = [string]$env:BLUESETUP_RUN
@@ -1562,20 +1592,13 @@ function script:Show-GuiMenu {
             } catch { Add-GuiLogLine 'Warn' ('AutoRun: ' + $_.Exception.Message) }
         })
 
-        $w.Dispatcher.Add_UnhandledException({
-            param($sender, $e)
-            try { Write-Log ('Window event error: ' + $e.Exception.Message + ' | ' + ([string]$e.Exception.StackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$e.Exception.InnerException) 'ERROR' } catch { }
-            try { Add-GuiLogLine 'Bad' ('Window error (a click did nothing): ' + $e.Exception.Message) } catch { }      # also shown in Live activity
-            $e.Handled = $true
-        })
-
         Write-Log 'Window opened.'
         $shown = $true
         [void]$w.ShowDialog()
         return $true
     }
     catch {
-        Write-Log ('Window error: ' + $_.Exception.Message + ' | stack: ' + ([string]$_.ScriptStackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$_.Exception.InnerException) 'ERROR'
+        Write-Log ('Window error: ' + $_.Exception.Message) 'ERROR'
         $script:GuiFallbackReason = ('{0}  [Gui.ps1 line {1}: {2}]' -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber, ([string]$_.InvocationInfo.Line).Trim())
         if ($shown) { return $true }          # it was open and the person used it - do not open the text menu on top
         Set-ConsoleVisible $true

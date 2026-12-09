@@ -40,6 +40,7 @@ The main screen: **F** one-click setup, **1-4** the menus, **I** system informat
 - **Title bar:** this PC's model, serial, CPU, RAM, storage, graphics and Windows version with **Copy serial** / **Copy all**. The quick facts appear first, memory / drives / graphics a moment later.
 - **Live activity** is a plain, fast PowerShell-style log (a text box, so it stays quick even when a tool prints a lot) of everything that runs: the commands started, steps, process IDs and whatever the PowerShell tools print. PowerShell tools run hidden - this panel is where you watch them.
 - **One-click setup** opens a tick-list: every tool, one section per menu, your defaults pre-ticked. Untick, tick extras, press Start (or "Run defaults now"). **Settings: choose** shows each Windows setting as a tick-box.
+- **Slow or busy PC:** the window runs at a slightly higher priority than its helpers, and the helpers start one at a time after the window is on screen. If a PC is very slow, set `"WarmHelper": false` in config.json.
 - **Speed:** a helper PowerShell is kept loaded and waiting (and starts downloading the one-click tools), so a click starts a tool at once. Tool files are fetched without waiting for GitHub's cache; a changed file is detected by its hash and downloaded fresh.
 - Every click runs outside the window, so the window cannot freeze. If the window cannot open, the text menu starts and says why.
 

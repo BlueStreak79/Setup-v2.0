@@ -8,6 +8,8 @@
   "Ui": "gui",
   "_activity": "Where the Live activity panel sits in the window: Right, Left, Bottom or Hidden. You can also change it any time from the 3-line menu (top right) and drag its edge to resize it.",
   "ActivityPosition": "Right",
+  "_warm": "true = a helper PowerShell is kept waiting in the background so tools start at once. Set false on a very slow PC to save memory and CPU (tools then start a little slower).",
+  "WarmHelper": true,
   "GuiUrl": "{Base}/Gui.ps1",
   "_themes": "Pick one name from Themes below (25 ready-made). Copy any block and change the colours to make your own - it appears in the window's Theme drop-down automatically.",
   "Background": "Black",
