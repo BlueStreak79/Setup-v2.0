@@ -1517,7 +1517,16 @@ function script:Show-GuiMenu {
         # refreshes the activity log, the system information and reloads every 200 ms
         $timer = New-Object Windows.Threading.DispatcherTimer
         $timer.Interval = [TimeSpan]::FromMilliseconds(250)
-        $timer.Add_Tick({ Update-GuiActivity })
+        $script:GuiTickErrors = 0
+        $timer.Add_Tick({
+            try { Update-GuiActivity }
+            catch {
+                $script:GuiTickErrors = $script:GuiTickErrors + 1
+                if ($script:GuiTickErrors -le 5) {
+                    Write-Log ('Window refresh failed: ' + $_.Exception.Message + ' | ' + ([string]$_.InvocationInfo.PositionMessage -replace '\s+', ' ') + ' | stack: ' + ([string]$_.ScriptStackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$_.Exception.InnerException) 'ERROR'
+                }
+            }
+        })
         $timer.Start()
 
         # keys 1-9 start the numbered cards of the current page
@@ -1552,13 +1561,19 @@ function script:Show-GuiMenu {
             } catch { Add-GuiLogLine 'Warn' ('AutoRun: ' + $_.Exception.Message) }
         })
 
+        $w.Dispatcher.Add_UnhandledException({
+            param($sender, $e)
+            try { Write-Log ('Window event error: ' + $e.Exception.Message + ' | ' + ([string]$e.Exception.StackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$e.Exception.InnerException) 'ERROR' } catch { }
+            $e.Handled = $true
+        })
+
         Write-Log 'Window opened.'
         $shown = $true
         [void]$w.ShowDialog()
         return $true
     }
     catch {
-        Write-Log ('Window error: ' + $_.Exception.Message) 'ERROR'
+        Write-Log ('Window error: ' + $_.Exception.Message + ' | stack: ' + ([string]$_.ScriptStackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$_.Exception.InnerException) 'ERROR'
         $script:GuiFallbackReason = ('{0}  [Gui.ps1 line {1}: {2}]' -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber, ([string]$_.InvocationInfo.Line).Trim())
         if ($shown) { return $true }          # it was open and the person used it - do not open the text menu on top
         Set-ConsoleVisible $true
