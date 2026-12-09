@@ -1523,6 +1523,7 @@ function script:Show-GuiMenu {
             catch {
                 $script:GuiTickErrors = $script:GuiTickErrors + 1
                 if ($script:GuiTickErrors -le 5) {
+                    try { Add-GuiLogLine 'Bad' ('Refresh error: ' + $_.Exception.Message) } catch { }
                     Write-Log ('Window refresh failed: ' + $_.Exception.Message + ' | ' + ([string]$_.InvocationInfo.PositionMessage -replace '\s+', ' ') + ' | stack: ' + ([string]$_.ScriptStackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$_.Exception.InnerException) 'ERROR'
                 }
             }
@@ -1564,6 +1565,7 @@ function script:Show-GuiMenu {
         $w.Dispatcher.Add_UnhandledException({
             param($sender, $e)
             try { Write-Log ('Window event error: ' + $e.Exception.Message + ' | ' + ([string]$e.Exception.StackTrace -replace '\s+', ' ') + ' | inner: ' + [string]$e.Exception.InnerException) 'ERROR' } catch { }
+            try { Add-GuiLogLine 'Bad' ('Window error (a click did nothing): ' + $e.Exception.Message) } catch { }      # also shown in Live activity
             $e.Handled = $true
         })
 
