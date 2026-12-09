@@ -363,6 +363,7 @@ function script:ConvertTo-PsLiteral {
 function script:Start-GuiProcess {
     # Starts worker.ps1 hidden. The command is passed encoded, so no quote or space in a path can break it, and any
     # error inside the helper (even a typo in the helper script) is written to the status file instead of vanishing.
+    # It is started directly (no Windows shell involved), which is quicker and cannot stall the window.
     param([string]$Key, [string]$StatusFile, [string]$ExtraArgs = '', [string]$CommandFile = '')
     $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
@@ -371,9 +372,13 @@ function script:Start-GuiProcess {
     if ($CommandFile) { $call += (' -CommandFile ' + (ConvertTo-PsLiteral $CommandFile) + ' -ParentPid ' + $PID) }
     $command = 'try { ' + $call + ' } catch { Add-Content -LiteralPath ' + (ConvertTo-PsLiteral $StatusFile) + ' -Value ("Bad|Helper error: " + $_.Exception.Message) -Encoding UTF8 }'
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $process = Start-Process -FilePath $psExe -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $encoded) -WindowStyle Hidden -PassThru -ErrorAction Stop
-    try { $null = $process.Handle } catch { }
-    return $process
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $psExe
+    $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $encoded
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+    return [System.Diagnostics.Process]::Start($info)
 }
 
 function script:Start-GuiWarmWorker {
@@ -398,6 +403,7 @@ function script:Stop-GuiWarmWorker {
 function script:Start-GuiAction {
     # Runs a tool in a helper process. -Silent = a background lookup (no "running" indicator).
     param([string]$Key, [string]$ExtraArgs = '', [switch]$Silent, [string]$JsonPath = '')
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $label = $Key
     if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
     elseif ($script:Catalog.Contains($Key)) { $label = [string]$script:Catalog[$Key].Name }
@@ -417,7 +423,7 @@ function script:Start-GuiAction {
             $process = $warm.Process
             $statusFile = $warm.Status
             $script:GuiWarm = $null
-            Start-GuiWarmWorker                                           # and prepare the next one
+            $script:GuiWarmDue = (Get-Date).AddMilliseconds(600)           # the next warm helper is prepared shortly after, not during the click
         } else {
             $statusFile = Join-Path $script:WorkDir ('status-{0}.log' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
             $process = Start-GuiProcess -Key $Key -StatusFile $statusFile -ExtraArgs $ExtraArgs
@@ -429,6 +435,7 @@ function script:Start-GuiAction {
         Add-GuiLogLine 'Bad' ('Could not start {0}: {1}' -f $label, $_.Exception.Message)
     }
     Update-GuiBusy
+    if ($clock.ElapsedMilliseconds -gt 250) { Write-Log ('PERF: starting {0} took {1} ms' -f $label, $clock.ElapsedMilliseconds) 'PERF' }
 }
 
 function script:Update-GuiBusy {
@@ -443,48 +450,34 @@ function script:Update-GuiBusy {
 
 # ---------------------------------------------------------------- the activity log
 function script:Add-GuiLogLines {
-    # Adds lines to the Live activity panel in one go (a few big pieces of text, not hundreds of controls).
+    # Adds lines to the Live activity panel with a single, cheap call.
     # Each item: @{ Kind = Info | Good | Warn | Bad | Dim | Out ; Message = '...' }
     param($Items)
     $list = @($Items)
     if ($list.Count -eq 0) { return }
     try {
-        $para = $script:GuiWindow.FindName('LogPara')
+        $box = $script:GuiWindow.FindName('LogBox')
         $time = Get-Date -Format 'HH:mm:ss'
-        $role = ''
         $text = New-Object Text.StringBuilder
-        $flush = {
-            if ($text.Length -gt 0) {
-                $run = [Windows.Documents.Run]::new($text.ToString())
-                $run.SetResourceReference([Windows.Documents.TextElement]::ForegroundProperty, $role)
-                [void]$para.Inlines.Add($run)
-                [void]$text.Clear()
-            }
-        }
         foreach ($item in $list) {
-            $kind = [string]$item.Kind
-            $thisRole = 'Text'
-            switch ($kind) {
-                'Good' { $tag = '[ ok ]'; $thisRole = 'Good' }
-                'Warn' { $tag = '[ !! ]'; $thisRole = 'Warn' }
-                'Bad'  { $tag = '[ xx ]'; $thisRole = 'Bad' }
-                'Dim'  { $tag = '[ .. ]'; $thisRole = 'Dim' }
-                'Out'  { $tag = '   |  '; $thisRole = 'Dim' }
+            switch ([string]$item.Kind) {
+                'Good' { $tag = '[ ok ]' }
+                'Warn' { $tag = '[ !! ]' }
+                'Bad'  { $tag = '[ xx ]' }
+                'Out'  { $tag = '   |  ' }
                 default { $tag = '[ .. ]' }
             }
-            if ($thisRole -ne $role) { & $flush; $role = $thisRole }
-            if ($kind -eq 'Out') { [void]$text.Append('         ' + $tag + [string]$item.Message + "`n") }
-            else { [void]$text.Append($time + '  ' + $tag + '  ' + [string]$item.Message + "`n") }
+            if ([string]$item.Kind -eq 'Out') { [void]$text.Append('         ' + $tag + [string]$item.Message + "`r`n") }
+            else { [void]$text.Append($time + '  ' + $tag + '  ' + [string]$item.Message + "`r`n") }
         }
-        & $flush
-
-        $script:GuiLogCount += $list.Count
-        if ($script:GuiLogCount -gt 2500) {                                 # keep the log from growing without limit
-            $half = [int]($para.Inlines.Count / 2)
-            for ($i = 0; $i -lt $half; $i++) { [void]$para.Inlines.Remove($para.Inlines.FirstInline) }
-            $script:GuiLogCount = [int]($script:GuiLogCount / 2)
+        $box.AppendText($text.ToString())
+        $script:GuiLogChars += $text.Length
+        if ($script:GuiLogChars -gt 40000) {                                    # keep the log short so it stays quick
+            $all = $box.Text
+            $box.Text = $all.Substring($all.Length - 20000)
+            $script:GuiLogChars = 20000
         }
-        $script:GuiWindow.FindName('LogBox').ScrollToEnd()
+        $box.ScrollToEnd()
     } catch { Write-Log ('Activity lines failed: ' + $_.Exception.Message) 'WARN' }
 }
 
@@ -522,8 +515,14 @@ function script:Read-GuiJobOutput {
 
 function script:Update-GuiActivity {
     # Runs every 200 ms. It does a small, fixed amount of work each time, so the window always stays responsive.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    if ($script:GuiWarmDue -and (Get-Date) -ge $script:GuiWarmDue) {           # prepare the next waiting helper
+        $script:GuiWarmDue = $null
+        if (-not $script:GuiWarm) { Start-GuiWarmWorker }
+    }
+    if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
     $batch = New-Object Collections.Generic.List[object]
-    $budget = 40
+    $budget = 25
     foreach ($job in @($script:GuiJobs)) {
         try {
             try { Read-GuiJobOutput $job } catch { Write-Log ('Status read: ' + $_.Exception.Message) 'WARN' }
@@ -567,6 +566,7 @@ function script:Update-GuiActivity {
     if ($batch.Count -gt 0) { Add-GuiLogLines $batch }
     try { Update-GuiBusy } catch { }
     try { Update-GuiReload } catch { }
+    if ($clock.ElapsedMilliseconds -gt 250) { Write-Log ('PERF: window refresh took {0} ms ({1} jobs, {2} lines)' -f $clock.ElapsedMilliseconds, $script:GuiJobs.Count, $batch.Count) 'PERF' }
 }
 
 # ============================================================================
@@ -930,7 +930,7 @@ function script:Update-GuiReload {
         Import-AllTools
         Stop-GuiWarmWorker                                    # the waiting helper still has the old lists
         $script:GuiWorker = New-GuiWorker
-        Start-GuiWarmWorker
+        $script:GuiWarmDue = Get-Date                         # a fresh one is started by the next refresh
         Build-GuiSidebar
         $script:GuiStack.Clear()
         Show-GuiPage $script:GuiRoot
@@ -1392,12 +1392,9 @@ $script:GuiXaml = @'
                          Foreground="{DynamicResource Accent}" Background="{DynamicResource Card}" BorderThickness="0"/>
             <TextBlock x:Name="ActivityLabel" Text="LIVE ACTIVITY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" VerticalAlignment="Center"/>
           </DockPanel>
-          <RichTextBox x:Name="LogBox" IsReadOnly="True" Background="Transparent" BorderThickness="0" Padding="0" FontFamily="Consolas" FontSize="12"
-                       Foreground="{DynamicResource Text}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <FlowDocument PagePadding="0">
-              <Paragraph x:Name="LogPara" Margin="0" LineHeight="17"/>
-            </FlowDocument>
-          </RichTextBox>
+          <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Padding="0"
+                   FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Text}"
+                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"/>
         </DockPanel>
       </Border>
     </Grid>
@@ -1420,7 +1417,8 @@ function script:Show-GuiMenu {
     $script:GuiSysPending  = $false
     $script:GuiReloadPending = $false
     $script:GuiOptionIsGroup = $false
-    $script:GuiLogCount    = 0
+    $script:GuiLogChars    = 0
+    $script:GuiWarmDue     = $null
     $script:GuiActivityPos = 'Right'
     $timer = $null
     try {
@@ -1473,8 +1471,8 @@ function script:Show-GuiMenu {
             $positionButton.Add_Click({ param($sender, $e) Set-GuiActivityPosition ([string]$sender.Tag) })
         }
         $clearLog = {
-            $script:GuiWindow.FindName('LogPara').Inlines.Clear()
-            $script:GuiLogCount = 0
+            $script:GuiWindow.FindName('LogBox').Clear()
+            $script:GuiLogChars = 0
         }
         $w.FindName('MenuClearBtn').Add_Click($clearLog)
         $w.FindName('LogClearBtn').Add_Click($clearLog)
@@ -1518,7 +1516,7 @@ function script:Show-GuiMenu {
 
         # refreshes the activity log, the system information and reloads every 200 ms
         $timer = New-Object Windows.Threading.DispatcherTimer
-        $timer.Interval = [TimeSpan]::FromMilliseconds(200)
+        $timer.Interval = [TimeSpan]::FromMilliseconds(250)
         $timer.Add_Tick({ Update-GuiActivity })
         $timer.Start()
 
