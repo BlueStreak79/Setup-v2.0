@@ -808,6 +808,7 @@ function Get-ToolFile {
         Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
     }
 
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     foreach ($url in $urls) {
         $bust = $false
         for ($try = 1; $try -le 3; $try++) {
@@ -817,6 +818,7 @@ function Get-ToolFile {
                 $fetchUrl = $url
                 if ($bust) { $fetchUrl = Add-CacheBuster $url }
                 Invoke-WebRequest -Uri $fetchUrl -OutFile $dest -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
+                Write-Log ('PERF: {0} downloaded in {1} ms ({2} bytes)' -f $name, $clock.ElapsedMilliseconds, (Get-Item -LiteralPath $dest).Length) 'PERF'
                 if ((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Length -gt 0)) {
                     $known = ''
                     if ($sha -and $script:Config.VerifyHashes -and -not $bust) {          # the first copy may come from an old cache: look quietly

@@ -339,7 +339,7 @@ function Get-PublicIp {
 }
 
 function Invoke-Speedtest {
-    # Official Ookla Speedtest CLI: downloaded to the temp folder, its digital signature is checked before it runs.
+    # Official Ookla Speedtest CLI: downloaded to the temp folder (removed at the end). Its SHA-256 is shown, and checked when pinned.
     Say 'Speed test (Ookla)' 'Info'
     $script:Steps++
     $zip = Join-Path $script:Temp 'speedtest.zip'
@@ -364,34 +364,17 @@ function Invoke-Speedtest {
         Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
         $exe = Join-Path $dir 'speedtest.exe'
         if (-not (Test-Path -LiteralPath $exe)) { throw 'speedtest.exe was not in the download' }
-        # Ookla's CLI is usually NOT code-signed, so a missing signature is only a note. A signature that is present but
-        # broken, or a file that is not Ookla's, is refused.
-        $sig = Get-AuthenticodeSignature -FilePath $exe
-        $info = (Get-Item -LiteralPath $exe).VersionInfo
-        $who = ('{0} {1}' -f $info.CompanyName, $info.ProductName)
-        if ($sig.Status -eq 'HashMismatch') { throw 'the file signature is broken - it was NOT run' }
-        if ($sig.Status -eq 'Valid') {
-            $signer = ''
-            if ($sig.SignerCertificate) { $signer = [string]$sig.SignerCertificate.Subject }
-            if ($signer -notmatch 'Ookla|Speedtest') { throw ('signed by someone else ({0}) - it was NOT run' -f $signer) }
-            Say '  Signed by Ookla.' 'Good'
-        } else {
-            if ($who -notmatch 'Ookla|Speedtest') { throw ('the file does not identify itself as Ookla''s Speedtest ({0}) - it was NOT run' -f $who.Trim()) }
-            Say '  Not code-signed (Ookla does not sign this build); the file identifies itself as Ookla''s Speedtest.' 'Dim'
-        }
+        # Same method as the old kit: run it plainly and show what it prints (shown when the test ends).
         Say '  Measuring - about 30 seconds...' 'Dim'
-        $raw = (& $exe --accept-license --accept-gdpr --format=json 2>&1 | Out-String)
-        $resultLine = $null
-        foreach ($line in ($raw -split "`r?`n")) { if ($line -match '^\s*\{.*"type"\s*:\s*"result"') { $resultLine = $line } }
-        if (-not $resultLine) { throw ('no result: ' + $raw.Trim()) }
-        $r = $resultLine | ConvertFrom-Json
-        Say ('  Provider : {0}' -f $r.isp) 'Good'
-        Say ('  Server   : {0} ({1})' -f $r.server.name, $r.server.location) 'Good'
-        Say ('  Ping     : {0} ms   (jitter {1} ms)' -f [math]::Round([double]$r.ping.latency, 1), [math]::Round([double]$r.ping.jitter, 1)) 'Good'
-        Say ('  Download : {0} Mbps' -f [math]::Round([double]$r.download.bandwidth * 8 / 1e6, 1)) 'Good'
-        Say ('  Upload   : {0} Mbps' -f [math]::Round([double]$r.upload.bandwidth * 8 / 1e6, 1)) 'Good'
-        if ($null -ne $r.packetLoss) { Say ('  Packet loss: {0} %' -f $r.packetLoss) 'Dim' }
-        if ($r.result.url) { Say ('  Result   : {0}' -f $r.result.url) 'Dim' }
+        $out = & $exe --accept-license --accept-gdpr 2>&1
+        $code = $LASTEXITCODE
+        foreach ($line in @($out)) {
+            foreach ($piece in (([string]$line) -split "`r")) {                      # its progress bar redraws with carriage returns
+                $text = $piece.TrimEnd()
+                if ($text.Trim()) { Write-Host ('       ' + $text) -ForegroundColor Gray }
+            }
+        }
+        if ($code -ne 0) { throw ('speedtest.exe finished with code {0}' -f $code) }
     } catch {
         Say ('  Speed test failed: ' + $_.Exception.Message) 'Bad'
         [void]$script:Problems.Add('Speed test')

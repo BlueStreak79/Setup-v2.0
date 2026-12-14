@@ -610,6 +610,7 @@ function script:Update-GuiActivity {
                 $line = $job.Pending.Dequeue()
                 $budget--
                 $job.Lines++
+                try { Write-Log ('{0} | {1}' -f $job.Label, $line) 'OUT' } catch { }          # what a tool prints also goes to the log file
                 $split = $line.IndexOf('|')
                 if ($split -lt 1) { [void]$batch.Add(@{ Kind = 'Out'; Message = $line }) }
                 else { [void]$batch.Add(@{ Kind = $line.Substring(0, $split); Message = $line.Substring($split + 1) }) }
