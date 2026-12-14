@@ -898,7 +898,7 @@ function Get-OneClickOptions {
     param([string]$GroupKey)
     $group = $script:Catalog[$GroupKey]
     $list = New-Object System.Collections.ArrayList
-    if (-not $group) { return , @() }
+    if (-not $group) { return @() }
 
     $defaults = @{}
     $stepOf = @{}
@@ -949,7 +949,7 @@ function Get-OneClickOptions {
         $t = $script:Catalog[$k]
         [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = (& $stepText $k ([string](Get-Prop $t 'Desc' ''))); Group = 'Other tools'; Checked = $defaults.ContainsKey($k) })
     }
-    return , $list.ToArray()
+    return $list.ToArray()
 }
 
 function Invoke-ToolGroup {
