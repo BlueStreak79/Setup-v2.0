@@ -1,24 +1,59 @@
 {
-  "_help": "Your own entries go here (same format as tools.json). This file is loaded after tools.json, so an entry with the same key replaces the original - for example copy the F entry here and change its Items. To put an entry inside a sub-menu, add its key to that menu's Items (copy the menu entry here and extend Items).",
-  "Extras": [
-   
-    "X1": {
-      "Name": "Massgrave",
-      "Group": "My tools",
-      "Desc": "Placeholder",
-      "Type": "ps1",
-      "Url": "https://get.activated.win",
-      "Enabled": true
-      },
-  
-    "X2": {
-      "Name": "RAR-Lic",
-      "Group": "My tools",
-      "Desc": "Placeholder",
-      "Type": "ps1",
-      "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/rarreg.ps1",
-      "Enabled": true
-  
+  "_how_to_use": [
+    "This file is yours. Run.ps1 and tools.json never overwrite it. Upload it next to tools.json; your tools appear after Reload (3-line menu) or a restart.",
+    "Four empty slots are ready below, switched OFF (\"Enabled\": false) so nothing shows and no warning appears until you fill them in.",
+    "To use a slot: type its \"Name\" and \"Url\", then DELETE its \"Enabled\" line (a tool needs no Enabled line to be on). Do the same for the \"Enabled\" line of the \"My tools\" menu itself, or the menu stays hidden.",
+    "Type: \"web\" = a script that is run straight from its link, \"ps1\" = a script file that is downloaded and run, \"exe\" = a program that is downloaded and run, \"cmd\" = a .cmd or .bat file.",
+    "\"Step\": 2 = starts after step 1 of the one-click setup has finished; \"OneClick\": true puts the tool in the one-click list ticked by default. Both only matter for the one-click setup.",
+    "Commas go between the { } blocks but not after the last one. If something is wrong the Live activity panel (and the text menu) names the line."
+  ],
+  "Menus": [
+    {
+      "Name": "My tools",
+      "Desc": "Tools I added myself",
+      "Enabled": True,
+      "Tools": [
+        {
+          "Id": "MassGrave",
+          "Name": "MassGrave",
+          "Desc": "Tool to activate Windows & Office",
+          "Type": "ps1",
+          "Url": "https://get.activated.win",
+          "OneClick": true,
+          "Step": 2,
+          "Enabled": true
+        },
+        {
+          "Id": "RAR-Lic",
+          "Name": "RAR-Lic",
+          "Desc": "RAR License",
+          "Type": "ps1",
+          "Url": "https://raw.githubusercontent.com/BlueStreak79/Setup-v2.0/refs/heads/main/rarreg.ps1",
+          "OneClick": false,
+          "Step": 2,
+          "Enabled": True
+        },
+        {
+          "Id": "CUSTOM3",
+          "Name": "Custom tool 3",
+          "Desc": "",
+          "Type": "ps1",
+          "Url": "",
+          "OneClick": false,
+          "Step": 2,
+          "Enabled": false
+        },
+        {
+          "Id": "CUSTOM4",
+          "Name": "Custom tool 4",
+          "Desc": "",
+          "Type": "exe",
+          "Url": "",
+          "OneClick": false,
+          "Step": 2,
+          "Enabled": false
+        }
+      ]
     }
   ]
 }
