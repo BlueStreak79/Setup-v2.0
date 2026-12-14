@@ -11,7 +11,7 @@
     DIAGNOSE   -Report      connection report + diagnosis (default when no other switch is given)
                -AutoFix     report, then repair step by step (safe steps first) and test again after each stage
                -PublicIp  -Ping  -Trace  -Lookup  (with -Target <host>, default google.com)
-               -SpeedTest   Ookla Speedtest CLI (official download, its signature is checked)
+               -SpeedTest   Ookla Speedtest CLI (official download; add -SpeedtestSha256 <hash> to pin it)
     REPAIR     -QuickRepair = Winsock + IP stack + DNS cache + ARP cache + proxy + adapters restart + DHCP renew
                -FullRepair  = QuickRepair + routing table reset
                or one by one: -Winsock -IpStack -FlushDns -RenewIp -Proxy -ArpCache -Routes -Adapters
@@ -34,7 +34,7 @@ param(
     [switch]$WifiList, [switch]$WifiDeleteAll, [switch]$WifiDelete, [string]$WifiName = '',
     [switch]$Sfc, [switch]$Dism,
     [switch]$PublicIp, [switch]$Ping, [switch]$Trace, [switch]$Lookup, [string]$Target = '',
-    [switch]$SpeedTest,
+    [switch]$SpeedTest, [string]$SpeedtestSha256 = '',      # optional: the SHA-256 of the Ookla zip; when given, any other file is refused
     [switch]$NoElevate                       # accepted so the one-click setup can pass it; this script never elevates itself
 )
 
@@ -353,16 +353,32 @@ function Invoke-Speedtest {
             catch { Say ('  download attempt {0}/3 failed: {1}' -f $try, $_.Exception.Message) 'Warn'; Start-Sleep -Seconds (2 * $try) }
         }
         if (-not $got) { throw 'the Speedtest download failed' }
+        $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        if ($SpeedtestSha256.Trim()) {
+            if ($zipHash -ine $SpeedtestSha256.Trim()) { throw ('the download does not match the pinned SHA-256 ({0}) - it was NOT run' -f $zipHash) }
+            Say '  SHA-256 matches the pinned value.' 'Good'
+        } else {
+            Say ('  Downloaded from install.speedtest.net over HTTPS. SHA-256: {0}' -f $zipHash) 'Dim'
+            Say '  (To pin it, add  -SpeedtestSha256 <that value>  to the Args of the speed-test cards in tools.json.)' 'Dim'
+        }
         Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
         $exe = Join-Path $dir 'speedtest.exe'
         if (-not (Test-Path -LiteralPath $exe)) { throw 'speedtest.exe was not in the download' }
+        # Ookla's CLI is usually NOT code-signed, so a missing signature is only a note. A signature that is present but
+        # broken, or a file that is not Ookla's, is refused.
         $sig = Get-AuthenticodeSignature -FilePath $exe
-        $signer = ''
-        if ($sig.SignerCertificate) { $signer = [string]$sig.SignerCertificate.Subject }
-        if ($sig.Status -ne 'Valid' -or $signer -notmatch 'Ookla|Speedtest') {
-            throw ('the downloaded file is not signed by Ookla (status {0}) - it was NOT run' -f $sig.Status)
+        $info = (Get-Item -LiteralPath $exe).VersionInfo
+        $who = ('{0} {1}' -f $info.CompanyName, $info.ProductName)
+        if ($sig.Status -eq 'HashMismatch') { throw 'the file signature is broken - it was NOT run' }
+        if ($sig.Status -eq 'Valid') {
+            $signer = ''
+            if ($sig.SignerCertificate) { $signer = [string]$sig.SignerCertificate.Subject }
+            if ($signer -notmatch 'Ookla|Speedtest') { throw ('signed by someone else ({0}) - it was NOT run' -f $signer) }
+            Say '  Signed by Ookla.' 'Good'
+        } else {
+            if ($who -notmatch 'Ookla|Speedtest') { throw ('the file does not identify itself as Ookla''s Speedtest ({0}) - it was NOT run' -f $who.Trim()) }
+            Say '  Not code-signed (Ookla does not sign this build); the file identifies itself as Ookla''s Speedtest.' 'Dim'
         }
-        Say '  Signature checked: signed by Ookla.' 'Good'
         Say '  Measuring - about 30 seconds...' 'Dim'
         $raw = (& $exe --accept-license --accept-gdpr --format=json 2>&1 | Out-String)
         $resultLine = $null

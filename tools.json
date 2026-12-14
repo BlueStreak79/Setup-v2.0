@@ -272,7 +272,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-Report",
-          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "Sha256": "052b2d9693f6e0eb59696027e26d56a9b761b2b41f77551c68930d4846460c70",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -285,7 +285,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-AutoFix",
-          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "Sha256": "052b2d9693f6e0eb59696027e26d56a9b761b2b41f77551c68930d4846460c70",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -298,7 +298,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-SpeedTest",
-          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "Sha256": "052b2d9693f6e0eb59696027e26d56a9b761b2b41f77551c68930d4846460c70",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -311,7 +311,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-QuickRepair",
-          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "Sha256": "052b2d9693f6e0eb59696027e26d56a9b761b2b41f77551c68930d4846460c70",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -324,7 +324,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-FullRepair",
-          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "Sha256": "052b2d9693f6e0eb59696027e26d56a9b761b2b41f77551c68930d4846460c70",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -337,7 +337,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-Sfc -Dism",
-          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "Sha256": "052b2d9693f6e0eb59696027e26d56a9b761b2b41f77551c68930d4846460c70",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -349,7 +349,7 @@
           "Group": "Your choice",
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
-          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "Sha256": "052b2d9693f6e0eb59696027e26d56a9b761b2b41f77551c68930d4846460c70",
           "InOneClick": false,
           "KeepOpen": true,
           "Options": [
