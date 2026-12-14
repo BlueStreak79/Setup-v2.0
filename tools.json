@@ -246,7 +246,7 @@
             "https://debloat.raphi.re/",
             "https://raw.githubusercontent.com/Raphire/Win11Debloat/master/Get.ps1"
           ],
-          "OneClick": true,
+          "OneClick": false,
           "OneClickArgs": "-RunDefaults -Silent",
           "Step": 2
         },
@@ -254,10 +254,11 @@
           "Id": "DEBLOAT10",
           "Name": "Sycnex Debloater",
           "Desc": "Windows Legacy Debloater",
+          "Group": "Tweaks",
           "Type": "ps1",
           "Url": "https://raw.githubusercontent.com/Sycnex/Windows10Debloater/master/Windows10DebloaterGUI.ps1",
           "Visible": true,
-          "OneClick": false
+          "OneClick": true
         },
         {
           "Id": "WINUTIL",
