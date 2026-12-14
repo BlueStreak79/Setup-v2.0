@@ -268,7 +268,22 @@ function ConvertFrom-JsonSafe {
     try { return ($Text | ConvertFrom-Json -ErrorAction Stop) }
     catch {
         Write-Log ('Bad JSON in {0} : {1}' -f $Origin, $_.Exception.Message) 'ERROR'
-        if ($Report) { Add-CatalogProblem ('{0} is not valid JSON, so nothing from it was loaded (check commas and quotes). {1}' -f $Origin, $_.Exception.Message) }
+        if ($Report) {
+            # The system's message repeats the whole file; show only the reason and where it is.
+            $reason = [string]$_.Exception.Message
+            $where = ''
+            if ($reason -match '^(.*?)\s*\((\d+)\):') {
+                $reason = $Matches[1].Trim()
+                $position = [Math]::Min([int]$Matches[2], $Text.Length)
+                $before = $Text.Substring(0, $position)
+                $lineNumber = ($before -split "`n").Count
+                $allLines = $Text -split "`r?`n"
+                $shown = ''
+                if ($lineNumber -le $allLines.Length) { $shown = $allLines[$lineNumber - 1].Trim() }
+                $where = (' Near line {0}: {1}   (often a comma is missing after the closing brace on the line above)' -f $lineNumber, $shown)
+            } elseif ($reason.Length -gt 160) { $reason = $reason.Substring(0, 160) + '...' }
+            Add-CatalogProblem ('{0} is not valid JSON, so nothing from it was loaded. {1}.{2}' -f $Origin, $reason, $where)
+        }
         return $null
     }
 }
