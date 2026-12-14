@@ -8,4 +8,14 @@
     "Url": "https://get.activated.win",
     "Enabled": true
   }
+  
+  "X2": {
+    "Name": "RAR-Lic",
+    "Group": "My tools",
+    "Desc": "Placeholder",
+    "Type": "ps1",
+    "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/rarreg.ps1",
+    "Enabled": true
+  }
+ 
 }
