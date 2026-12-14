@@ -599,6 +599,7 @@ function script:Update-GuiActivity {
     if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
     $batch = New-Object System.Collections.ArrayList
     $budget = 25
+    $liveSeen = $false; $liveText = ''; $clearLive = $false           # the one-line live progress strip (a tool's progress bar)
     for ($index = $script:GuiJobs.Count - 1; $index -ge 0; $index--) {
         $job = $script:GuiJobs[$index]
         try {
@@ -610,8 +611,12 @@ function script:Update-GuiActivity {
                 $line = $job.Pending.Dequeue()
                 $budget--
                 $job.Lines++
-                try { Write-Log ('{0} | {1}' -f $job.Label, $line) 'OUT' } catch { }          # what a tool prints also goes to the log file
                 $split = $line.IndexOf('|')
+                if ($line.StartsWith('Live|')) {                           # progress bar: shown in the strip under the log, replaced each time
+                    $liveSeen = $true; $liveText = $line.Substring(5); $job.HadLive = $true
+                    continue
+                }
+                try { Write-Log ('{0} | {1}' -f $job.Label, $line) 'OUT' } catch { }          # what a tool prints also goes to the log file
                 if ($split -lt 1) { [void]$batch.Add(@{ Kind = 'Out'; Message = $line }) }
                 else { [void]$batch.Add(@{ Kind = $line.Substring(0, $split); Message = $line.Substring($split + 1) }) }
             }
@@ -622,6 +627,7 @@ function script:Update-GuiActivity {
                 try { Read-GuiJobOutput $job } catch { }                    # the last lines written just before it ended
                 if ($job.Pending.Count -gt 0) { continue }                  # finish after every line has been shown
                 Remove-GuiJob $job
+                if ($job.HadLive) { $clearLive = $true }
                 $code = ''
                 try { $code = [string]$job.Process.ExitCode } catch { }
                 Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
@@ -642,6 +648,13 @@ function script:Update-GuiActivity {
         }
     }
     if ($batch.Count -gt 0) { Add-GuiLogLines $batch }
+    if ($liveSeen -or $clearLive) {
+        try {
+            $strip = $script:GuiWindow.FindName('LiveLine')
+            if ($liveSeen -and $liveText.Trim()) { $strip.Text = $liveText; $strip.Visibility = 'Visible' }
+            else { $strip.Text = ''; $strip.Visibility = 'Collapsed' }
+        } catch { Write-Log ('Live strip: ' + $_.Exception.Message) 'WARN' }
+    }
     try { Update-GuiBusy } catch { }
     try { Update-GuiReload } catch { }
     if ($clock.ElapsedMilliseconds -gt 250) { Write-Log ('PERF: window refresh took {0} ms ({1} jobs, {2} lines)' -f $clock.ElapsedMilliseconds, $script:GuiJobs.Count, $batch.Count) 'PERF' }
@@ -1504,6 +1517,8 @@ $script:GuiXaml = @'
                          Foreground="{DynamicResource Accent}" Background="{DynamicResource Card}" BorderThickness="0"/>
             <TextBlock x:Name="ActivityLabel" Text="LIVE ACTIVITY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" VerticalAlignment="Center"/>
           </DockPanel>
+          <TextBlock x:Name="LiveLine" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,8,0,0" FontFamily="Consolas" FontSize="12"
+                     FontWeight="SemiBold" Foreground="{DynamicResource Accent}" TextTrimming="CharacterEllipsis" ToolTip="Live progress of the running tool"/>
           <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Padding="0"
                    FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Text}"
                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"/>
