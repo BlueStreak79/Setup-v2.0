@@ -57,7 +57,7 @@ $script:BuiltInTheme = [pscustomobject]@{
 # 2. SMALL HELPERS
 # ============================================================================
 $script:Esc = [string][char]27
-$script:Notes = New-Object Collections.Generic.List[object]   # recent results shown under the banner
+$script:Notes = New-Object System.Collections.ArrayList   # recent results shown under the banner
 
 function Write-Log {
     # Quiet log file only. What the person sees is printed by Write-Status.
@@ -501,7 +501,7 @@ function Write-Status {
     }
     Write-StatusLine $Message $Kind
     if (@('Good', 'Warn', 'Bad') -contains $Kind) {
-        $script:Notes.Add(@{ Message = $Message; Kind = $Kind })
+        [void]$script:Notes.Add(@{ Message = $Message; Kind = $Kind })
         while ($script:Notes.Count -gt 12) { $script:Notes.RemoveAt(0) }
     }
 }
@@ -734,7 +734,7 @@ function Begin-Prefetch {
     # Starts downloading the files of several tools at the same time and returns at once with a list of running downloads.
     # (Plain links - the files are checked by their hash afterwards, so an old cached copy is simply downloaded again.)
     param([string[]]$Keys)
-    $jobs = New-Object Collections.Generic.List[object]
+    $jobs = New-Object System.Collections.ArrayList
     foreach ($k in $Keys) {
         try {
             $tool = $script:Catalog[$k]
@@ -746,7 +746,7 @@ function Begin-Prefetch {
             if (Test-Path -LiteralPath $dest) { continue }
             $url = Expand-Vars ([string]@(Get-Prop $tool 'Url')[0])
             $client = New-Object Net.WebClient
-            $jobs.Add(@{ Client = $client; Task = $client.DownloadFileTaskAsync($url, $dest); Dest = $dest })
+            [void]$jobs.Add(@{ Client = $client; Task = $client.DownloadFileTaskAsync($url, $dest); Dest = $dest })
         } catch { Write-Log ('Prefetch could not start for {0} : {1}' -f $k, $_.Exception.Message) 'WARN' }
     }
     return , $jobs
@@ -754,18 +754,20 @@ function Begin-Prefetch {
 
 function Wait-Prefetch {
     # Waits for the downloads of Begin-Prefetch and tidies up. Anything that failed is simply downloaded again,
-    # with retries, when its turn comes.
+    # with retries, when its turn comes. ($Jobs is a list of hashtables; it is only walked by index.)
     param($Jobs)
-    $jobs = @($Jobs)
-    if ($jobs.Count -eq 0) { return }
-    if ($jobs.Count -lt 2) {                                       # one file gains nothing from announcing it
-        foreach ($j in $jobs) { try { $j.Task.Wait(180000) | Out-Null } catch { } }
+    if ($null -eq $Jobs -or $Jobs.Count -eq 0) { return }
+    if ($Jobs.Count -lt 2) {                                       # one file gains nothing from announcing it
+        try { $Jobs[0].Task.Wait(180000) | Out-Null } catch { }
     } else {
-        Write-Status ('Downloading {0} files at the same time...' -f $jobs.Count) 'Dim'
-        try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($jobs | ForEach-Object { $_.Task }), 180000) }
+        Write-Status ('Downloading {0} files at the same time...' -f $Jobs.Count) 'Dim'
+        $tasks = New-Object 'System.Threading.Tasks.Task[]' $Jobs.Count
+        for ($i = 0; $i -lt $Jobs.Count; $i++) { $tasks[$i] = $Jobs[$i].Task }
+        try { [void][Threading.Tasks.Task]::WaitAll($tasks, 180000) }
         catch { Write-Log ('Prefetch: ' + $_.Exception.Message) 'WARN' }
     }
-    foreach ($j in $jobs) {
+    for ($i = 0; $i -lt $Jobs.Count; $i++) {
+        $j = $Jobs[$i]
         if ($j.Task.Status -ne 'RanToCompletion') {
             try { $j.Client.CancelAsync() } catch { }                   # stop a download that is still running
             Start-Sleep -Milliseconds 300
@@ -892,7 +894,7 @@ function Get-OneClickOptions {
     # AND the text menu, so both always show the same list.
     param([string]$GroupKey)
     $group = $script:Catalog[$GroupKey]
-    $list = New-Object Collections.Generic.List[object]
+    $list = New-Object System.Collections.ArrayList
     if (-not $group) { return , @() }
 
     $defaults = @{}
@@ -904,7 +906,7 @@ function Get-OneClickOptions {
         $k = ([string](Get-Prop $option 'Key' '')).Trim().ToUpper()
         if (-not $k -or -not $script:Catalog.Contains($k)) { continue }
         $seen[$k] = $true
-        $list.Add(@{ Key = $k; Name = [string](Get-Prop $option 'Name' $script:Catalog[$k].Name); Desc = [string](Get-Prop $option 'Desc' '')
+        [void]$list.Add(@{ Key = $k; Name = [string](Get-Prop $option 'Name' $script:Catalog[$k].Name); Desc = [string](Get-Prop $option 'Desc' '')
                      Group = [string](Get-Prop $option 'Group' 'Options'); Checked = [bool](Get-Prop $option 'Checked' $true) })
     }
 
@@ -924,16 +926,16 @@ function Get-OneClickOptions {
             if (-not (& $usable $k)) { continue }
             $seen[$k] = $true
             $t = $script:Catalog[$k]
-            $list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = [string](Get-Prop $t 'Desc' ''); Group = $menuName; Checked = $defaults.ContainsKey($k) })
+            [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = [string](Get-Prop $t 'Desc' ''); Group = $menuName; Checked = $defaults.ContainsKey($k) })
         }
     }
     foreach ($k in @($script:Catalog.Keys)) {                       # anything not inside a menu
         if (-not (& $usable $k)) { continue }
         $seen[$k] = $true
         $t = $script:Catalog[$k]
-        $list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = [string](Get-Prop $t 'Desc' ''); Group = 'Other tools'; Checked = $defaults.ContainsKey($k) })
+        [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = [string](Get-Prop $t 'Desc' ''); Group = 'Other tools'; Checked = $defaults.ContainsKey($k) })
     }
-    return , @($list)
+    return , $list.ToArray()
 }
 
 function Invoke-ToolGroup {
@@ -949,19 +951,20 @@ function Invoke-ToolGroup {
         $stepNames = @($keys | ForEach-Object { if ($script:Catalog.Contains($_)) { [string]$script:Catalog[$_].Name } else { $_ } })
         Write-Status ('Step {0} of {1}: {2}' -f $stepNumber, $steps.Count, ($stepNames -join ', ')) 'Dim'
 
-        $running = New-Object Collections.Generic.List[object]
+        $running = New-Object System.Collections.ArrayList
         Start-Prefetch -Keys $keys
         foreach ($k in $keys) {
             $ok = Invoke-ToolByKey -Key $k -Depth ($Depth + 1) -InGroup $true
             if (-not $ok) { $problems++ }
-            elseif ($script:LastStart) { $running.Add($script:LastStart) }
+            elseif ($script:LastStart) { [void]$running.Add($script:LastStart) }
         }
 
         if ($stepNumber -ge $steps.Count) {
             if ($running.Count -gt 0) { Write-Status ('{0} tool(s) started - they continue on their own.' -f $running.Count) 'Good' }
             continue
         }
-        foreach ($job in $running) {
+        for ($r = 0; $r -lt $running.Count; $r++) {
+            $job = $running[$r]
             Write-Status ('Waiting for {0} to finish...' -f $job.Name) 'Dim'
             try { $job.Process.WaitForExit() } catch { }
             $code = $null
@@ -1188,7 +1191,7 @@ function Show-Dashboard {
 
     if ($script:Notes.Count -gt 0) {
         Write-Host ''
-        foreach ($n in $script:Notes) { Write-StatusLine $n.Message $n.Kind }
+        for ($i = 0; $i -lt $script:Notes.Count; $i++) { Write-StatusLine $script:Notes[$i].Message $script:Notes[$i].Kind }
     }
     if ($script:CatalogProblems -and $script:CatalogProblems.Count -gt 0) {
         Write-Host ''

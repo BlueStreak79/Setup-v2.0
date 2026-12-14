@@ -213,7 +213,7 @@ function Get-QuickRows {
     $rows.Add((New-InfoRow 'Windows' $caption))
     $rows.Add((New-InfoRow 'Version' $versionText))
     $rows.Add((New-InfoRow 'Installed' $installed))
-    return @($rows)
+    return $rows.ToArray()
 }
 function Get-SlowRows {
     $ramTypes = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 34 = 'DDR5'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 35 = 'LPDDR5' }
@@ -246,7 +246,7 @@ function Get-SlowRows {
     $rows.Add((New-InfoRow 'Memory' $memory))
     $rows.Add((New-InfoRow 'Storage' ($disks -join "`n")))
     $rows.Add((New-InfoRow 'Graphics' ($gpus -join "`n")))
-    return @($rows)
+    return $rows.ToArray()
 }
 '@
 
@@ -433,7 +433,7 @@ function script:Start-GuiAction {
             $statusFile = Join-Path $script:WorkDir ('status-{0}.log' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
             $process = Start-GuiProcess -Key $Key -StatusFile $statusFile -ExtraArgs $ExtraArgs
         }
-        $script:GuiJobs.Add(@{ Process = $process; Key = $Key; Label = $label; File = $statusFile; Offset = 0; Partial = ''
+        [void]$script:GuiJobs.Add(@{ Process = $process; Key = $Key; Label = $label; File = $statusFile; Offset = 0; Partial = ''
                                Pending = (New-Object 'Collections.Generic.Queue[string]'); Lines = 0; Silent = [bool]$Silent
                                Json = $JsonPath; Started = (Get-Date); Warned = $false; Got1 = $false; Got2 = $false })
     } catch {
@@ -443,10 +443,17 @@ function script:Start-GuiAction {
     if ($clock.ElapsedMilliseconds -gt 250) { Write-Log ('PERF: starting {0} took {1} ms' -f $label, $clock.ElapsedMilliseconds) 'PERF' }
 }
 
+function script:Remove-GuiJob {
+    param($Job)
+    $position = $script:GuiJobs.IndexOf($Job)
+    if ($position -ge 0) { $script:GuiJobs.RemoveAt($position) }
+}
+
 function script:Update-GuiBusy {
     $bar = $script:GuiWindow.FindName('BusyBar')
     $label = $script:GuiWindow.FindName('ActivityLabel')
-    $running = @($script:GuiJobs | Where-Object { -not $_.Silent }).Count
+    $running = 0
+    for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if (-not $script:GuiJobs[$i].Silent) { $running++ } }
     if ($running -gt 0) { $text = ('LIVE ACTIVITY  -  {0} running' -f $running); $visible = 'Visible' }
     else { $text = 'LIVE ACTIVITY'; $visible = 'Hidden' }
     if ($label.Text -ne $text) { $label.Text = $text }
@@ -456,23 +463,24 @@ function script:Update-GuiBusy {
 # ---------------------------------------------------------------- the activity log
 function script:Add-GuiLogLines {
     # Adds lines to the Live activity panel with a single, cheap call.
-    # Each item: @{ Kind = Info | Good | Warn | Bad | Dim | Out ; Message = '...' }
+    # $Items = an array or ArrayList of  @{ Kind = Info | Good | Warn | Bad | Dim | Out ; Message = '...' }
     param($Items)
-    $list = @($Items)
-    if ($list.Count -eq 0) { return }
+    if ($null -eq $Items -or $Items.Count -eq 0) { return }
     try {
         $box = $script:GuiWindow.FindName('LogBox')
         $time = Get-Date -Format 'HH:mm:ss'
         $text = New-Object Text.StringBuilder
-        foreach ($item in $list) {
-            switch ([string]$item.Kind) {
+        for ($n = 0; $n -lt $Items.Count; $n++) {
+            $item = $Items[$n]
+            $kind = [string]$item.Kind
+            switch ($kind) {
                 'Good' { $tag = '[ ok ]' }
                 'Warn' { $tag = '[ !! ]' }
                 'Bad'  { $tag = '[ xx ]' }
                 'Out'  { $tag = '   |  ' }
                 default { $tag = '[ .. ]' }
             }
-            if ([string]$item.Kind -eq 'Out') { [void]$text.Append('         ' + $tag + [string]$item.Message + "`r`n") }
+            if ($kind -eq 'Out') { [void]$text.Append('         ' + $tag + [string]$item.Message + "`r`n") }
             else { [void]$text.Append($time + '  ' + $tag + '  ' + [string]$item.Message + "`r`n") }
         }
         $box.AppendText($text.ToString())
@@ -488,7 +496,9 @@ function script:Add-GuiLogLines {
 
 function script:Add-GuiLogLine {
     param([string]$Kind, [string]$Message)
-    Add-GuiLogLines @(@{ Kind = $Kind; Message = $Message })
+    $one = New-Object System.Collections.ArrayList
+    [void]$one.Add(@{ Kind = $Kind; Message = $Message })
+    Add-GuiLogLines $one
 }
 
 function script:Read-GuiJobOutput {
@@ -540,7 +550,8 @@ function script:Invoke-GuiBootStep {
                 $script:GuiBootDue = (Get-Date).AddMilliseconds(500)
             }
             2 {
-                $info = $script:GuiJobs | Where-Object { $_.Key -eq 'SYSINFO' } | Select-Object -First 1
+                $info = $null
+                for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if ($script:GuiJobs[$i].Key -eq 'SYSINFO') { $info = $script:GuiJobs[$i] } }
                 $waited = 0
                 if ($info) { $waited = ((Get-Date) - $info.Started).TotalSeconds }
                 if ($info -and $waited -lt 25) { $script:GuiBootDue = (Get-Date).AddMilliseconds(500); return }   # let the details finish first
@@ -557,7 +568,8 @@ function script:Invoke-GuiBootStep {
 }
 
 function script:Update-GuiActivity {
-    # Runs every 200 ms. It does a small, fixed amount of work each time, so the window always stays responsive.
+    # Runs every 250 ms. It does a small, fixed amount of work each time, so the window always stays responsive.
+    # (Collections of tools are only ever walked by index here - never converted with @() or piped.)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     if ($script:GuiBootStep -lt 3 -and (Get-Date) -ge $script:GuiBootDue) { Invoke-GuiBootStep }
     if ($script:GuiWarmDue -and (Get-Date) -ge $script:GuiWarmDue) {           # prepare the next waiting helper
@@ -565,9 +577,10 @@ function script:Update-GuiActivity {
         if (-not $script:GuiWarm) { Start-GuiWarmWorker }
     }
     if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
-    $batch = New-Object Collections.Generic.List[object]
+    $batch = New-Object System.Collections.ArrayList
     $budget = 25
-    foreach ($job in @($script:GuiJobs)) {
+    for ($index = $script:GuiJobs.Count - 1; $index -ge 0; $index--) {
+        $job = $script:GuiJobs[$index]
         try {
             try { Read-GuiJobOutput $job } catch { Write-Log ('Status read: ' + $_.Exception.Message) 'WARN' }
             $finished = $true
@@ -578,8 +591,8 @@ function script:Update-GuiActivity {
                 $budget--
                 $job.Lines++
                 $split = $line.IndexOf('|')
-                if ($split -lt 1) { $batch.Add(@{ Kind = 'Out'; Message = $line }) }
-                else { $batch.Add(@{ Kind = $line.Substring(0, $split); Message = $line.Substring($split + 1) }) }
+                if ($split -lt 1) { [void]$batch.Add(@{ Kind = 'Out'; Message = $line }) }
+                else { [void]$batch.Add(@{ Kind = $line.Substring(0, $split); Message = $line.Substring($split + 1) }) }
             }
 
             if ($job.Key -eq 'SYSINFO') { Update-GuiSysInfoFiles $job }
@@ -587,24 +600,24 @@ function script:Update-GuiActivity {
             if ($finished) {
                 try { Read-GuiJobOutput $job } catch { }                    # the last lines written just before it ended
                 if ($job.Pending.Count -gt 0) { continue }                  # finish after every line has been shown
-                [void]$script:GuiJobs.Remove($job)
+                Remove-GuiJob $job
                 $code = ''
                 try { $code = [string]$job.Process.ExitCode } catch { }
                 Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
                 if (-not $job.Silent) {
-                    if ($job.Lines -eq 0 -and $code -ne '0') { $batch.Add(@{ Kind = 'Warn'; Message = ('{0}: the helper ended without any message (exit code {1}). See the log in C:\ProgramData\BlueSetup\logs.' -f $job.Label, $code) }) }
-                    else { $batch.Add(@{ Kind = 'Dim'; Message = ('{0}: helper finished (exit code {1}).' -f $job.Label, $code) }) }
+                    if ($job.Lines -eq 0 -and $code -ne '0') { [void]$batch.Add(@{ Kind = 'Warn'; Message = ('{0}: the helper ended without any message (exit code {1}). See the log in C:\ProgramData\BlueSetup\logs.' -f $job.Label, $code) }) }
+                    else { [void]$batch.Add(@{ Kind = 'Dim'; Message = ('{0}: helper finished (exit code {1}).' -f $job.Label, $code) }) }
                 }
                 if ($job.Key -eq 'SYSINFO') { Update-GuiSysInfoFiles $job; if (-not $job.Got1) { Show-GuiInfoNote 'System information could not be read (see Live activity).' } }
             }
             elseif ($job.Key -eq 'SYSINFO' -and -not $job.Warned -and ((Get-Date) - $job.Started).TotalSeconds -gt 45) {
                 $job.Warned = $true
-                $batch.Add(@{ Kind = 'Warn'; Message = 'Reading the PC details is taking longer than usual (a slow disk or Windows management service)...' })
+                [void]$batch.Add(@{ Kind = 'Warn'; Message = 'Reading the PC details is taking longer than usual (a slow disk or Windows management service)...' })
             }
         } catch {
             Write-Log ('Window refresh error: ' + $_.Exception.Message) 'WARN'
-            $batch.Add(@{ Kind = 'Bad'; Message = ('Refresh problem: ' + $_.Exception.Message) })
-            try { [void]$script:GuiJobs.Remove($job) } catch { }
+            [void]$batch.Add(@{ Kind = 'Bad'; Message = ('Refresh problem: ' + $_.Exception.Message) })
+            try { Remove-GuiJob $job } catch { }
         }
     }
     if ($batch.Count -gt 0) { Add-GuiLogLines $batch }
@@ -1041,7 +1054,8 @@ function script:Set-GuiActivityPosition {
 # 3d. TICK-BOX PAGES  (the one-click setup, and entries with "Options" such as the Windows settings)
 # ============================================================================
 function script:Update-GuiOptionCount {
-    $count = @($script:GuiOptionBoxes | Where-Object { $_.Box.IsChecked }).Count
+    $count = 0
+    for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { if ($script:GuiOptionBoxes[$i].Box.IsChecked) { $count++ } }
     if ($script:GuiOptionIsGroup) { $script:GuiApplyBtn.Content = ('Start selected ({0})' -f $count) }
     else { $script:GuiApplyBtn.Content = ('Apply selected ({0})' -f $count) }
     $script:GuiApplyBtn.IsEnabled = ($count -gt 0)
@@ -1078,7 +1092,7 @@ function script:Add-GuiOptionRow {
     $box.Content = $stack
     $box.Add_Checked({ Update-GuiOptionCount })
     $box.Add_Unchecked({ Update-GuiOptionCount })
-    $script:GuiOptionBoxes.Add(@{ Box = $box; Value = $Value; Default = $Checked })
+    [void]$script:GuiOptionBoxes.Add(@{ Box = $box; Value = $Value; Default = $Checked })
     $card.Child = $box
     [void]$Page.Children.Add($card)
 }
@@ -1105,7 +1119,7 @@ function script:Show-GuiOptions {
     $page.Children.Clear()
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]     # number keys do nothing here
     $script:GuiMenuKey = ''
-    $script:GuiOptionBoxes = New-Object Collections.Generic.List[object]
+    $script:GuiOptionBoxes = New-Object System.Collections.ArrayList
     $script:GuiOptionIsGroup = $isGroup
     $w.FindName('PageTitle').Text = [string]$tool.Name
     $w.FindName('BackBtn').Visibility = 'Visible'
@@ -1133,11 +1147,11 @@ function script:Show-GuiOptions {
         $b
     }
     $defaults = & $newButton 'Defaults' 'NavBtn'
-    $defaults.Add_Click({ foreach ($o in $script:GuiOptionBoxes) { $o.Box.IsChecked = $o.Default } })
+    $defaults.Add_Click({ for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { $script:GuiOptionBoxes[$i].Box.IsChecked = $script:GuiOptionBoxes[$i].Default } })
     $all = & $newButton 'Select all' 'NavBtn'
-    $all.Add_Click({ foreach ($o in $script:GuiOptionBoxes) { $o.Box.IsChecked = $true } })
+    $all.Add_Click({ for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { $script:GuiOptionBoxes[$i].Box.IsChecked = $true } })
     $none = & $newButton 'Select none' 'NavBtn'
-    $none.Add_Click({ foreach ($o in $script:GuiOptionBoxes) { $o.Box.IsChecked = $false } })
+    $none.Add_Click({ for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { $script:GuiOptionBoxes[$i].Box.IsChecked = $false } })
     $apply = & $newButton 'Start' 'PrimaryBtn'
     $apply.FontSize = 13.5
     $apply.Padding = New-Object Windows.Thickness 20, 8, 20, 8
@@ -1145,10 +1159,14 @@ function script:Show-GuiOptions {
     $apply.Add_Click({
         param($sender, $e)
         $info = $sender.Tag
-        $values = @($script:GuiOptionBoxes | Where-Object { $_.Box.IsChecked } | ForEach-Object { [string]$_.Value })
+        $values = New-Object System.Collections.ArrayList
+        for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) {
+            if ($script:GuiOptionBoxes[$i].Box.IsChecked) { [void]$values.Add([string]$script:GuiOptionBoxes[$i].Value) }
+        }
         if ($values.Count -eq 0) { Add-GuiLogLine 'Warn' 'Nothing is ticked.'; return }
-        if ($info.IsGroup) { Start-GuiAction 'SELECTION' ('{0}|{1}' -f $info.Key, ($values -join ',')) }
-        else { Start-GuiAction ([string]$info.Key) ($values -join ' ') }
+        $parts = [string[]]$values.ToArray()
+        if ($info.IsGroup) { Start-GuiAction 'SELECTION' ('{0}|{1}' -f $info.Key, [string]::Join(',', $parts)) }
+        else { Start-GuiAction ([string]$info.Key) ([string]::Join(' ', $parts)) }
     })
     $script:GuiApplyBtn = $apply
     [void]$bar.Children.Add($defaults); [void]$bar.Children.Add($all); [void]$bar.Children.Add($none)
@@ -1173,12 +1191,13 @@ function script:Show-GuiOptions {
         $groups = [ordered]@{}
         foreach ($option in @($tool.Options)) {
             $g = [string](Get-Prop $option 'Group' 'Options')
-            if (-not $groups.Contains($g)) { $groups[$g] = New-Object Collections.Generic.List[object] }
-            $groups[$g].Add($option)
+            if (-not $groups.Contains($g)) { $groups[$g] = New-Object System.Collections.ArrayList }
+            [void]$groups[$g].Add($option)
         }
         foreach ($g in $groups.Keys) {
             Add-GuiOptionHeading $page $g
-            foreach ($option in $groups[$g]) {
+            for ($k = 0; $k -lt $groups[$g].Count; $k++) {
+                $option = $groups[$g][$k]
                 $value = [string](Get-Prop $option 'Arg' '')
                 Add-GuiOptionRow $page ([string](Get-Prop $option 'Name' $value)) ([string](Get-Prop $option 'Desc' '')) $value ([bool](Get-Prop $option 'Checked' $true))
             }
@@ -1449,7 +1468,7 @@ $script:GuiXaml = @'
 function script:Show-GuiMenu {
     # Builds and shows the window. Returns $true when it was shown (and closed), $false when it could not be built.
     $shown = $false
-    $script:GuiJobs        = New-Object Collections.Generic.List[object]
+    $script:GuiJobs        = New-Object System.Collections.ArrayList
     $script:GuiStack       = New-Object Collections.Generic.Stack[string]
     $script:GuiNav         = @{}
     $script:GuiThemeItems  = @{}
@@ -1474,6 +1493,16 @@ function script:Show-GuiMenu {
 
         $script:GuiWindow = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$script:GuiXaml)))
         $w = $script:GuiWindow
+
+        # An error inside any button or refresh is written to the log and shown in Live activity - it never closes the window.
+        $w.Dispatcher.Add_UnhandledException({
+            param($sender, $e)
+            try {
+                Write-Log ('Window event error: ' + $e.Exception.ToString()) 'ERROR'
+                Add-GuiLogLine 'Bad' ('Something went wrong in the window: ' + $e.Exception.Message + ' (details are in the log)')
+            } catch { }
+            $e.Handled = $true
+        })
 
         # fit the window to this screen's usable area (above the taskbar) and centre it
         $area = [Windows.SystemParameters]::WorkArea
@@ -1570,7 +1599,8 @@ function script:Show-GuiMenu {
 
         $w.Add_Closing({
             param($sender, $e)
-            $running = @($script:GuiJobs | Where-Object { -not $_.Silent }).Count
+            $running = 0
+            for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if (-not $script:GuiJobs[$i].Silent) { $running++ } }
             if ($running -gt 0) {
                 $answer = [Windows.MessageBox]::Show('Something is still running. Close anyway?', [string]$script:Config.Title, 'YesNo', 'Question')
                 if ($answer -ne 'Yes') { $e.Cancel = $true; $script:GuiSwitchToConsole = $false }
