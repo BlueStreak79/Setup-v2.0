@@ -11,7 +11,7 @@
     {
       "Name": "Extras",
       "Desc": "Tools I added myself",
-      "Enabled": false,
+      "Enabled": true,
       "Tools": [
         {
           "Id": "MassGrave",
