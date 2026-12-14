@@ -18,6 +18,7 @@ A window opens (or the text menu - see below). Nothing stays on the PC: every fi
 | move the repo / change links | config.json | change `Vars` |
 | switch window <-> text menu | config.json | `"Ui": "gui"` or `"Ui": "console"` |
 | where Live activity sits | config.json | `"ActivityPosition": "Right"` (or Left, Bottom, Hidden) - also in the 3-line menu |
+| how much PC detail shows under the title | config.json | `"InfoBar": "Compact"` (or Full, Hidden) - also the Details button at the top and the 3-line menu |
 
 Start from **extra.example.json**: rename it to extra.json. (If you already have an extra.json with your own tools, keep it - the older "one block per key" layout still works.)
 
@@ -61,3 +62,7 @@ Downloads are retried, can have backup links and are cached; files with a `Sha25
 ## Network menu (NetDoctor.ps1)
 
 `NetDoctor.ps1` is switch-driven and never asks questions: `-Report`, `-AutoFix`, `-QuickRepair`, `-FullRepair`, `-SpeedTest`, `-DnsCloudflare`, `-Sfc`, `-Dism` and more (see the top of the file). The Network menu has ready cards for the common jobs and a tick-list ("Network doctor: choose") for any mix. Run it with no switch and it only shows the connection report. To add your own card, copy one of the Network entries in tools.json and change `Args`.
+
+The speed test downloads Ookla's official CLI to temp and removes it afterwards. It prints the zip's SHA-256; to refuse any other file, add `-SpeedtestSha256 <that value>` to the `Args` of the speed-test entries in tools.json.
+
+In the window nothing waits for ENTER: `KeepOpen` only affects the text menu. Scripts started from the window are waited for, so Live activity and the progress bar show the real start and end.
