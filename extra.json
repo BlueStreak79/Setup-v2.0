@@ -1,21 +1,24 @@
 {
   "_help": "Your own entries go here (same format as tools.json). This file is loaded after tools.json, so an entry with the same key replaces the original - for example copy the F entry here and change its Items. To put an entry inside a sub-menu, add its key to that menu's Items (copy the menu entry here and extend Items).",
-  "X1": {
-    "Name": "Massgrave",
-    "Group": "My tools",
-    "Desc": "Placeholder",
-    "Type": "ps1",
-    "Url": "https://get.activated.win",
-    "Enabled": true
-  }
+  "Extras": [
+   
+    "X1": {
+      "Name": "Massgrave",
+      "Group": "My tools",
+      "Desc": "Placeholder",
+      "Type": "ps1",
+      "Url": "https://get.activated.win",
+      "Enabled": true
+      },
   
-  "X2": {
-    "Name": "RAR-Lic",
-    "Group": "My tools",
-    "Desc": "Placeholder",
-    "Type": "ps1",
-    "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/rarreg.ps1",
-    "Enabled": true
-  }
- 
+    "X2": {
+      "Name": "RAR-Lic",
+      "Group": "My tools",
+      "Desc": "Placeholder",
+      "Type": "ps1",
+      "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/rarreg.ps1",
+      "Enabled": true
+  
+    }
+  ]
 }
