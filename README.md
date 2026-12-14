@@ -57,3 +57,7 @@ The window times its own work and writes any slow moment to the log as a `PERF:`
 ## Safety net
 
 Downloads are retried, can have backup links and are cached; files with a `Sha256` are checked before running (run Update-ToolHashes.ps1 after changing one - for extra.json: `.\Update-ToolHashes.ps1 -CatalogFile extra.json`). Logs: `C:\ProgramData\BlueSetup\logs`.
+
+## Network menu (NetDoctor.ps1)
+
+`NetDoctor.ps1` is switch-driven and never asks questions: `-Report`, `-AutoFix`, `-QuickRepair`, `-FullRepair`, `-SpeedTest`, `-DnsCloudflare`, `-Sfc`, `-Dism` and more (see the top of the file). The Network menu has ready cards for the common jobs and a tick-list ("Network doctor: choose") for any mix. Run it with no switch and it only shows the connection report. To add your own card, copy one of the Network entries in tools.json and change `Args`.

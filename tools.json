@@ -261,6 +261,257 @@
       ]
     },
     {
+      "Name": "Network",
+      "Desc": "Diagnose and repair the connection",
+      "Tools": [
+        {
+          "Id": "NETREPORT",
+          "Name": "Connection report",
+          "Desc": "Tests router, internet, DNS and web, then says what is wrong",
+          "Group": "Diagnose",
+          "Type": "ps1",
+          "Url": "{Scripts}/NetDoctor.ps1",
+          "Args": "-Report",
+          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "OneClick": false,
+          "InOneClick": false,
+          "KeepOpen": true
+        },
+        {
+          "Id": "NETAUTO",
+          "Name": "Auto fix connection",
+          "Desc": "Repairs step by step, safest first, testing after each stage",
+          "Group": "Diagnose",
+          "Type": "ps1",
+          "Url": "{Scripts}/NetDoctor.ps1",
+          "Args": "-AutoFix",
+          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "OneClick": false,
+          "InOneClick": false,
+          "KeepOpen": true
+        },
+        {
+          "Id": "NETSPEED",
+          "Name": "Speed test",
+          "Desc": "Ookla Speedtest: ping, download, upload",
+          "Group": "Diagnose",
+          "Type": "ps1",
+          "Url": "{Scripts}/NetDoctor.ps1",
+          "Args": "-SpeedTest",
+          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "OneClick": false,
+          "InOneClick": false,
+          "KeepOpen": true
+        },
+        {
+          "Id": "NETQUICK",
+          "Name": "Quick network repair",
+          "Desc": "Winsock, IP stack, DNS, ARP, proxy, adapters, new address",
+          "Group": "Repair",
+          "Type": "ps1",
+          "Url": "{Scripts}/NetDoctor.ps1",
+          "Args": "-QuickRepair",
+          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "OneClick": false,
+          "InOneClick": false,
+          "KeepOpen": true
+        },
+        {
+          "Id": "NETFULL",
+          "Name": "Full network repair",
+          "Desc": "Quick repair + routing table reset",
+          "Group": "Repair",
+          "Type": "ps1",
+          "Url": "{Scripts}/NetDoctor.ps1",
+          "Args": "-FullRepair",
+          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "OneClick": false,
+          "InOneClick": false,
+          "KeepOpen": true
+        },
+        {
+          "Id": "NETSFC",
+          "Name": "Windows file repair",
+          "Desc": "SFC and DISM (takes a while)",
+          "Group": "Repair",
+          "Type": "ps1",
+          "Url": "{Scripts}/NetDoctor.ps1",
+          "Args": "-Sfc -Dism",
+          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "OneClick": false,
+          "InOneClick": false,
+          "KeepOpen": true
+        },
+        {
+          "Id": "NETPICK",
+          "Name": "Network doctor: choose",
+          "Desc": "Tick exactly the repairs and tests you want",
+          "Group": "Your choice",
+          "Type": "ps1",
+          "Url": "{Scripts}/NetDoctor.ps1",
+          "Sha256": "66cd529d1434d3be5427877377d8a61d16549549f48df752bd4b49da6091b9d8",
+          "InOneClick": false,
+          "KeepOpen": true,
+          "Options": [
+            {
+              "Group": "Look",
+              "Name": "Connection report + diagnosis",
+              "Desc": "Adapters, router, internet, DNS and web tests with a plain-language result",
+              "Arg": "-Report",
+              "Checked": true
+            },
+            {
+              "Group": "Look",
+              "Name": "Public IP address",
+              "Desc": "Your address as the internet sees it",
+              "Arg": "-PublicIp",
+              "Checked": false
+            },
+            {
+              "Group": "Look",
+              "Name": "Speed test (Ookla)",
+              "Desc": "Official Speedtest CLI, downloaded to temp and removed afterwards",
+              "Arg": "-SpeedTest",
+              "Checked": false
+            },
+            {
+              "Group": "Look",
+              "Name": "Saved Wi-Fi networks",
+              "Desc": "Lists the saved Wi-Fi profiles",
+              "Arg": "-WifiList",
+              "Checked": false
+            },
+            {
+              "Group": "Quick repair",
+              "Name": "Reset Winsock",
+              "Desc": "Fixes broken sockets (restart recommended)",
+              "Arg": "-Winsock",
+              "Checked": false
+            },
+            {
+              "Group": "Quick repair",
+              "Name": "Reset TCP/IP stack",
+              "Desc": "Rewrites the IP settings to the defaults (restart recommended)",
+              "Arg": "-IpStack",
+              "Checked": false
+            },
+            {
+              "Group": "Quick repair",
+              "Name": "Flush DNS cache",
+              "Desc": "Forgets stored name lookups",
+              "Arg": "-FlushDns",
+              "Checked": false
+            },
+            {
+              "Group": "Quick repair",
+              "Name": "Clear ARP cache",
+              "Desc": "Forgets the stored router / device addresses",
+              "Arg": "-ArpCache",
+              "Checked": false
+            },
+            {
+              "Group": "Quick repair",
+              "Name": "Reset proxy",
+              "Desc": "Removes a leftover WinHTTP proxy",
+              "Arg": "-Proxy",
+              "Checked": false
+            },
+            {
+              "Group": "Quick repair",
+              "Name": "Restart network adapters",
+              "Desc": "Switches every adapter off and on",
+              "Arg": "-Adapters",
+              "Checked": false
+            },
+            {
+              "Group": "Quick repair",
+              "Name": "Renew IP address (DHCP)",
+              "Desc": "Asks the router for a fresh address",
+              "Arg": "-RenewIp",
+              "Checked": false
+            },
+            {
+              "Group": "Deeper repair",
+              "Name": "Clear routing table",
+              "Desc": "Also restarts the adapters and renews the address afterwards",
+              "Arg": "-Routes",
+              "Checked": false
+            },
+            {
+              "Group": "Deeper repair",
+              "Name": "TCP settings to Windows defaults",
+              "Desc": "Undoes old 'speed tweaks'",
+              "Arg": "-TcpReset",
+              "Checked": false
+            },
+            {
+              "Group": "Deeper repair",
+              "Name": "Reset Windows Firewall",
+              "Desc": "Back to the defaults - your own firewall rules are removed",
+              "Arg": "-Firewall",
+              "Checked": false
+            },
+            {
+              "Group": "Deeper repair",
+              "Name": "Rebuild all network adapters",
+              "Desc": "Removes and reinstalls every adapter - restart needed",
+              "Arg": "-NetcfgRebuild",
+              "Checked": false
+            },
+            {
+              "Group": "DNS (tick only one)",
+              "Name": "Google DNS",
+              "Desc": "8.8.8.8 / 8.8.4.4",
+              "Arg": "-DnsGoogle",
+              "Checked": false
+            },
+            {
+              "Group": "DNS (tick only one)",
+              "Name": "Cloudflare DNS",
+              "Desc": "1.1.1.1 / 1.0.0.1",
+              "Arg": "-DnsCloudflare",
+              "Checked": false
+            },
+            {
+              "Group": "DNS (tick only one)",
+              "Name": "Quad9 DNS",
+              "Desc": "9.9.9.9 / 149.112.112.112",
+              "Arg": "-DnsQuad9",
+              "Checked": false
+            },
+            {
+              "Group": "DNS (tick only one)",
+              "Name": "Automatic DNS",
+              "Desc": "Back to what the router hands out",
+              "Arg": "-DnsAuto",
+              "Checked": false
+            },
+            {
+              "Group": "Wi-Fi",
+              "Name": "Delete ALL saved Wi-Fi networks",
+              "Desc": "Every saved network is forgotten",
+              "Arg": "-WifiDeleteAll",
+              "Checked": false
+            },
+            {
+              "Group": "Windows repair",
+              "Name": "System File Checker (sfc)",
+              "Desc": "Scans and repairs Windows files - takes a while",
+              "Arg": "-Sfc",
+              "Checked": false
+            },
+            {
+              "Group": "Windows repair",
+              "Name": "DISM RestoreHealth",
+              "Desc": "Repairs the Windows image - takes a while",
+              "Arg": "-Dism",
+              "Checked": false
+            }
+          ]
+        }
+      ]
+    },
+    {
       "Name": "Diagnostics",
       "Desc": "Hardware test tools",
       "Tools": [

@@ -1063,7 +1063,7 @@ function Invoke-ToolByKey {
         }
         $toolArgs = ($baseArgs + ' ' + $ExtraArgs).Trim()                      # ExtraArgs: ticked options from the window
         $hidden   = [bool](Get-Prop $tool 'Hidden' $false)         # true = no console window (for tools with their own window)
-        $keepOpen = [bool](Get-Prop $tool 'KeepOpen' $false)         # true = the window waits for ENTER when finished
+        $keepOpen = [bool](Get-Prop $tool 'KeepOpen' $false) -and -not $script:GuiQueue   # true = the console window waits for ENTER (never in the app window: Live activity shows the output)
         $style    = 'Normal'
         if ($hidden) { $style = 'Hidden' }
         elseif ($script:GuiQueue -and @('ps1', 'web') -contains $type -and -not $keepOpen -and -not [bool](Get-Prop $tool 'Visible' $false)) {
