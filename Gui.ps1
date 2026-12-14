@@ -916,7 +916,11 @@ function script:Show-GuiSysTiles {
     # Draws the little label/value tiles under the title from what is known so far.
     $panel = $script:GuiWindow.FindName('InfoPanel')
     $panel.Children.Clear()
-    foreach ($label in @('Model', 'Serial number', 'Processor', 'Memory', 'Storage', 'Graphics', 'Windows', 'Version')) {
+    $labels = @('Model', 'Serial number', 'Processor', 'Memory', 'Storage', 'Graphics', 'Windows', 'Version')
+    if ($script:GuiInfoMode -eq 'Compact') { $labels = @('Model', 'Serial number', 'Memory', 'Windows') }      # one short row
+    if ($script:GuiInfoMode -eq 'Compact') { $panel.MaxHeight = 42 } else { $panel.MaxHeight = [double]::PositiveInfinity }
+    $panel.ClipToBounds = $true
+    foreach ($label in $labels) {
         if (-not $script:GuiSysMap.Contains($label)) { continue }
         $value = ([string]$script:GuiSysMap[$label]) -replace '\s*\r?\n\s*', ' / '
         try {
@@ -953,7 +957,7 @@ function script:Show-GuiSysTiles {
             [void]$panel.Children.Add($tile)
         } catch { Write-Log ('Tile {0}: {1}' -f $label, $_.Exception.Message) 'WARN' }
     }
-    if ($script:GuiSysPending) {
+    if ($script:GuiSysPending -and $script:GuiInfoMode -ne 'Compact') {
         $more = New-Object Windows.Controls.TextBlock
         $more.Text = 'more details loading...'
         $more.FontSize = 11.5
@@ -1025,6 +1029,17 @@ function script:Update-GuiReload {
 # ============================================================================
 # 3f. WHERE THE LIVE ACTIVITY PANEL SITS  (right / left / bottom / hidden)
 # ============================================================================
+function script:Set-GuiInfoMode {
+    # How much of the PC details sits under the title: Compact (one short row), Full (every detail) or Hidden.
+    param([string]$Mode)
+    if (@('Compact', 'Full', 'Hidden') -notcontains $Mode) { $Mode = 'Compact' }
+    $script:GuiInfoMode = $Mode
+    $w = $script:GuiWindow
+    if ($Mode -eq 'Hidden') { $w.FindName('InfoRow').Visibility = 'Collapsed' } else { $w.FindName('InfoRow').Visibility = 'Visible' }
+    $w.FindName('InfoModeBtn').Content = ('Details: ' + $Mode)
+    if ($script:GuiSysMap -and $script:GuiSysMap.Count -gt 0) { Show-GuiSysTiles }
+}
+
 function script:Set-GuiActivityPosition {
     param([string]$Position)
     $w = $script:GuiWindow
@@ -1377,6 +1392,7 @@ $script:GuiXaml = @'
             <Border x:Name="AdminBadge" CornerRadius="10" Padding="11,4" Background="{DynamicResource Card}" VerticalAlignment="Center">
               <TextBlock x:Name="AdminText" FontSize="12" FontWeight="SemiBold"/>
             </Border>
+            <Button x:Name="InfoModeBtn" Style="{StaticResource NavBtn}" Padding="11,5" Margin="10,0,0,0" FontSize="12" ToolTip="Size of the PC details under the title: Compact, Full or Hidden"/>
             <Button x:Name="MenuBtn" Style="{StaticResource NavBtn}" Padding="13,11" Margin="14,0,0,0" ToolTip="Menu">
               <Path Data="M 0,0 L 18,0 M 0,6.5 L 18,6.5 M 0,13 L 18,13" Stroke="{DynamicResource Text}" StrokeThickness="2.2"
                     StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
@@ -1391,6 +1407,13 @@ $script:GuiXaml = @'
                     <Button x:Name="MenuTextBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Switch to the text menu"/>
                     <Button x:Name="MenuReloadBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Reload the tool lists"/>
                     <Button x:Name="MenuLogsBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Open the log folder"/>
+
+                    <TextBlock Text="PC DETAILS UNDER THE TITLE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
+                    <UniformGrid Columns="3" Margin="0,0,0,4">
+                      <Button x:Name="MenuInfoCompact" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Compact"/>
+                      <Button x:Name="MenuInfoFull" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Full"/>
+                      <Button x:Name="MenuInfoHidden" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0" FontSize="12.5" Content="Hidden"/>
+                    </UniformGrid>
 
                     <TextBlock Text="LIVE ACTIVITY PANEL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
                     <UniformGrid Columns="4" Margin="0,0,0,4">
@@ -1417,7 +1440,7 @@ $script:GuiXaml = @'
             <TextBlock x:Name="SubText" FontSize="13" Foreground="{DynamicResource Dim}" Margin="0,2,0,0"/>
           </StackPanel>
         </DockPanel>
-        <DockPanel Margin="0,8,0,0">
+        <DockPanel x:Name="InfoRow" Margin="0,8,0,0">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
             <Button x:Name="CopySerialBtn" Style="{StaticResource PrimaryBtn}" Padding="14,6" FontSize="12.5" Margin="8,6,0,0" Content="Copy serial" IsEnabled="False"/>
             <Button x:Name="CopyAllBtn" Style="{StaticResource NavBtn}" Padding="14,6" FontSize="12.5" Margin="8,6,0,0" Content="Copy all" IsEnabled="False"/>
@@ -1567,6 +1590,16 @@ function script:Show-GuiMenu {
             $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
             try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f (Join-Path $script:AppFolder 'logs')) } catch { Add-GuiLogLine 'Warn' 'The log folder could not be opened.' }
         })
+        $w.FindName('InfoModeBtn').Add_Click({                               # Compact -> Full -> Hidden -> Compact
+            $next = 'Full'
+            if ($script:GuiInfoMode -eq 'Full') { $next = 'Hidden' } elseif ($script:GuiInfoMode -eq 'Hidden') { $next = 'Compact' }
+            Set-GuiInfoMode $next
+        })
+        foreach ($mode in 'Compact', 'Full', 'Hidden') {
+            $modeButton = $w.FindName('MenuInfo' + $mode)
+            $modeButton.Tag = $mode
+            $modeButton.Add_Click({ param($sender, $e) $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false; Set-GuiInfoMode ([string]$sender.Tag) })
+        }
         foreach ($position in 'Right', 'Left', 'Bottom', 'Hidden') {
             $positionButton = $w.FindName('MenuAct' + $position)
             $positionButton.Tag = $position
@@ -1601,6 +1634,7 @@ function script:Show-GuiMenu {
         Build-GuiSidebar
         Show-GuiPage $script:GuiRoot
         Set-GuiActivityPosition ([string](Get-Prop $script:Config 'ActivityPosition' 'Right'))
+        Set-GuiInfoMode ([string](Get-Prop $script:Config 'InfoBar' 'Compact'))
         Show-GuiInfoNote 'Reading this PC''s details...'
 
         # (The helper script, this PC's details and the waiting helper are prepared AFTER the window is on screen - see Invoke-GuiBootStep.)
