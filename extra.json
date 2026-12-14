@@ -11,7 +11,7 @@
     {
       "Name": "My tools",
       "Desc": "Tools I added myself",
-      "Enabled": True,
+      "Enabled": true,
       "Tools": [
         {
           "Id": "MassGrave",
@@ -31,7 +31,7 @@
           "Url": "https://raw.githubusercontent.com/BlueStreak79/Setup-v2.0/refs/heads/main/rarreg.ps1",
           "OneClick": false,
           "Step": 2,
-          "Enabled": True
+          "Enabled": true
         },
         {
           "Id": "CUSTOM3",
