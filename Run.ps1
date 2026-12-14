@@ -12,7 +12,7 @@
         tools.local.json    YOUR private extra entries. Never uploaded. See tools.local.example.json.
         config.local.json   optional private overrides for config.json (for example a different theme).
 
-    Start it with:   irm bit.ly/akashology | iex
+    Start it with:   irm bit.ly/bluset2 | iex
 
     Safety net:
       - config, tool lists and downloads are retried, and can have backup (mirror) links

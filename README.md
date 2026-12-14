@@ -2,6 +2,10 @@
 
 Open PowerShell on a freshly installed Windows 10 or 11 and run:
 
+    irm bit.ly/bluset2 | iex
+
+(The short link points to this address, so it never needs changing when files are updated:)
+
     irm https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/Run.ps1 | iex
 
 A window opens (or the text menu - see below). Nothing stays on the PC: every file goes to a temp folder and is deleted when you close it.
