@@ -246,18 +246,6 @@
             "https://debloat.raphi.re/",
             "https://raw.githubusercontent.com/Raphire/Win11Debloat/master/Get.ps1"
           ],
-          "OneClick": false,
-          "OneClickArgs": "-RunDefaults -Silent",
-          "Step": 2
-        },
-        {
-          "Id": "DEBLOAT10",
-          "Name": "Sycnex Debloater",
-          "Desc": "Windows Legacy Debloater",
-          "Group": "Tweaks",
-          "Type": "ps1",
-          "Url": "https://raw.githubusercontent.com/Sycnex/Windows10Debloater/master/Windows10DebloaterGUI.ps1",
-          "Visible": true,
           "OneClick": true,
           "OneClickArgs": "-RunDefaults -Silent",
           "Step": 2
@@ -284,7 +272,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-Report",
-          "Sha256": "7828981b596783748645e34774af96c61ecc823d7d17fb068f9a34c5dc5e8b3b",
+          "Sha256": "dfa0d4bd612ff64d32d032a089187143a5a9e8d94660c0bba1a9caeb178027d1",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -297,7 +285,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-AutoFix",
-          "Sha256": "7828981b596783748645e34774af96c61ecc823d7d17fb068f9a34c5dc5e8b3b",
+          "Sha256": "dfa0d4bd612ff64d32d032a089187143a5a9e8d94660c0bba1a9caeb178027d1",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -310,7 +298,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-SpeedTest",
-          "Sha256": "7828981b596783748645e34774af96c61ecc823d7d17fb068f9a34c5dc5e8b3b",
+          "Sha256": "dfa0d4bd612ff64d32d032a089187143a5a9e8d94660c0bba1a9caeb178027d1",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -323,7 +311,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-QuickRepair",
-          "Sha256": "7828981b596783748645e34774af96c61ecc823d7d17fb068f9a34c5dc5e8b3b",
+          "Sha256": "dfa0d4bd612ff64d32d032a089187143a5a9e8d94660c0bba1a9caeb178027d1",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -336,7 +324,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-FullRepair",
-          "Sha256": "7828981b596783748645e34774af96c61ecc823d7d17fb068f9a34c5dc5e8b3b",
+          "Sha256": "dfa0d4bd612ff64d32d032a089187143a5a9e8d94660c0bba1a9caeb178027d1",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -349,7 +337,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
           "Args": "-Sfc -Dism",
-          "Sha256": "7828981b596783748645e34774af96c61ecc823d7d17fb068f9a34c5dc5e8b3b",
+          "Sha256": "dfa0d4bd612ff64d32d032a089187143a5a9e8d94660c0bba1a9caeb178027d1",
           "OneClick": false,
           "InOneClick": false,
           "KeepOpen": true
@@ -361,7 +349,7 @@
           "Group": "Your choice",
           "Type": "ps1",
           "Url": "{Scripts}/NetDoctor.ps1",
-          "Sha256": "7828981b596783748645e34774af96c61ecc823d7d17fb068f9a34c5dc5e8b3b",
+          "Sha256": "dfa0d4bd612ff64d32d032a089187143a5a9e8d94660c0bba1a9caeb178027d1",
           "InOneClick": false,
           "KeepOpen": true,
           "Options": [
