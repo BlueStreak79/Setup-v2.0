@@ -70,3 +70,7 @@ Downloads are retried, can have backup links and are cached; files with a `Sha25
 The speed test downloads Ookla's official CLI to temp and removes it afterwards. It prints the zip's SHA-256; to refuse any other file, add `-SpeedtestSha256 <that value>` to the `Args` of the speed-test entries in tools.json.
 
 In the window nothing waits for ENTER: `KeepOpen` only affects the text menu. Scripts started from the window are waited for, so Live activity and the progress bar show the real start and end.
+
+## A tool that opens its own window (a GUI script)
+
+A `ps1` or `web` tool is normally run hidden and its output is shown in Live activity. A script that shows its own form (for example a debloater GUI) needs `"Visible": true` in its tools.json entry, otherwise its window never appears. Such a tool is only started: the one-click setup and Live activity do not wait for it to be closed. Use short Ids without spaces, for example `"Id": "DEBLOAT10"`. A tool that must run by itself in the one-click setup has to be one that needs no clicks.

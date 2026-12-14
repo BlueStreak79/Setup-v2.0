@@ -1012,6 +1012,10 @@ function Invoke-ToolGroup {
         }
         for ($r = 0; $r -lt $running.Count; $r++) {
             $job = $running[$r]
+            if ($job.Interactive) {                                            # a tool with its own window that needs you: never hold the setup back
+                Write-Status ('{0} is open for you - the setup does not wait for it.' -f $job.Name) 'Dim'
+                continue
+            }
             Write-Status ('Waiting for {0} to finish...' -f $job.Name) 'Dim'
             try { $job.Process.WaitForExit() } catch { }
             $code = $null
@@ -1114,7 +1118,7 @@ function Invoke-ToolByKey {
         if ($Wait) { Write-Status ('{0} finished.' -f $name) 'Good' }
         elseif ($proc) { Write-Status ('{0} is running (PID {1}).' -f $name, $proc.Id) 'Good' }
         else       { Write-Status ('{0} is running.' -f $name) 'Good' }
-        $script:LastStart = @{ Process = $proc; Type = $type; Name = $name }
+        $script:LastStart = @{ Process = $proc; Type = $type; Name = $name; Interactive = [bool](Get-Prop $tool 'Visible' $false) }
         return $true
     }
     catch {

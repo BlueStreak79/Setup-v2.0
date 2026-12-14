@@ -347,7 +347,7 @@ try {
         # Scripts print their progress for as long as they run: stay until they finish, so the window shows it all live
         # and the progress bar ends when the work really ends. (Programs with their own window are not waited for.)
         $launched = $script:LastStart
-        if ($started -and $launched -and $launched.Process -and @('ps1', 'web') -contains $launched.Type) {
+        if ($started -and $launched -and $launched.Process -and -not $launched.Interactive -and @('ps1', 'web') -contains $launched.Type) {
             try {
                 $launched.Process.WaitForExit()
                 $code = $launched.Process.ExitCode

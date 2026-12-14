@@ -11,27 +11,27 @@
     {
       "Name": "My tools",
       "Desc": "Tools I added myself",
-      "Enabled": true,
+      "Enabled": false,
       "Tools": [
         {
-          "Id": "MassGrave",
-          "Name": "MassGrave",
-          "Desc": "Tool to activate Windows & Office",
-          "Type": "ps1",
-          "Url": "https://get.activated.win",
-          "OneClick": true,
-          "Step": 2,
-          "Enabled": true
-        },
-        {
-          "Id": "RAR-Lic",
-          "Name": "RAR-Lic",
-          "Desc": "RAR License",
-          "Type": "ps1",
-          "Url": "https://raw.githubusercontent.com/BlueStreak79/Setup-v2.0/refs/heads/main/rarreg.ps1",
+          "Id": "CUSTOM1",
+          "Name": "Custom tool 1",
+          "Desc": "",
+          "Type": "web",
+          "Url": "",
           "OneClick": false,
           "Step": 2,
-          "Enabled": true
+          "Enabled": false
+        },
+        {
+          "Id": "CUSTOM2",
+          "Name": "Custom tool 2",
+          "Desc": "",
+          "Type": "web",
+          "Url": "",
+          "OneClick": false,
+          "Step": 2,
+          "Enabled": false
         },
         {
           "Id": "CUSTOM3",

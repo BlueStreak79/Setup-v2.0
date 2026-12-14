@@ -237,7 +237,7 @@
       "Desc": "Debloat and Windows utilities",
       "Tools": [
         {
-          "Id": "Debloater 11",
+          "Id": "DEBLOAT",
           "Name": "Win11Debloat",
           "Desc": "Opens its window (Win 10 + 11)",
           "Group": "Tweaks",
@@ -246,22 +246,10 @@
             "https://debloat.raphi.re/",
             "https://raw.githubusercontent.com/Raphire/Win11Debloat/master/Get.ps1"
           ],
-          "OneClick": false,
+          "OneClick": true,
           "OneClickArgs": "-RunDefaults -Silent",
           "Step": 2
         },
-
-        {
-          "Id": "Debloater 10",
-          "Name": "Sycnex Debloater",
-          "Desc": "Windows Legacy Debloater",
-          "Group": "Tweaks",
-          "Type": "ps1",
-          "Url": "https://raw.githubusercontent.com/Sycnex/Windows10Debloater/master/Windows10DebloaterGUI.ps1",
-          "OneClick": true,
-          "InOneClick": true
-        },
-        
         {
           "Id": "WINUTIL",
           "Name": "Chris Titus utility",
