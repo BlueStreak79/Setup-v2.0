@@ -54,6 +54,7 @@ $script:Temp        = Join-Path $env:TEMP ('BlueNet-' + [guid]::NewGuid().ToStri
 function Say {
     # One line of output:  [ ok ] good   [ !! ] warning   [ xx ] problem   [ .. ] information
     param([string]$Text, [string]$Kind = 'Info')
+    if ($script:LiveOn) { Stop-Live }                                    # a progress line in a console must end before normal text
     switch ($Kind) {
         'Good' { $tag = '[ ok ]'; $color = 'Green' }
         'Warn' { $tag = '[ !! ]'; $color = 'Yellow' }
@@ -62,6 +63,45 @@ function Say {
         default { $tag = '[ .. ]'; $color = 'Cyan' }
     }
     Write-Host ('{0} {1}' -f $tag, $Text) -ForegroundColor $color
+}
+
+# ---- live progress line (the speed-test bar) -----------------------------------------------------------------
+#   In the setup window the line goes to the strip under Live activity (replaced each time); in a console it is redrawn
+#   in place; when the output is redirected only a line every 10 % is printed.
+$script:Streamed = [bool]$env:BLUESETUP_STATUS
+$script:SlowLive = (-not $script:Streamed)
+if ($script:SlowLive) { try { $script:SlowLive = [Console]::IsOutputRedirected } catch { $script:SlowLive = $true } }
+$script:LiveOn = $false
+
+function Write-Live {
+    param([string]$Text)
+    if ($script:Streamed) {
+        try { Add-Content -LiteralPath $env:BLUESETUP_STATUS -Value ('Live|' + $Text) -Encoding UTF8 } catch { }
+    } elseif ($script:SlowLive) {
+        Write-Host $Text -ForegroundColor Gray
+    } else {
+        try { [Console]::Write("`r" + $Text.PadRight(78)) } catch { }
+    }
+    $script:LiveOn = $true
+}
+
+function Stop-Live {
+    # Ends the in-place line: a console moves on to a new line, the window clears its strip.
+    if ($script:LiveOn) {
+        if ($script:Streamed) { try { Add-Content -LiteralPath $env:BLUESETUP_STATUS -Value 'Live|' -Encoding UTF8 } catch { } }
+        elseif (-not $script:SlowLive) { try { [Console]::WriteLine() } catch { } }
+    }
+    $script:LiveOn = $false
+}
+
+function Get-Bar {
+    param([double]$Fraction, [int]$Width = 24)
+    if ($Fraction -lt 0) { $Fraction = 0 }
+    if ($Fraction -gt 1) { $Fraction = 1 }
+    $filled = [int][math]::Floor($Fraction * $Width)
+    $bar = '=' * $filled
+    if ($filled -lt $Width) { $bar += '>' + ('.' * ($Width - $filled - 1)) }
+    return '[' + $bar + ']'
 }
 
 function Invoke-Native {
@@ -338,6 +378,126 @@ function Get-PublicIp {
     [void]$script:Problems.Add('Public IP')
 }
 
+function Invoke-SpeedtestPlain {
+    # The simple way (as in the old kit): run it, show what it prints when it is done.
+    param([string]$Exe)
+    $out = & $Exe --accept-license --accept-gdpr 2>&1
+    $code = $LASTEXITCODE
+    foreach ($line in @($out)) {
+        foreach ($piece in (([string]$line) -split "`r")) {                      # its progress bar redraws with carriage returns
+            $text = $piece.TrimEnd()
+            if ($text.Trim()) { Write-Host ('       ' + $text) -ForegroundColor Gray }
+        }
+    }
+    if ($code -ne 0) { throw ('speedtest.exe finished with code {0}' -f $code) }
+}
+
+function Invoke-SpeedtestLive {
+    # Runs the test with progress events (jsonl) and draws a live bar for ping, download and upload.
+    # Returns $true when it got the final result; $false when the events could not be used (the plain test takes over).
+    param([string]$Exe)
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = '--accept-license --accept-gdpr --format=jsonl'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $proc = [Diagnostics.Process]::Start($psi)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $names = @{ ping = 'Ping'; download = 'Download'; upload = 'Upload' }
+    $result = $null
+    $announced = $false
+    $errorText = ''
+    $phase = ''; $phaseValue = ''
+    $lastDraw = -1000; $lastBucket = -1
+    $spin = @('|', '/', '-', '\')
+    $tick = 0
+    $interval = 90
+    if ($script:Streamed) { $interval = 300 }
+    $width = 28
+    if ($script:Streamed) { $width = 20 }
+    try {
+        while ($true) {
+            $task = $proc.StandardOutput.ReadLineAsync()
+            while (-not $task.Wait(250)) {
+                if ($clock.Elapsed.TotalSeconds -gt 180) { try { $proc.Kill() } catch { }; throw 'the test ran longer than 3 minutes and was stopped' }
+                if (-not $phase -and -not $script:SlowLive) {
+                    $tick++
+                    Write-Live ('  {0} Connecting to the nearest server...  {1}s' -f $spin[$tick % 4], [int]$clock.Elapsed.TotalSeconds)
+                }
+            }
+            $line = $task.Result
+            if ($null -eq $line) { break }
+            $ev = $null
+            try { $ev = $line | ConvertFrom-Json } catch { continue }
+            if ($null -eq $ev) { continue }
+            $type = [string]$ev.type
+
+            if ($type -eq 'testStart') {
+                Stop-Live
+                $srv = ''
+                if ($ev.server) { $srv = ('{0} ({1})' -f $ev.server.name, $ev.server.location) }
+                Say ('  Server: {0}   Provider: {1}' -f $srv, $ev.isp) 'Good'
+                $announced = $true
+            }
+            elseif ($names.ContainsKey($type)) {
+                $part = $ev.$type
+                $fraction = 0.0
+                if ($null -ne $part.progress) { $fraction = [double]$part.progress }
+                if ($type -eq 'ping') { $value = ('{0} ms' -f [math]::Round([double]$part.latency, 1)) }
+                else { $value = ('{0} Mbps' -f [math]::Round([double]$part.bandwidth * 8 / 1e6, 1)) }
+                if ($type -ne $phase) {
+                    if ($phase) {                                                       # the previous part is finished: keep its result
+                        if ($script:Streamed) { Stop-Live; Say ('  {0} {1}' -f $names[$phase].PadRight(9), $phaseValue) 'Good' }
+                        else { Write-Live ('  {0} {1} 100%  {2}' -f $names[$phase].PadRight(9), (Get-Bar 1 $width), $phaseValue); Stop-Live }
+                    }
+                    $phase = $type; $lastBucket = -1; $lastDraw = -1000
+                }
+                $phaseValue = $value
+                $draw = $false
+                if ($script:SlowLive) {
+                    $bucket = [int][math]::Floor($fraction * 10)
+                    if ($bucket -ne $lastBucket) { $lastBucket = $bucket; $draw = $true }
+                } elseif (($clock.ElapsedMilliseconds - $lastDraw) -ge $interval) { $draw = $true }
+                if ($draw) {
+                    $lastDraw = $clock.ElapsedMilliseconds
+                    $tick++
+                    Write-Live ('  {0} {1} {2} {3,3}%  {4}' -f $spin[$tick % 4], $names[$type].PadRight(9), (Get-Bar $fraction $width), [int][math]::Round($fraction * 100), $value)
+                }
+            }
+            elseif ($type -eq 'result') { $result = $ev }
+            elseif ($type -eq 'log' -and [string]$ev.level -eq 'error') { $errorText = [string]$ev.message }
+        }
+        [void]$proc.WaitForExit(15000)
+
+        if ($phase) {                                                                   # close the last part (upload)
+            if ($script:Streamed) { Stop-Live; Say ('  {0} {1}' -f $names[$phase].PadRight(9), $phaseValue) 'Good' }
+            else { Write-Live ('  {0} {1} 100%  {2}' -f $names[$phase].PadRight(9), (Get-Bar 1 $width), $phaseValue); Stop-Live }
+        }
+        Stop-Live
+        if (-not $result) {
+            if ($errorText) { throw $errorText }
+            return $false                                                               # no usable events: let the plain test run
+        }
+        if (-not $announced) {
+            Say ('  Provider : {0}' -f $result.isp) 'Good'
+            Say ('  Server   : {0} ({1})' -f $result.server.name, $result.server.location) 'Good'
+        }
+        Say ('  Ping     : {0} ms   (jitter {1} ms)' -f [math]::Round([double]$result.ping.latency, 1), [math]::Round([double]$result.ping.jitter, 1)) 'Good'
+        Say ('  Download : {0} Mbps' -f [math]::Round([double]$result.download.bandwidth * 8 / 1e6, 1)) 'Good'
+        Say ('  Upload   : {0} Mbps' -f [math]::Round([double]$result.upload.bandwidth * 8 / 1e6, 1)) 'Good'
+        if ($null -ne $result.packetLoss) { Say ('  Packet loss: {0} %' -f $result.packetLoss) 'Dim' }
+        if ($result.result.url) { Say ('  Result   : {0}' -f $result.result.url) 'Dim' }
+        return $true
+    }
+    finally {
+        Stop-Live
+        try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+        try { $proc.Dispose() } catch { }
+    }
+}
+
 function Invoke-Speedtest {
     # Official Ookla Speedtest CLI: downloaded to the temp folder (removed at the end). Its SHA-256 is shown, and checked when pinned.
     Say 'Speed test (Ookla)' 'Info'
@@ -364,17 +524,14 @@ function Invoke-Speedtest {
         Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
         $exe = Join-Path $dir 'speedtest.exe'
         if (-not (Test-Path -LiteralPath $exe)) { throw 'speedtest.exe was not in the download' }
-        # Same method as the old kit: run it plainly and show what it prints (shown when the test ends).
         Say '  Measuring - about 30 seconds...' 'Dim'
-        $out = & $exe --accept-license --accept-gdpr 2>&1
-        $code = $LASTEXITCODE
-        foreach ($line in @($out)) {
-            foreach ($piece in (([string]$line) -split "`r")) {                      # its progress bar redraws with carriage returns
-                $text = $piece.TrimEnd()
-                if ($text.Trim()) { Write-Host ('       ' + $text) -ForegroundColor Gray }
-            }
+        $done = $false
+        try { $done = Invoke-SpeedtestLive $exe }
+        catch {
+            Stop-Live
+            Say ('  Live view stopped ({0}) - running the plain test instead.' -f $_.Exception.Message) 'Warn'
         }
-        if ($code -ne 0) { throw ('speedtest.exe finished with code {0}' -f $code) }
+        if (-not $done) { Invoke-SpeedtestPlain $exe }
     } catch {
         Say ('  Speed test failed: ' + $_.Exception.Message) 'Bad'
         [void]$script:Problems.Add('Speed test')
