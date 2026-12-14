@@ -3,7 +3,7 @@
     "TO ADD A TOOL: find the menu it belongs to below (Setup, Office, Tweaks, Diagnostics), then copy one {...} block inside that the menu \"Tools\" list and change it.",
     "A tool needs: \"Id\" (any short unique word, no spaces), \"Name\", \"Type\" (exe, ps1, cmd or web) and \"Url\". Everything else is optional.",
     "Menus are numbered by their order in this file (1 = Setup, 2 = Office ...). Inside a menu the tools are numbered 1, 2, 3 ... automatically, in the order shown.",
-    "ONE-CLICK SETUP: it lists every tool. \"OneClick\": true = ticked by default. \"Step\": 2 = starts after step 1 has finished. \"OneClickArgs\" = other arguments when started from there.",
+    "ONE-CLICK SETUP: it lists every tool. \"OneClick\": true = ticked by default. \"Step\": 1 starts first and all tools of one step start together; step 2 starts when step 1 has finished, step 3 when step 2 has finished, and so on (for example a licence tool that must run after its program is installed). \"OneClickArgs\" = other arguments when started from there.",
     "Other options: \"Args\", \"Sha256\" (checked before running), \"Hidden\" (no console window), \"Enabled\": false (hide), \"MinBuild\"/\"MaxBuild\" (Windows version), \"InOneClick\": false (leave out of the one-click list).",
     "Put your own tools in extra.json instead (same layout) so this file can stay as it is. After changing a file listed here, run Update-ToolHashes.ps1.",
     "Links can use {Base}, {Scripts}, {Apps} from config.json."
@@ -20,12 +20,14 @@
         {
           "Id": "WINGET",
           "Name": "Winget",
-          "Desc": "Install or repair winget",
+          "Desc": "Install or repair winget (skips at once if it already works)",
           "Group": "Install and update",
           "Type": "ps1",
           "Url": "{Scripts}/Winget.ps1",
           "Sha256": "e0648e4bbd23ee6d98a8f555252ef292f4744a05e36caac6406e9fcaf53d7fef",
-          "OneClick": false
+          "OneClick": true,
+          "Step": 1,
+          "Args": "-NoElevate"
         },
         {
           "Id": "NINITE",
@@ -35,7 +37,8 @@
           "Type": "exe",
           "Url": "{Apps}/Ninite.exe",
           "Sha256": "fec2b190ab5b41bca83d614d436213b248a15d16ad5f4e19c670780ea45465a8",
-          "OneClick": true
+          "OneClick": true,
+          "Step": 1
         },
         {
           "Id": "SETTINGS",
@@ -47,7 +50,8 @@
           "Args": "-All",
           "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b",
           "OneClick": true,
-          "OneClickArgs": "-All -NoElevate -NoRestartExplorer"
+          "OneClickArgs": "-All -NoElevate -NoRestartExplorer",
+          "Step": 2
         },
         {
           "Id": "SETTINGSPICK",
@@ -161,7 +165,8 @@
           "Url": "{Scripts}/OemActivate.ps1",
           "Sha256": "88bd07807170bfa9faf8c4923c8d7a416e5be54dc57059ca9ab6d8e0e56b3bfd",
           "Hidden": true,
-          "OneClick": true
+          "OneClick": true,
+          "Step": 1
         }
       ]
     },
@@ -177,7 +182,8 @@
           "Type": "exe",
           "Url": "{Apps}/365.exe",
           "Sha256": "be1259aa53e801ec8d210b9f6d291e1390eefa393c737c2353112750f8aeffd1",
-          "OneClick": true
+          "OneClick": true,
+          "Step": 1
         },
         {
           "Id": "O2024",
@@ -241,7 +247,8 @@
             "https://raw.githubusercontent.com/Raphire/Win11Debloat/master/Get.ps1"
           ],
           "OneClick": true,
-          "OneClickArgs": "-RunDefaults -Silent"
+          "OneClickArgs": "-RunDefaults -Silent",
+          "Step": 2
         },
         {
           "Id": "WINUTIL",

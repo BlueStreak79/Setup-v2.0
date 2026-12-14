@@ -699,8 +699,9 @@ function Import-AllTools {
 # ============================================================================
 function Confirm-FileHash {
     # Returns $true when it is OK to run the file.
-    param([string]$File, [string]$Expected)
-    $actual = (Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash
+    param([string]$File, [string]$Expected, [string]$KnownHash = '')
+    $actual = $KnownHash
+    if (-not $actual) { $actual = (Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash }     # big files are only hashed once
 
     if ($Expected -and $script:Config.VerifyHashes) {
         if ($actual -ieq $Expected.Trim()) { Write-Status 'Hash verified (SHA-256 matches).' 'Good'; return $true }
@@ -746,7 +747,7 @@ function Begin-Prefetch {
             if (Test-Path -LiteralPath $dest) { continue }
             $url = Expand-Vars ([string]@(Get-Prop $tool 'Url')[0])
             $client = New-Object Net.WebClient
-            [void]$jobs.Add(@{ Client = $client; Task = $client.DownloadFileTaskAsync($url, $dest); Dest = $dest })
+            [void]$jobs.Add(@{ Key = $k; Client = $client; Task = $client.DownloadFileTaskAsync($url, $dest); Dest = $dest })
         } catch { Write-Log ('Prefetch could not start for {0} : {1}' -f $k, $_.Exception.Message) 'WARN' }
     }
     return , $jobs
@@ -817,15 +818,17 @@ function Get-ToolFile {
                 if ($bust) { $fetchUrl = Add-CacheBuster $url }
                 Invoke-WebRequest -Uri $fetchUrl -OutFile $dest -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
                 if ((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Length -gt 0)) {
+                    $known = ''
                     if ($sha -and $script:Config.VerifyHashes -and -not $bust) {          # the first copy may come from an old cache: look quietly
-                        if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ine $sha.Trim()) {
+                        $known = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+                        if ($known -ine $sha.Trim()) {
                             Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
                             $bust = $true
                             Write-Log ('Hash differs for {0} - fetching a fresh copy.' -f $name) 'WARN'
                             continue
                         }
                     }
-                    if (Confirm-FileHash $dest $sha) { return $dest }
+                    if (Confirm-FileHash $dest $sha $known) { return $dest }
                     Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
                     break                                   # wrong file: retrying the same link will not help, try the next one
                 }
@@ -898,7 +901,18 @@ function Get-OneClickOptions {
     if (-not $group) { return , @() }
 
     $defaults = @{}
-    foreach ($stage in @($group.Items)) { foreach ($k in @($stage)) { $defaults[([string]$k).Trim().ToUpper()] = $true } }
+    $stepOf = @{}
+    $stepNo = 0
+    foreach ($stage in @($group.Items)) {
+        $stepNo++
+        foreach ($k in @($stage)) { $defaults[([string]$k).Trim().ToUpper()] = $true; $stepOf[([string]$k).Trim().ToUpper()] = $stepNo }
+    }
+    $stepCount = $stepNo
+    $stepText = {
+        param($key, $text)
+        if ($stepOf.ContainsKey($key) -and $stepCount -gt 1) { return ($text + '   [step ' + $stepOf[$key] + ']').Trim() }
+        return $text
+    }
     $seen = @{}
 
     # an explicit list written in the entry itself (older tools.json layout)
@@ -926,14 +940,14 @@ function Get-OneClickOptions {
             if (-not (& $usable $k)) { continue }
             $seen[$k] = $true
             $t = $script:Catalog[$k]
-            [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = [string](Get-Prop $t 'Desc' ''); Group = $menuName; Checked = $defaults.ContainsKey($k) })
+            [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = (& $stepText $k ([string](Get-Prop $t 'Desc' ''))); Group = $menuName; Checked = $defaults.ContainsKey($k) })
         }
     }
     foreach ($k in @($script:Catalog.Keys)) {                       # anything not inside a menu
         if (-not (& $usable $k)) { continue }
         $seen[$k] = $true
         $t = $script:Catalog[$k]
-        [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = [string](Get-Prop $t 'Desc' ''); Group = 'Other tools'; Checked = $defaults.ContainsKey($k) })
+        [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = (& $stepText $k ([string](Get-Prop $t 'Desc' ''))); Group = 'Other tools'; Checked = $defaults.ContainsKey($k) })
     }
     return , $list.ToArray()
 }
@@ -945,6 +959,16 @@ function Invoke-ToolGroup {
     $problems = 0
     $steps = @($StepList)
     $stepNumber = 0
+
+    # Start downloading EVERY step's files right now, all at once. While step 1 installs, step 2's files arrive in the
+    # background; each step then only waits for its own downloads.
+    $everything = New-Object System.Collections.ArrayList
+    if ($Depth -eq 0) {
+        foreach ($early in $steps) { foreach ($k in @($early)) { [void]$everything.Add(([string]$k).Trim().ToUpper()) } }
+    }
+    $downloads = $null
+    if ($everything.Count -gt 0) { $downloads = Begin-Prefetch -Keys ([string[]]$everything.ToArray()) }
+
     foreach ($stage in $steps) {
         $stepNumber++
         $keys = @($stage | ForEach-Object { ([string]$_).Trim().ToUpper() })
@@ -952,14 +976,20 @@ function Invoke-ToolGroup {
         Write-Status ('Step {0} of {1}: {2}' -f $stepNumber, $steps.Count, ($stepNames -join ', ')) 'Dim'
 
         $running = New-Object System.Collections.ArrayList
-        Start-Prefetch -Keys $keys
+        if ($downloads) {
+            $mine = New-Object System.Collections.ArrayList
+            for ($d = 0; $d -lt $downloads.Count; $d++) { if ($keys -contains $downloads[$d].Key) { [void]$mine.Add($downloads[$d]) } }
+            Wait-Prefetch $mine
+        } else {
+            Start-Prefetch -Keys $keys
+        }
         foreach ($k in $keys) {
             $ok = Invoke-ToolByKey -Key $k -Depth ($Depth + 1) -InGroup $true
             if (-not $ok) { $problems++ }
             elseif ($script:LastStart) { [void]$running.Add($script:LastStart) }
         }
 
-        if ($stepNumber -ge $steps.Count) {
+        if ($stepNumber -ge $steps.Count -and -not $script:GuiQueue) {
             if ($running.Count -gt 0) { Write-Status ('{0} tool(s) started - they continue on their own.' -f $running.Count) 'Good' }
             continue
         }

@@ -13,7 +13,7 @@ A window opens (or the text menu - see below). Nothing stays on the PC: every fi
 | add a tool to a menu | extra.json | `"Menus": [ { "Name": "Office", "Tools": [ { ...your tool... } ] } ]` - use the menu's exact Name |
 | start my own menu | extra.json | use a new menu Name |
 | change a built-in tool | tools.json | open the menu block, change its tool block |
-| choose what one-click ticks by default | tools.json / extra.json | `"OneClick": true` on the tool (and `"Step": 2` to start it after step 1 finishes) |
+| choose what one-click ticks by default | tools.json / extra.json | `"OneClick": true` on the tool (and `"Step": 1`, `2`, `3` ... for the order: a step starts when the one before it has finished; tools in the same step start together) |
 | change the default theme | config.json | `"Theme": "Gold"` or `"Theme": 12` (number = position in the Theme menu) |
 | move the repo / change links | config.json | change `Vars` |
 | switch window <-> text menu | config.json | `"Ui": "gui"` or `"Ui": "console"` |

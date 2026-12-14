@@ -248,6 +248,16 @@ function Get-SlowRows {
     $rows.Add((New-InfoRow 'Graphics' ($gpus -join "`n")))
     return $rows.ToArray()
 }
+function Save-InfoRows {
+    # One "Label<TAB>Value" line per detail, written to a temp name and renamed, so the window never reads half a file.
+    param($Rows, [string]$Path)
+    $out = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $Rows.Count; $i++) {
+        [void]$out.Add(([string]$Rows[$i].Label) + "`t" + (([string]$Rows[$i].Value) -replace '\s*\r?\n\s*', ' / '))
+    }
+    [IO.File]::WriteAllLines($Path + '.tmp', [string[]]$out.ToArray(), (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath ($Path + '.tmp') -Destination $Path -Force
+}
 '@
 
 function script:New-GuiWorker {
@@ -284,7 +294,8 @@ $state = Import-Clixml -LiteralPath '@@STATE@@'
 $script:Config   = $state.Config
 $script:Vars     = $state.Vars
 $script:Catalog  = $state.Catalog
-$script:WorkDir  = $state.WorkDir
+$script:WorkDir  = Join-Path $state.WorkDir ('h' + $PID)      # each helper has its own folder, so two helpers never touch the same file
+try { New-Item -ItemType Directory -Path $script:WorkDir -Force -ErrorAction Stop | Out-Null } catch { $script:WorkDir = $state.WorkDir }
 $script:LogFile  = $state.LogFile
 $script:CacheDir = $state.CacheDir
 
@@ -299,15 +310,9 @@ $sink = {
 $script:GuiQueue = New-Object psobject
 Add-Member -InputObject $script:GuiQueue -MemberType ScriptMethod -Name Enqueue -Value $sink
 
-# A "warm" helper is started ahead of time: it loads everything, starts downloading the one-click tools, then waits
+# A "warm" helper is started ahead of time: it loads everything, then waits
 # for the window to hand it a command (a small text file). That is why a click starts a tool almost instantly.
-$prefetch = $null
 if ($CommandFile) {
-    try {
-        $defaults = @()
-        foreach ($stage in @($script:Catalog['F'].Items)) { foreach ($k in @($stage)) { $defaults += ([string]$k).Trim().ToUpper() } }
-        if ($defaults.Count -gt 0) { $prefetch = Begin-Prefetch -Keys $defaults }
-    } catch { }
     [IO.File]::WriteAllText($CommandFile + '.ready', '1')
     $idle = 0
     while (-not (Test-Path -LiteralPath $CommandFile)) {
@@ -322,19 +327,14 @@ if ($CommandFile) {
     $Key = $commandLines[0]
     $ExtraArgs = ''
     if ($commandLines.Count -gt 1) { $ExtraArgs = $commandLines[1] }
-    if ($prefetch) { Wait-Prefetch $prefetch }
 }
 
 try {
     if ($Key -eq 'SYSINFO') {
-        # ExtraArgs = the JSON file to write (the second stage goes to the same name + ".2")
+        # ExtraArgs = the details file to write (the second stage goes to the same name + ".2")
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'Reading this PC''s details...' })
-        $quick = @(Get-QuickRows)
-        [IO.File]::WriteAllText($ExtraArgs + '.tmp', (ConvertTo-Json -InputObject $quick -Depth 3), (New-Object Text.UTF8Encoding($false)))
-        Move-Item -LiteralPath ($ExtraArgs + '.tmp') -Destination $ExtraArgs -Force
-        $slow = @(Get-SlowRows)
-        [IO.File]::WriteAllText($ExtraArgs + '.2.tmp', (ConvertTo-Json -InputObject $slow -Depth 3), (New-Object Text.UTF8Encoding($false)))
-        Move-Item -LiteralPath ($ExtraArgs + '.2.tmp') -Destination ($ExtraArgs + '.2') -Force
+        Save-InfoRows (Get-QuickRows) $ExtraArgs
+        Save-InfoRows (Get-SlowRows) ($ExtraArgs + '.2')
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'PC details are complete.' })
     }
     elseif ($Key -eq 'SELECTION') {
@@ -343,7 +343,18 @@ try {
         [void](Invoke-ToolSelection -GroupKey $parts[0].Trim().ToUpper() -Keys @($parts[1] -split ','))
     }
     elseif ($Key -ne 'WARM') {
-        [void](Invoke-ToolByKey -Key $Key -ExtraArgs $ExtraArgs)
+        $started = Invoke-ToolByKey -Key $Key -ExtraArgs $ExtraArgs
+        # Scripts print their progress for as long as they run: stay until they finish, so the window shows it all live
+        # and the progress bar ends when the work really ends. (Programs with their own window are not waited for.)
+        $launched = $script:LastStart
+        if ($started -and $launched -and $launched.Process -and @('ps1', 'web') -contains $launched.Type) {
+            try {
+                $launched.Process.WaitForExit()
+                $code = $launched.Process.ExitCode
+                if ($code -eq 0) { Write-Status ('{0} finished.' -f $launched.Name) 'Good' }
+                else { Write-Status ('{0} finished with exit code {1}.' -f $launched.Name, $code) 'Warn' }
+            } catch { }
+        }
     }
 } catch {
     $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Bad'; Message = ('Stopped: ' + $_.Exception.Message) })
@@ -412,6 +423,15 @@ function script:Start-GuiAction {
     $label = $Key
     if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
     elseif ($script:Catalog.Contains($Key)) { $label = [string]$script:Catalog[$Key].Name }
+    if (-not $Silent) {                                                   # the same thing twice at once would only clash
+        for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) {
+            $other = $script:GuiJobs[$i]
+            if (-not $other.Silent -and $other.Key -eq $Key -and $other.Args -eq $ExtraArgs) {
+                Add-GuiLogLine 'Warn' ('{0} is already running - wait for it to finish.' -f $label)
+                return
+            }
+        }
+    }
     if (-not $Silent) { Add-GuiLogLine 'Info' ('Starting {0} ...' -f $label) }
 
     try {
@@ -433,7 +453,7 @@ function script:Start-GuiAction {
             $statusFile = Join-Path $script:WorkDir ('status-{0}.log' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
             $process = Start-GuiProcess -Key $Key -StatusFile $statusFile -ExtraArgs $ExtraArgs
         }
-        [void]$script:GuiJobs.Add(@{ Process = $process; Key = $Key; Label = $label; File = $statusFile; Offset = 0; Partial = ''
+        [void]$script:GuiJobs.Add(@{ Process = $process; Key = $Key; Args = $ExtraArgs; Label = $label; File = $statusFile; Offset = 0; Partial = ''
                                Pending = (New-Object 'Collections.Generic.Queue[string]'); Lines = 0; Silent = [bool]$Silent
                                Json = $JsonPath; Started = (Get-Date); Warned = $false; Got1 = $false; Got2 = $false })
     } catch {
@@ -877,14 +897,19 @@ function script:Show-GuiInfoNote {
 # 3b. SYSTEM INFORMATION IN THE TITLE BAR  (fills in as the helper finishes each stage)
 # ============================================================================
 function script:Import-GuiSysInfoRows {
-    # Adds the rows of one JSON file to the details we know so far. Returns $true when the file was read.
+    # Reads one details file (one "Label<TAB>Value" per line) into the details we know so far.
+    # Returns $true when something was read. (Plain text on purpose: no JSON array quirks in Windows PowerShell 5.1.)
     param([string]$Path)
-    try {
-        $rows = @(Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
-        if ($rows.Count -eq 0) { return $false }
-        foreach ($row in $rows) { $script:GuiSysMap[[string]$row.Label] = [string]$row.Value }
-        return $true
-    } catch { return $false }          # a half-written file: try again on the next refresh
+    $lines = $null
+    try { $lines = [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8) } catch { return $false }      # still being written: next refresh
+    $got = $false
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        $cut = $lines[$i].IndexOf("`t")
+        if ($cut -lt 1) { continue }
+        $script:GuiSysMap[$lines[$i].Substring(0, $cut).Trim()] = $lines[$i].Substring($cut + 1).Trim()
+        $got = $true
+    }
+    return $got
 }
 
 function script:Show-GuiSysTiles {
@@ -1126,7 +1151,7 @@ function script:Show-GuiOptions {
 
     if ($isGroup) {
         $intro = New-Object Windows.Controls.TextBlock
-        $intro.Text = 'Everything ticked starts together. The ticks you see are the defaults - untick what you do not need, tick more to add extras, then press Start.'
+        $intro.Text = 'Tools in the same step start together; the next step starts when the one before has finished (shown after each name). Untick what you do not need, tick extras, then press Start.'
         $intro.TextWrapping = 'Wrap'
         $intro.FontSize = 12.5
         $intro.Margin = New-Object Windows.Thickness 0, 2, 0, 8
