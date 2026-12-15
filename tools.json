@@ -237,7 +237,7 @@
       "Desc": "Debloat and Windows utilities",
       "Tools": [
         {
-          "Id": "DEBLOAT",
+          "Id": "DEBLOAT11",
           "Name": "Win11Debloat",
           "Desc": "Opens its window (Win 10 + 11)",
           "Group": "Tweaks",
@@ -246,6 +246,18 @@
             "https://debloat.raphi.re/",
             "https://raw.githubusercontent.com/Raphire/Win11Debloat/master/Get.ps1"
           ],
+          "OneClick": false,
+          "OneClickArgs": "-RunDefaults -Silent",
+          "Step": 2
+        },
+        {
+          "Id": "DEBLOAT10",
+          "Name": "SyncexDebloat",
+          "Desc": "Opens its window (Win 10 + 11)",
+          "Group": "Tweaks",
+          "Type": "web",
+          "Url": "https://raw.githubusercontent.com/Sycnex/Windows10Debloater/master/Windows10DebloaterGUI.ps1",
+          "visible": true,
           "OneClick": true,
           "OneClickArgs": "-RunDefaults -Silent",
           "Step": 2
