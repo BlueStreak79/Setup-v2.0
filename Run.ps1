@@ -884,6 +884,16 @@ function New-RunnerScript {
         $pipe = ' *>&1 | Send-ToolOutput'
     }
     $lines.Add('$failed = $false')
+    # A tool that opens its own window (WPF / WinForms) needs those parts of Windows loaded first; some scripts
+    # forget to load them ("Unable to find type [System.Windows.MessageBoxButton]"). Loaded here when the script mentions them.
+    $needsUi = $false
+    try {
+        $peek = [IO.File]::ReadAllText($Target)
+        if ($peek -match 'System\.Windows|PresentationFramework|Windows\.Forms|System\.Drawing') { $needsUi = $true }
+    } catch { }
+    if ($needsUi) {
+        $lines.Add('try { Add-Type -AssemblyName PresentationCore, PresentationFramework, WindowsBase, System.Windows.Forms, System.Drawing -ErrorAction Stop } catch { }')
+    }
     $lines.Add('try {')
     if ($Mode -eq 'web') {
         # "web" tools are scripts made to be run straight from a link, so they run as a script block.
@@ -1100,7 +1110,7 @@ function Invoke-ToolByKey {
             $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
             if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
             $sp.FilePath = $psExe
-            $sp.ArgumentList = ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $runner)
+            $sp.ArgumentList = ('-NoProfile -STA -ExecutionPolicy Bypass -File "{0}"' -f $runner)
         }
         if ($Wait) { $sp.Wait = $true }
 
