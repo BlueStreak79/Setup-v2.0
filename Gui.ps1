@@ -1390,6 +1390,104 @@ $script:GuiXaml = @'
         </Setter.Value>
       </Setter>
     </Style>
+
+    <!-- Scroll bars: slim and quiet at rest, wider and lit up in the theme's accent colour when the mouse is near.
+         Every colour is a theme brush, so it changes with the theme. Applies to every scroll bar in the window. -->
+    <Style x:Key="ScrollPage" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="IsTabStop" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RepeatButton">
+            <Border Background="Transparent"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <ControlTemplate x:Key="ScrollThumbTemplate" TargetType="Thumb">
+      <Border x:Name="Bar" CornerRadius="5" Background="{DynamicResource Dim}" Opacity="0.55"/>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter TargetName="Bar" Property="Background" Value="{DynamicResource Accent}"/>
+          <Setter TargetName="Bar" Property="Opacity" Value="1"/>
+        </Trigger>
+        <Trigger Property="IsDragging" Value="True">
+          <Setter TargetName="Bar" Property="Background" Value="{DynamicResource Grad}"/>
+          <Setter TargetName="Bar" Property="Opacity" Value="1"/>
+        </Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <ControlTemplate x:Key="ScrollVertical" TargetType="ScrollBar">
+      <Grid Background="Transparent">
+        <Border x:Name="Rail" CornerRadius="5" Margin="5,0" Background="{DynamicResource CardHover}" Opacity="0"/>
+        <Track x:Name="PART_Track" IsDirectionReversed="True">
+          <Track.DecreaseRepeatButton>
+            <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageUpCommand"/>
+          </Track.DecreaseRepeatButton>
+          <Track.Thumb>
+            <Thumb x:Name="TheThumb" Margin="4,0" MinHeight="32" Template="{StaticResource ScrollThumbTemplate}"/>
+          </Track.Thumb>
+          <Track.IncreaseRepeatButton>
+            <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageDownCommand"/>
+          </Track.IncreaseRepeatButton>
+        </Track>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter TargetName="TheThumb" Property="Margin" Value="1,0"/>
+          <Setter TargetName="Rail" Property="Margin" Value="2,0"/>
+          <Setter TargetName="Rail" Property="Opacity" Value="0.6"/>
+        </Trigger>
+        <Trigger Property="IsEnabled" Value="False">
+          <Setter Property="Opacity" Value="0.3"/>
+        </Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <ControlTemplate x:Key="ScrollHorizontal" TargetType="ScrollBar">
+      <Grid Background="Transparent">
+        <Border x:Name="Rail" CornerRadius="5" Margin="0,5" Background="{DynamicResource CardHover}" Opacity="0"/>
+        <Track x:Name="PART_Track">
+          <Track.DecreaseRepeatButton>
+            <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageLeftCommand"/>
+          </Track.DecreaseRepeatButton>
+          <Track.Thumb>
+            <Thumb x:Name="TheThumb" Margin="0,4" MinWidth="32" Template="{StaticResource ScrollThumbTemplate}"/>
+          </Track.Thumb>
+          <Track.IncreaseRepeatButton>
+            <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageRightCommand"/>
+          </Track.IncreaseRepeatButton>
+        </Track>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter TargetName="TheThumb" Property="Margin" Value="0,1"/>
+          <Setter TargetName="Rail" Property="Margin" Value="0,2"/>
+          <Setter TargetName="Rail" Property="Opacity" Value="0.6"/>
+        </Trigger>
+        <Trigger Property="IsEnabled" Value="False">
+          <Setter Property="Opacity" Value="0.3"/>
+        </Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="14"/>
+      <Setter Property="MinWidth" Value="14"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template" Value="{StaticResource ScrollVertical}"/>
+      <Style.Triggers>
+        <Trigger Property="Orientation" Value="Horizontal">
+          <Setter Property="Width" Value="Auto"/>
+          <Setter Property="MinWidth" Value="0"/>
+          <Setter Property="Height" Value="14"/>
+          <Setter Property="MinHeight" Value="14"/>
+          <Setter Property="Template" Value="{StaticResource ScrollHorizontal}"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
   </Window.Resources>
 
   <Grid>
