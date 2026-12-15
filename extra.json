@@ -32,7 +32,8 @@
           "Visible": true,
           "OneClick": false,
           "Step": 2,
-          "Enabled": true
+          "Enabled": true,
+          "Sha256": "80404605f8b7ed83576f8ad85c7f00cacf05509b1823c76781d412036259d43c"
         },
         {
           "Id": "CUSTOM3",
