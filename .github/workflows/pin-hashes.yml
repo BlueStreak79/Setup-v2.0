@@ -1,0 +1,119 @@
+# Keeps the "Sha256" pins in tools.json and extra.json up to date, on GitHub itself.
+# Every time you upload (commit) files, this runs by itself, works out the SHA-256 of each file your tools point to,
+# and commits the corrected tools.json / extra.json. Nothing to run on your PC.
+# Tools that run from someone else's link (type "web", or a link outside this repository) are left alone.
+name: Pin file hashes
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:          # also: Actions tab -> Pin file hashes -> Run workflow
+
+permissions:
+  contents: write             # lets it commit the updated json back
+
+concurrency:
+  group: pin-hashes
+  cancel-in-progress: false
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out and write the hashes
+        shell: python
+        run: |
+          import hashlib, json, os, sys
+
+          repo_name = os.environ.get('GITHUB_REPOSITORY', '').split('/')[-1]
+          files = {}                                   # file name -> path (the file with that name in this repository)
+          for folder, dirs, names in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in ('.git', '.github')]
+              for name in names:
+                  files.setdefault(name, os.path.join(folder, name))
+
+          def sha256(path):
+              h = hashlib.sha256()
+              with open(path, 'rb') as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b''):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def kind(tool):
+              t = str(tool.get('Type', '')).lower()
+              if t:
+                  return t
+              url = str(tool.get('Url', '') or tool.get('Path', '')).lower().split('?')[0]
+              for ext, k in (('.ps1', 'ps1'), ('.exe', 'exe'), ('.cmd', 'cmd'), ('.bat', 'cmd')):
+                  if url.endswith(ext):
+                      return k
+              return ''
+
+          changed = 0
+          def pin(tool, label):
+              global changed
+              if not isinstance(tool, dict):
+                  return False
+              if kind(tool) in ('group', 'menu', 'web', ''):
+                  return False
+              source = tool.get('Url') or tool.get('Path') or ''
+              if isinstance(source, list):
+                  source = source[0] if source else ''
+              source = str(source)
+              if not source:
+                  return False
+              # only files of THIS repository: a {Variable} link or a link that contains the repository name
+              if not (source.startswith('{') or (repo_name and repo_name.lower() in source.lower())):
+                  print('%-40s not in this repository - left alone' % label)
+                  return False
+              leaf = source.split('?')[0].rstrip('/').split('/')[-1]
+              if leaf not in files:
+                  print('::warning::%s: file %s not found in the repository' % (label, leaf))
+                  return False
+              new = sha256(files[leaf])
+              old = str(tool.get('Sha256', '')).lower()
+              if old == new:
+                  print('%-40s up to date' % label)
+                  return False
+              print('%-40s %s  %s' % (label, 'CHANGED' if old else 'pinned', new[:12]))
+              tool['Sha256'] = new
+              return True
+
+          for catalog_file in ('tools.json', 'extra.json'):
+              if not os.path.exists(catalog_file):
+                  continue
+              with open(catalog_file, encoding='utf-8-sig') as f:
+                  data = json.load(f)
+              dirty = False
+              for menu in data.get('Menus', []) or []:
+                  for tool in (menu.get('Tools', []) if isinstance(menu, dict) else []) or []:
+                      name = tool.get('Name', '?') if isinstance(tool, dict) else '?'
+                      dirty |= pin(tool, '%s / %s' % (menu.get('Name', '?'), name))
+              for tool in data.get('Tools', []) or []:
+                  dirty |= pin(tool, str(tool.get('Name', '?')) if isinstance(tool, dict) else '?')
+              for key, value in data.items():           # older layout: one block per key
+                  if key.startswith('_') or key in ('Menus', 'Tools', 'OneClick'):
+                      continue
+                  if isinstance(value, dict):
+                      dirty |= pin(value, '[%s] %s' % (key, value.get('Name', '')))
+              if dirty:
+                  changed += 1
+                  with open(catalog_file, 'w', encoding='utf-8', newline='\n') as f:
+                      json.dump(data, f, indent=2, ensure_ascii=False)
+                      f.write('\n')
+                  print('>>> %s updated' % catalog_file)
+          print('Lists changed: %d' % changed)
+
+      - name: Commit the updated lists
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name  "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add tools.json extra.json 2>/dev/null || true
+            git commit -m "Update pinned file hashes"
+            git push
+          else
+            echo "Nothing to commit - all hashes are current."
+          fi
