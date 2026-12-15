@@ -572,6 +572,8 @@ function Add-ToolEntry {
 
     $minBuild = [int](Get-Prop $Tool 'MinBuild' 0)               # e.g. 22000 = Windows 11 only
     $maxBuild = [int](Get-Prop $Tool 'MaxBuild' 0)
+    $winOnly = ([string](Get-Prop $Tool 'Windows' '')).Trim()      # simple form: "Windows": "10" or "11" (both = leave out)
+    if ($winOnly -match '^1[01]$') { if ($winOnly -eq '11') { $minBuild = 22000 } else { $maxBuild = 21999 } }
     $build = Get-OsBuild
     if (($minBuild -gt 0 -and $build -lt $minBuild) -or ($maxBuild -gt 0 -and $build -gt $maxBuild)) {
         Write-Log ('Entry {0} hidden: not for Windows build {1}.' -f $Key, $build); return $false
