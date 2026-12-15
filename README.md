@@ -30,7 +30,7 @@ A tool needs only four things:
 
     { "Id": "MYTOOL", "Name": "My tool", "Type": "exe", "Url": "{Apps}/mytool.exe" }
 
-`Type` is exe, ps1, cmd or web (web = a script that runs straight from a link). Optional: `Desc`, `Group` (a heading inside the menu), `Args`, `Sha256`, `Hidden`, `Enabled`, `MinBuild`/`MaxBuild`, `OneClick`, `Step`, `OneClickArgs`, `InOneClick`.
+`Type` is exe, ps1, cmd or web (web = a script that runs straight from a link). Optional: `Desc`, `Group` (a heading inside the menu), `Args`, `Sha256`, `Hidden`, `Enabled`, `Windows` ("10" or "11"), `MinBuild`/`MaxBuild`, `OneClick`, `Step`, `OneClickArgs`, `InOneClick`.
 
 **If a tool does not show up**, the Live activity panel (window) or the top of the text menu now tells you why - for example "extra.json is not valid JSON" or "entry X has no Url". `"Enabled": false` is only for hiding a tool; you never need `"Enabled": true`.
 
