@@ -20,7 +20,7 @@
           "Type": "ps1",
           "Url": "https://get.activated.win",
           "OneClick": true,
-          "Step": 2,
+          "Step": 1,
           "Enabled": true
         },
         {
@@ -30,7 +30,7 @@
           "Type": "ps1",
           "Url": "https://raw.githubusercontent.com/BlueStreak79/Setup-v2.0/refs/heads/main/rarreg.ps1",
           "Visible": true,
-          "OneClick": false,
+          "OneClick": true,
           "Step": 2,
           "Enabled": true,
           "Sha256": "80404605f8b7ed83576f8ad85c7f00cacf05509b1823c76781d412036259d43c"
