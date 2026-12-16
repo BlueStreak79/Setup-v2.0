@@ -1,0 +1,56 @@
+# Third-party notices
+
+Blue's Setup (copyright (c) 2026 Mustafa Merchant) is a launcher. Many of the programs it starts were made by other
+people or companies. Those programs are NOT covered by this project's
+licence (see `LICENSE`). Each one belongs to its owner and is used under the
+owner's own terms. Names and logos belong to their owners; their use here does
+not mean the owners endorse this project.
+
+This project does not grant any licence to third-party software, and it does
+not change what their owners allow. Using a tool through this launcher means
+you accept that tool's own terms.
+
+## Where each tool comes from
+
+| Tool | Owner | How this project uses it | Terms |
+|---|---|---|---|
+| Windows Package Manager (winget) | Microsoft | Installed or repaired from Microsoft's own sources | Microsoft's terms; the winget client is open source (MIT) |
+| Ninite | Secure By Design (ninite.com) | Starts the Ninite installer | Ninite's terms. Free for personal use; business or technician use needs a paid Ninite Pro plan |
+| Microsoft 365 / Office | Microsoft | Starts Office installers | Needs a valid Microsoft licence for each PC |
+| Win11Debloat | Raphire | Run from the author's own link | MIT; see the author's repository |
+| Chris Titus Tech WinUtil | Chris Titus Tech | Run from the author's own link | MIT; see the author's repository |
+| Speedtest CLI | Ookla | Downloaded from Ookla at run time into a temp folder and deleted afterwards; never stored in this repository | Ookla's licence and privacy terms, which the tool shows when accepted |
+| Windows10Debloater (Sycnex) | Sycnex | Only if you add it yourself | See the author's repository |
+| Small utilities in `Apps/` (LCDtest, Camera, AquaKeyTest, MemTest64, BatteryInfoView, OemKey, ShowKeyPlus, lusrmgr, Office installers) | Their own authors | Starts the program | See the table below |
+
+## Programs stored in this repository (`Apps/`)
+
+If a program file is stored in this repository, the repository owner must have
+the right to share it. Fill in this list before making the repository public,
+and remove any file you are not sure about (the launcher can link to the
+owner's own download page instead).
+
+| File | Owner | Source of the file | Terms allow sharing? (yes / no / checked on) |
+|---|---|---|---|
+| LCDtest.exe | | | |
+| Camera.exe | | | |
+| AquaKeyTest.exe | | | |
+| MemTest64.exe | | | |
+| BatteryInfoView.exe | | | |
+| OemKey.exe | | | |
+| ShowKeyPlus.exe | | | |
+| lusrmgr.exe | | | |
+| 365.exe, 24.exe, 21.exe, 19.exe, 16.exe, 13.exe | | | |
+
+## Your own additions
+
+Anything you add through `extra.json` or `tools.local.json` is your own
+responsibility. Only add software you are allowed to use and share, and keep
+the owner's licence text with it when their terms ask for that.
+
+## No warranty
+
+These tools change system settings, remove apps and install software. Use them
+on PCs you are allowed to work on, keep a backup of important data, and check
+what a tool does before you run it. Everything is provided "as is" without
+warranty (see `LICENSE`).

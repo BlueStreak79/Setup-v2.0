@@ -1,0 +1,48 @@
+Blue's Setup - Licence (use only)
+
+Copyright (c) 2026 Mustafa Merchant. All rights reserved.
+
+This licence covers the files written for this project: the .ps1 scripts,
+.json files and documentation in this repository (the "Software"). It does
+not cover third-party programs; see THIRD-PARTY-NOTICES.md.
+
+1. WHAT YOU MAY DO
+   You may run the Software, unchanged, as it is published by the copyright
+   holder, for your own use on computers you are allowed to work on. Running
+   it directly from the copyright holder's own link is the intended way to
+   use it.
+
+2. WHAT YOU MAY NOT DO
+   Without the written permission of the copyright holder, you may not:
+   - copy the Software, except for the temporary copies that running it
+     makes automatically;
+   - modify, adapt, translate or build other works from the Software;
+   - merge it with other software;
+   - publish, upload, host, share, sell, rent, lend, sublicense or otherwise
+     distribute the Software or any part of it, in the original or a changed
+     form, including on other websites, repositories or download links;
+   - remove or change the copyright notice, this licence or the name of the
+     Software;
+   - present the Software, or any work made from it, as your own.
+
+3. OWNERSHIP
+   The Software is licensed, not sold. The copyright holder keeps all rights
+   that are not expressly given here. No other licence is given or implied.
+
+4. NO WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE AND NONINFRINGEMENT. THE SOFTWARE CHANGES SYSTEM
+   SETTINGS AND INSTALLS OR REMOVES PROGRAMS; YOU USE IT AT YOUR OWN RISK.
+
+5. LIMIT OF LIABILITY
+   IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES,
+   DATA LOSS OR OTHER LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH
+   THE SOFTWARE OR ITS USE.
+
+6. ENDING
+   This licence ends automatically if you break any of its terms. When it
+   ends you must stop using the Software and delete any copies you made.
+
+For permission to do anything not allowed above, contact the copyright holder
+(GitHub: BlueStreak79).

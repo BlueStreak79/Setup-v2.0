@@ -76,3 +76,7 @@ In the window nothing waits for ENTER: `KeepOpen` only affects the text menu. Sc
 A `ps1` or `web` tool is normally run hidden and its output is shown in Live activity. A script that shows its own form (for example a debloater GUI) needs `"Visible": true` in its tools.json entry, otherwise its window never appears. Such a tool is only started: the one-click setup and Live activity do not wait for it to be closed. Use short Ids without spaces, for example `"Id": "DEBLOAT10"`. A tool that must run by itself in the one-click setup has to be one that needs no clicks.
 
 The speed test shows a live progress bar for ping, download and upload: in the window it sits in a strip under the Live activity log, in the text menu it redraws in place. If the Ookla CLI sends no progress events, a spinner is shown and the result appears at the end.
+
+## Licence
+
+Copyright (c) 2026 Mustafa Merchant. All rights reserved. The scripts, JSON files and documentation in this repository may be used as published, but may not be copied, modified, merged or published separately without written permission (see `LICENSE`). Programs made by other people (Ninite, winget, Ookla, Office, the tools in `Apps/` and so on) keep their owners' own terms; see `THIRD-PARTY-NOTICES.md`.
