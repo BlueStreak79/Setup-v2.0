@@ -255,6 +255,47 @@ function Format-Gb {
     if ($gb -ge 100) { return ('{0:N0} GB' -f $gb) }
     return ('{0:N1} GB' -f $gb)
 }
+function Get-BatteryCapacity {
+    # Full-charge and design capacity in mWh. Tries four sources, because different PCs answer different ones.
+    $full = 0.0; $design = 0.0; $how = ''
+    try {
+        $f = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryFullChargedCapacity -ErrorAction Stop | Select-Object -First 1
+        $d = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryStaticData -ErrorAction Stop | Select-Object -First 1
+        if ($f) { $full = [double]$f.FullChargedCapacity }
+        if ($d) { $design = [double]$d.DesignedCapacity }
+        if ($full -gt 0 -and $design -gt 0) { $how = 'Windows (WMI)' }
+    } catch { }
+    if ($full -le 0 -or $design -le 0) {
+        try {
+            $f = Get-WmiObject -Namespace 'root\wmi' -Class BatteryFullChargedCapacity -ErrorAction Stop | Select-Object -First 1
+            $d = Get-WmiObject -Namespace 'root\wmi' -Class BatteryStaticData -ErrorAction Stop | Select-Object -First 1
+            if ($f) { $full = [double]$f.FullChargedCapacity }
+            if ($d) { $design = [double]$d.DesignedCapacity }
+            if ($full -gt 0 -and $design -gt 0) { $how = 'Windows (legacy WMI)' }
+        } catch { }
+    }
+    if ($full -le 0 -or $design -le 0) {
+        try {
+            $b = Get-CimSafe Win32_Battery | Select-Object -First 1
+            if ($b -and [double]$b.DesignCapacity -gt 0 -and [double]$b.FullChargeCapacity -gt 0) { $design = [double]$b.DesignCapacity; $full = [double]$b.FullChargeCapacity; $how = 'battery info' }
+        } catch { }
+    }
+    if ($full -le 0 -or $design -le 0) {
+        $report = Join-Path ([IO.Path]::GetTempPath()) ('bs-battery-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.xml')
+        try {
+            $null = & powercfg.exe /batteryreport /output $report /xml 2>&1
+            if (Test-Path -LiteralPath $report) {
+                $doc = New-Object Xml.XmlDocument
+                $doc.Load($report)
+                $n1 = $doc.SelectSingleNode("//*[local-name()='DesignCapacity']")
+                $n2 = $doc.SelectSingleNode("//*[local-name()='FullChargeCapacity']")
+                if ($n1 -and $n2) { $design = [double]$n1.InnerText; $full = [double]$n2.InnerText; $how = 'powercfg report' }
+            }
+        } catch { } finally { Remove-Item -LiteralPath $report -Force -ErrorAction SilentlyContinue }
+    }
+    if ($full -gt 0 -and $design -gt 0) { return @{ Full = $full; Design = $design; How = $how } }
+    return $null
+}
 function Get-HealthRows {
     # The Home page's health tiles. One "H.xxx" row each, value = "number|text". Every check is on its own, so one failure skips only that tile.
     $rows = New-Object Collections.Generic.List[object]
@@ -295,14 +336,14 @@ function Get-HealthRows {
         $bat = @(Get-CimSafe Win32_Battery)
         if ($bat.Count -eq 0) { $rows.Add((New-InfoRow 'H.Battery' '-1|No battery (desktop PC)')) }
         else {
-            $full = $null; $design = $null
-            try { $full = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryFullChargedCapacity -ErrorAction Stop | Select-Object -First 1 } catch { }
-            try { $design = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryStaticData -ErrorAction Stop | Select-Object -First 1 } catch { }
-            if ($full -and $design -and [double]$design.DesignedCapacity -gt 0 -and [double]$full.FullChargedCapacity -gt 0) {
-                $health = [int][math]::Round(100 * [double]$full.FullChargedCapacity / [double]$design.DesignedCapacity)
+            $charge = 'n/a'
+            if ($bat[0].EstimatedChargeRemaining -ne $null) { $charge = [string][int]$bat[0].EstimatedChargeRemaining }
+            $cap = Get-BatteryCapacity
+            if ($cap -and $cap.Design -gt 0 -and $cap.Full -gt 0) {
+                $health = [int][math]::Round(100 * $cap.Full / $cap.Design)
                 if ($health -gt 100) { $health = 100 }
-                $rows.Add((New-InfoRow 'H.Battery' ('{0}|Holds {1:N0} of {2:N0} mWh new  (charge {3}%)' -f $health, [double]$full.FullChargedCapacity, [double]$design.DesignedCapacity, $bat[0].EstimatedChargeRemaining)))
-            } else { $rows.Add((New-InfoRow 'H.Battery' '-2|The battery does not report its health')) }
+                $rows.Add((New-InfoRow 'H.Battery' ('{0}|Holds {1:N0} of {2:N0} mWh when new  (charge {3}%, read via {4})' -f $health, $cap.Full, $cap.Design, $charge, $cap.How)))
+            } else { $rows.Add((New-InfoRow 'H.Battery' ('-2|{0}|This battery does not report its capacity to Windows' -f $charge))) }
         }
     } catch { }
     try {
@@ -418,6 +459,10 @@ try {
         Save-InfoRows (Get-HealthRows) ($ExtraArgs + '.3')          # last, and the window never waits for it: it only fills the Home tiles
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'PC details are complete.' })
     }
+    elseif ($Key -eq 'HEALTH') {
+        # ExtraArgs = the file to write: only the Home page's health rows (the Refresh button, and after a tool finishes)
+        Save-InfoRows (Get-HealthRows) $ExtraArgs
+    }
     elseif ($Key -eq 'SELECTION') {
         # ExtraArgs = "<group key>|<ticked keys, comma separated>"
         $parts = $ExtraArgs -split '\|', 2
@@ -518,7 +563,7 @@ function script:Start-GuiAction {
     try {
         $warm = $script:GuiWarm
         $ready = $false
-        if ($warm -and $Key -ne 'SYSINFO') {
+        if ($warm -and $Key -ne 'SYSINFO' -and $Key -ne 'HEALTH') {
             try { $ready = (-not $warm.Process.HasExited) -and (Test-Path -LiteralPath ($warm.Command + '.ready')) } catch { $ready = $false }
         }
         if ($ready) {
@@ -678,10 +723,13 @@ function script:Update-GuiActivity {
         $script:GuiWarmDue = $null
         if (-not $script:GuiWarm) { Start-GuiWarmWorker }
     }
+    if ($script:GuiHome -and $script:GuiLiveDue -and (Get-Date) -ge $script:GuiLiveDue) {
+        try { Update-GuiHomeLive } catch { $script:GuiLiveDue = (Get-Date).AddSeconds(30); Write-Log ('Home live refresh: ' + $_.Exception.Message) 'WARN' }
+    }
     if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
     $batch = New-Object System.Collections.ArrayList
     $budget = 25
-    $homeDirty = $false; $liveSeen = $false; $liveText = ''; $clearLive = $false           # the one-line live progress strip (a tool's progress bar)
+    $healthWanted = $false; $homeDirty = $false; $liveSeen = $false; $liveText = ''; $clearLive = $false           # the one-line live progress strip (a tool's progress bar)
     for ($index = $script:GuiJobs.Count - 1; $index -ge 0; $index--) {
         $job = $script:GuiJobs[$index]
         try {
@@ -704,6 +752,9 @@ function script:Update-GuiActivity {
             }
 
             if ($job.Key -eq 'SYSINFO') { Update-GuiSysInfoFiles $job }
+            elseif ($job.Key -eq 'HEALTH' -and -not $job.Got3 -and $job.Json -and (Test-Path -LiteralPath $job.Json)) {
+                if (Import-GuiSysInfoRows $job.Json) { $job.Got3 = $true; $script:GuiHealthAt = Get-Date; if ($script:GuiHome) { $homeDirty = $true } }
+            }
 
             if ($finished) {
                 try { Read-GuiJobOutput $job } catch { }                    # the last lines written just before it ended
@@ -716,9 +767,11 @@ function script:Update-GuiActivity {
                 if (-not $job.Silent) {
                     [void]$script:GuiHistory.Add(@{ Label = $job.Label; Code = $code; At = (Get-Date) })
                     if ($script:GuiHome) { $homeDirty = $true }
+                    $healthWanted = $true
                     if ($job.Lines -eq 0 -and $code -ne '0') { [void]$batch.Add(@{ Kind = 'Warn'; Message = ('{0}: the helper ended without any message (exit code {1}). See the log in C:\ProgramData\BlueSetup\logs.' -f $job.Label, $code) }) }
                     else { [void]$batch.Add(@{ Kind = 'Dim'; Message = ('{0}: helper finished (exit code {1}).' -f $job.Label, $code) }) }
                 }
+                if ($job.Key -eq 'HEALTH') { if (-not $job.Got3 -and $job.Json -and (Test-Path -LiteralPath $job.Json) -and (Import-GuiSysInfoRows $job.Json)) { $script:GuiHealthAt = Get-Date }; $homeDirty = $true }
                 if ($job.Key -eq 'SYSINFO') { Update-GuiSysInfoFiles $job; if (-not $job.Got1) { Show-GuiInfoNote 'System information could not be read (see Live activity).' } }
             }
             elseif ($job.Key -eq 'SYSINFO' -and -not $job.Warned -and ((Get-Date) - $job.Started).TotalSeconds -gt 45) {
@@ -732,6 +785,7 @@ function script:Update-GuiActivity {
         }
     }
     if ($batch.Count -gt 0) { Add-GuiLogLines $batch }
+    if ($healthWanted -and $script:GuiHome) { try { Start-GuiHealth } catch { } }
     if ($homeDirty -and $script:GuiHome) { try { Show-GuiHome } catch { Write-Log ('Home refresh: ' + $_.Exception.Message) 'WARN' } }
     if ($liveSeen -or $clearLive) {
         try {
@@ -931,6 +985,87 @@ function script:New-GuiHomeTile {
     return $tile
 }
 
+function script:Format-GuiGb {
+    param([double]$Bytes)
+    $gb = $Bytes / 1GB
+    if ($gb -ge 1000) { return ('{0:N1} TB' -f ($gb / 1024)) }
+    if ($gb -ge 100) { return ('{0:N0} GB' -f $gb) }
+    return ('{0:N1} GB' -f $gb)
+}
+
+function script:Test-GuiHealthRunning {
+    for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if ($script:GuiJobs[$i].Key -eq 'HEALTH') { return $true } }
+    return $false
+}
+
+function script:Start-GuiHealth {
+    # Re-reads the Home page's health rows in a background helper (the same checks as at start-up). Never blocks the window.
+    if (Test-GuiHealthRunning) { return }
+    $file = Join-Path $script:WorkDir 'health.txt'
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    Start-GuiAction 'HEALTH' $file -Silent -JsonPath $file
+    if ($script:GuiHome) { try { Show-GuiHome } catch { } }
+}
+
+function script:Get-GuiHomeSignature {
+    # What the tiles currently SHOW (not every number behind them), so the page is only redrawn when a tile would look different.
+    $parts = New-Object System.Collections.ArrayList
+    foreach ($label in 'H.Disk', 'H.RAM') { $h = Get-GuiHealth $label; if ($h) { [void]$parts.Add([string]$h.Pct) } else { [void]$parts.Add('-') } }
+    $h = Get-GuiHealth 'H.Net'
+    if ($h) { [void]$parts.Add(([string]($h.Pct -lt 0)) + ([string]($h.Pct -gt 150))) } else { [void]$parts.Add('-') }
+    if ($script:GuiSysMap.Contains('H.Battery') -and ([string]$script:GuiSysMap['H.Battery']).StartsWith('-2|')) { [void]$parts.Add([string]$script:GuiSysMap['H.Battery']) }
+    return ($parts.ToArray() -join ',')
+}
+
+function script:Update-GuiHomeLive {
+    # Every 10 seconds while the Home page is open: the cheap, quick-changing tiles (drive, memory, internet, battery charge)
+    # are read inside the window in a few milliseconds - no helper, no WMI. The page is redrawn only if a tile would look different.
+    $script:GuiLiveDue = (Get-Date).AddSeconds(10)
+    if ([string]$script:GuiWindow.WindowState -eq 'Minimized') { return }
+    $before = Get-GuiHomeSignature
+    try {
+        $di = New-Object IO.DriveInfo ([string]$env:SystemDrive)
+        if ($di.IsReady -and $di.TotalSize -gt 0) {
+            $pct = [int][math]::Round(100 * ([double]$di.TotalSize - [double]$di.AvailableFreeSpace) / [double]$di.TotalSize)
+            $script:GuiSysMap['H.Disk'] = ('{0}|{1} free of {2} ({3})' -f $pct, (Format-GuiGb $di.AvailableFreeSpace), (Format-GuiGb $di.TotalSize), [string]$env:SystemDrive)
+        }
+    } catch { }
+    try {
+        if (-not $script:GuiMemInfo) {
+            Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+            $script:GuiMemInfo = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+        }
+        $total = [double]$script:GuiMemInfo.TotalPhysicalMemory
+        $free = [double]$script:GuiMemInfo.AvailablePhysicalMemory
+        if ($total -gt 0) {
+            $script:GuiSysMap['H.RAM'] = ('{0}|{1} used of {2}' -f [int][math]::Round(100 * ($total - $free) / $total), (Format-GuiGb ($total - $free)), (Format-GuiGb $total))
+        }
+    } catch { }
+    try {                                                              # internet: collect the last ping, then send the next (never waits)
+        if ($script:GuiPingTask) {
+            if ($script:GuiPingTask.IsCompleted) {
+                $row = '-1|No reply from the internet'
+                try { $reply = $script:GuiPingTask.Result; if ([string]$reply.Status -eq 'Success') { $row = ('{0}|Reply from the internet in {0} ms' -f [int]$reply.RoundtripTime) } } catch { }
+                $script:GuiPingTask = $null
+                $script:GuiSysMap['H.Net'] = $row
+            } elseif (((Get-Date) - $script:GuiPingStarted).TotalSeconds -gt 8) { $script:GuiPingTask = $null }
+        }
+        if (-not $script:GuiPingTask -and $script:GuiSysMap.Contains('H.Net')) {
+            if (-not $script:GuiPing) { $script:GuiPing = New-Object Net.NetworkInformation.Ping }
+            $script:GuiPingTask = $script:GuiPing.SendPingAsync('1.1.1.1', 1500)
+            $script:GuiPingStarted = Get-Date
+        }
+    } catch { $script:GuiPingTask = $null }
+    try {                                                              # a battery that hides its health: keep its charge level fresh
+        if ($script:GuiSysMap.Contains('H.Battery') -and ([string]$script:GuiSysMap['H.Battery']).StartsWith('-2|')) {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+            $level = [int][math]::Round(100 * [Windows.Forms.SystemInformation]::PowerStatus.BatteryLifePercent)
+            if ($level -ge 0 -and $level -le 100) { $script:GuiSysMap['H.Battery'] = ('-2|{0}|This battery does not report its capacity to Windows' -f $level) }
+        }
+    } catch { }
+    if ((Get-GuiHomeSignature) -ne $before) { Show-GuiHome }
+}
+
 function script:Open-GuiFromHome {
     # A button on the Home page: open the tool's tick-list or sub-menu (the Back button returns here), or just start it.
     param([string]$Key)
@@ -1031,7 +1166,35 @@ function script:Show-GuiHome {
     } catch { Write-Log ('Home banner: ' + $_.Exception.Message) 'WARN' }
 
     # ---- health tiles (each is built on its own, so one problem never blanks the page) ----
-    Add-GuiHomeHeading $page 'PC HEALTH'
+    $headRow = New-Object Windows.Controls.DockPanel
+    $headRow.Margin = New-Object Windows.Thickness 2, 10, 0, 8
+    $refresh = New-Object Windows.Controls.Button
+    $refresh.Style = $w.FindResource('NavBtn')
+    $refresh.Padding = New-Object Windows.Thickness 10, 2, 10, 2
+    $refresh.FontSize = 11
+    $refresh.ToolTip = 'Read every health check again now (drive, memory and internet also refresh by themselves every 10 seconds)'
+    if (Test-GuiHealthRunning) { $refresh.Content = 'Refreshing...'; $refresh.IsEnabled = $false } else { $refresh.Content = 'Refresh' }
+    $refresh.Add_Click({ Start-GuiHealth })
+    [Windows.Controls.DockPanel]::SetDock($refresh, 'Right')
+    [void]$headRow.Children.Add($refresh)
+    if ($script:GuiHealthAt) {
+        $stamp = New-Object Windows.Controls.TextBlock
+        $stamp.Text = ('checked ' + ([datetime]$script:GuiHealthAt).ToString('HH:mm:ss'))
+        $stamp.FontSize = 11
+        $stamp.VerticalAlignment = 'Center'
+        $stamp.Margin = New-Object Windows.Thickness 0, 0, 10, 0
+        $stamp.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        [Windows.Controls.DockPanel]::SetDock($stamp, 'Right')
+        [void]$headRow.Children.Add($stamp)
+    }
+    $headText = New-Object Windows.Controls.TextBlock
+    $headText.Text = 'PC HEALTH'
+    $headText.FontSize = 12
+    $headText.FontWeight = [Windows.FontWeights]::SemiBold
+    $headText.VerticalAlignment = 'Center'
+    $headText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Group')
+    [void]$headRow.Children.Add($headText)
+    [void]$page.Children.Add($headRow)
     $wrap = New-Object Windows.Controls.WrapPanel
     $tiles = New-Object System.Collections.ArrayList
     try {
@@ -1046,7 +1209,14 @@ function script:Show-GuiHome {
         $h = Get-GuiHealth 'H.Battery'
         if ($h) {
             if ($h.Pct -eq -1) { [void]$tiles.Add((New-GuiHomeTile 'Battery' 'None' $h.Text -1 'Dim')) }
-            elseif ($h.Pct -eq -2) { [void]$tiles.Add((New-GuiHomeTile 'Battery' 'Unknown' $h.Text -1 'Warn')) }
+            elseif ($h.Pct -eq -2) {
+                $bits = $h.Text -split '\|', 2
+                $level = 0
+                if ([int]::TryParse($bits[0], [ref]$level)) {
+                    $r = 'Good'; if ($level -lt 20) { $r = 'Warn' }
+                    [void]$tiles.Add((New-GuiHomeTile 'Battery charge' ('{0}%' -f $level) ('Charge level. ' + $bits[1]) $level $r))
+                } else { [void]$tiles.Add((New-GuiHomeTile 'Battery' 'On' ($bits[-1]) -1 'Dim')) }
+            }
             else { $r = 'Good'; if ($h.Pct -lt 60) { $r = 'Bad' } elseif ($h.Pct -lt 80) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'Battery health' ('{0}%' -f $h.Pct) $h.Text $h.Pct $r)) }
         } else { [void]$tiles.Add((New-GuiHomeTile 'Battery' '...' 'reading' -1 'Dim')) }
 
@@ -1286,7 +1456,10 @@ function script:Build-GuiSidebar {
     $homeBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
     $homeBtn.HorizontalContentAlignment = 'Left'
     $homeBtn.ToolTip = 'Dashboard: PC health, quick start, this session'
-    $homeBtn.Add_Click({ Show-GuiHome })
+    $homeBtn.Add_Click({
+        Show-GuiHome
+        if (-not $script:GuiHealthAt -or ((Get-Date) - [datetime]$script:GuiHealthAt).TotalSeconds -gt 60) { if ($script:GuiSysMap.Contains('H.Net')) { Start-GuiHealth } }
+    })
     $script:GuiNav['__HOME'] = $homeBtn
     [void]$side.Children.Add($homeBtn)
     foreach ($key in $groupKeys) {                                   # the one-click buttons
@@ -1432,7 +1605,7 @@ function script:Update-GuiSysInfoFiles {
         if (Import-GuiSysInfoRows $Job.Json) { $Job.Got1 = $true; Show-GuiSysTiles }
     }
     if (-not $Job.Got3 -and (Test-Path -LiteralPath ($Job.Json + '.3'))) {
-        if (Import-GuiSysInfoRows ($Job.Json + '.3')) { $Job.Got3 = $true; if ($script:GuiHome) { Show-GuiHome } }
+        if (Import-GuiSysInfoRows ($Job.Json + '.3')) { $Job.Got3 = $true; $script:GuiHealthAt = Get-Date; if ($script:GuiHome) { Show-GuiHome } }
     }
     if (-not $Job.Got2 -and (Test-Path -LiteralPath ($Job.Json + '.2'))) {
         if (Import-GuiSysInfoRows ($Job.Json + '.2')) { $Job.Got2 = $true; $script:GuiSysPending = $false; Show-GuiSysTiles }
@@ -2083,6 +2256,9 @@ function script:Show-GuiMenu {
     $script:GuiSysMap      = [ordered]@{}
     $script:GuiSysPending  = $false
     $script:GuiHome        = $false
+    $script:GuiLiveDue     = (Get-Date).AddSeconds(10)
+    $script:GuiHealthAt    = $null
+    $script:GuiPingTask    = $null
     $script:GuiHistory     = New-Object System.Collections.ArrayList
     $script:GuiReloadPending = $false
     $script:GuiOptionIsGroup = $false
