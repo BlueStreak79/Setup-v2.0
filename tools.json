@@ -15,7 +15,7 @@
   "Menus": [
     {
       "Name": "Setup",
-      "Desc": "Winget, apps, settings, activation",
+      "Desc": "apps, settings, activation",
       "Tools": [
         {
           "Id": "WINGET",
