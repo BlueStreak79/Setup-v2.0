@@ -414,8 +414,8 @@ try {
         # ExtraArgs = the details file to write (the second stage goes to the same name + ".2")
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'Reading this PC''s details...' })
         Save-InfoRows (Get-QuickRows) $ExtraArgs
-        Save-InfoRows (Get-HealthRows) ($ExtraArgs + '.3')
         Save-InfoRows (Get-SlowRows) ($ExtraArgs + '.2')
+        Save-InfoRows (Get-HealthRows) ($ExtraArgs + '.3')          # last, and the window never waits for it: it only fills the Home tiles
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'PC details are complete.' })
     }
     elseif ($Key -eq 'SELECTION') {
@@ -656,7 +656,7 @@ function script:Invoke-GuiBootStep {
                 for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if ($script:GuiJobs[$i].Key -eq 'SYSINFO') { $info = $script:GuiJobs[$i] } }
                 $waited = 0
                 if ($info) { $waited = ((Get-Date) - $info.Started).TotalSeconds }
-                if ($info -and $waited -lt 25) { $script:GuiBootDue = (Get-Date).AddMilliseconds(500); return }   # let the details finish first
+                if ($info -and -not $info.Got2 -and $waited -lt 25) { $script:GuiBootDue = (Get-Date).AddMilliseconds(500); return }   # let the details finish first
                 if ((Get-Prop $script:Config 'WarmHelper' $true) -ne $false) { Start-GuiWarmWorker }
                 $script:GuiBootStep = 3
             }
@@ -891,44 +891,38 @@ function script:New-GuiHomeTile {
     # One health tile. Bar = 0..100 fills the thin bar, -1 = no bar. Role = the theme colour: Good / Warn / Bad / Dim.
     param([string]$Title, [string]$Value, [string]$Sub, [int]$Bar, [string]$Role)
     $tile = New-Object Windows.Controls.Border
-    $tile.Width = 214
-    $tile.CornerRadius = New-Object Windows.CornerRadius 14
-    $tile.Padding = New-Object Windows.Thickness 14, 12, 14, 12
-    $tile.Margin = New-Object Windows.Thickness 0, 0, 12, 12
+    $tile.Width = 138
+    $tile.CornerRadius = New-Object Windows.CornerRadius 10
+    $tile.Padding = New-Object Windows.Thickness 10, 7, 10, 8
+    $tile.Margin = New-Object Windows.Thickness 0, 0, 8, 8
     $tile.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
     $tile.ToolTip = ('{0}: {1}  {2}' -f $Title, $Value, $Sub)
     $stack = New-Object Windows.Controls.StackPanel
 
     $t = New-Object Windows.Controls.TextBlock
     $t.Text = $Title.ToUpper()
-    $t.FontSize = 11
+    $t.FontSize = 10
+    $t.TextTrimming = 'CharacterEllipsis'
     $t.FontWeight = [Windows.FontWeights]::SemiBold
     $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
     [void]$stack.Children.Add($t)
 
     $v = New-Object Windows.Controls.TextBlock
     $v.Text = $Value
-    $v.FontSize = 22
+    $v.FontSize = 16
     $v.FontWeight = [Windows.FontWeights]::Bold
-    $v.Margin = New-Object Windows.Thickness 0, 4, 0, 0
+    $v.Margin = New-Object Windows.Thickness 0, 2, 0, 0
     $v.TextTrimming = 'CharacterEllipsis'
     $v.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $Role)
     [void]$stack.Children.Add($v)
-
-    $s = New-Object Windows.Controls.TextBlock
-    $s.Text = $Sub
-    $s.FontSize = 12
-    $s.TextTrimming = 'CharacterEllipsis'
-    $s.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
-    [void]$stack.Children.Add($s)
 
     if ($Bar -ge 0) {
         $p = New-Object Windows.Controls.ProgressBar
         $p.Minimum = 0; $p.Maximum = 100
         $p.Value = [Math]::Min(100, $Bar)
-        $p.Height = 5
+        $p.Height = 4
         $p.BorderThickness = New-Object Windows.Thickness 0
-        $p.Margin = New-Object Windows.Thickness 0, 9, 0, 0
+        $p.Margin = New-Object Windows.Thickness 0, 6, 0, 0
         $p.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, $Role)
         $p.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'CardHover')
         [void]$stack.Children.Add($p)
@@ -973,9 +967,9 @@ function script:Show-GuiHome {
     # ---- banner ----
     try {
         $hero = New-Object Windows.Controls.Border
-        $hero.CornerRadius = New-Object Windows.CornerRadius 18
-        $hero.Padding = New-Object Windows.Thickness 22, 18, 22, 18
-        $hero.Margin = New-Object Windows.Thickness 0, 0, 0, 14
+        $hero.CornerRadius = New-Object Windows.CornerRadius 14
+        $hero.Padding = New-Object Windows.Thickness 18, 12, 18, 12
+        $hero.Margin = New-Object Windows.Thickness 0, 0, 0, 10
         $hero.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Grad')
         $dock = New-Object Windows.Controls.DockPanel
 
@@ -985,7 +979,7 @@ function script:Show-GuiHome {
         [Windows.Controls.DockPanel]::SetDock($right, 'Right')
         $chip = New-Object Windows.Controls.Border
         $chip.CornerRadius = New-Object Windows.CornerRadius 12
-        $chip.Padding = New-Object Windows.Thickness 14, 7, 14, 7
+        $chip.Padding = New-Object Windows.Thickness 11, 5, 11, 5
         $chip.Background = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromArgb(80, 0, 0, 0))
         $chipText = New-Object Windows.Controls.StackPanel
         $osName = 'Windows'
@@ -993,13 +987,13 @@ function script:Show-GuiHome {
         $line1 = New-Object Windows.Controls.TextBlock
         $line1.Text = $osName
         $line1.FontWeight = [Windows.FontWeights]::Bold
-        $line1.FontSize = 14
+        $line1.FontSize = 13
         $line1.Foreground = $white
         [void]$chipText.Children.Add($line1)
         if ($map.Contains('Version')) {
             $line2 = New-Object Windows.Controls.TextBlock
             $line2.Text = [string]$map['Version']
-            $line2.FontSize = 12
+            $line2.FontSize = 11
             $line2.Foreground = $white
             $line2.Opacity = 0.85
             [void]$chipText.Children.Add($line2)
@@ -1013,7 +1007,7 @@ function script:Show-GuiHome {
         if ($map.Contains('Model')) { $model = [string]$map['Model'] }
         $big = New-Object Windows.Controls.TextBlock
         $big.Text = $model
-        $big.FontSize = 26
+        $big.FontSize = 21
         $big.FontWeight = [Windows.FontWeights]::Bold
         $big.TextTrimming = 'CharacterEllipsis'
         $big.Foreground = $white
@@ -1025,11 +1019,11 @@ function script:Show-GuiHome {
         if ($map.Contains('Memory')) { [void]$parts.Add(([string]$map['Memory']) -replace '\s{2,}.*$', '') }
         $sub = New-Object Windows.Controls.TextBlock
         if ($parts.Count -gt 0) { $sub.Text = ($parts.ToArray() -join '   |   ') } else { $sub.Text = 'Reading this PC''s details...' }
-        $sub.FontSize = 13
+        $sub.FontSize = 12
         $sub.TextTrimming = 'CharacterEllipsis'
         $sub.Foreground = $white
         $sub.Opacity = 0.9
-        $sub.Margin = New-Object Windows.Thickness 0, 4, 0, 0
+        $sub.Margin = New-Object Windows.Thickness 0, 2, 0, 0
         [void]$left.Children.Add($sub)
         [void]$dock.Children.Add($left)
         $hero.Child = $dock
@@ -1146,8 +1140,8 @@ function script:Show-GuiHome {
             } else { $b.Style = $w.FindResource('NavBtn') }
             $first = $false
             $b.Content = [string]$script:Catalog[$key].Name
-            $b.Padding = New-Object Windows.Thickness 18, 10, 18, 10
-            $b.Margin = New-Object Windows.Thickness 0, 0, 10, 10
+            $b.Padding = New-Object Windows.Thickness 14, 6, 14, 6
+            $b.Margin = New-Object Windows.Thickness 0, 0, 8, 8
             $b.Tag = $key
             $b.Add_Click({ param($sender, $e) Open-GuiFromHome ([string]$sender.Tag) })
             [void]$quick.Children.Add($b)
@@ -1155,16 +1149,16 @@ function script:Show-GuiHome {
         $copySerial = New-Object Windows.Controls.Button
         $copySerial.Style = $w.FindResource('NavBtn')
         $copySerial.Content = 'Copy serial'
-        $copySerial.Padding = New-Object Windows.Thickness 18, 10, 18, 10
-        $copySerial.Margin = New-Object Windows.Thickness 0, 0, 10, 10
+        $copySerial.Padding = New-Object Windows.Thickness 14, 6, 14, 6
+        $copySerial.Margin = New-Object Windows.Thickness 0, 0, 8, 8
         $copySerial.IsEnabled = [bool]($script:GuiSerial -and $script:GuiSerial -ne 'N/A')
         $copySerial.Add_Click({ param($sender, $e) if (Set-GuiClipboard $script:GuiSerial) { Show-GuiCopied $sender 'Copy serial' } })
         [void]$quick.Children.Add($copySerial)
         $copyAll = New-Object Windows.Controls.Button
         $copyAll.Style = $w.FindResource('NavBtn')
         $copyAll.Content = 'Copy all details'
-        $copyAll.Padding = New-Object Windows.Thickness 18, 10, 18, 10
-        $copyAll.Margin = New-Object Windows.Thickness 0, 0, 10, 10
+        $copyAll.Padding = New-Object Windows.Thickness 14, 6, 14, 6
+        $copyAll.Margin = New-Object Windows.Thickness 0, 0, 8, 8
         $copyAll.IsEnabled = [bool]($script:GuiSysMap.Count -gt 0)
         $copyAll.Add_Click({ param($sender, $e) if (Set-GuiClipboard $script:GuiAllText) { Show-GuiCopied $sender 'Copy all details' } })
         [void]$quick.Children.Add($copyAll)
