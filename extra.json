@@ -36,14 +36,15 @@
           "Sha256": "80404605f8b7ed83576f8ad85c7f00cacf05509b1823c76781d412036259d43c"
         },
         {
-          "Id": "CUSTOM3",
-          "Name": "Custom tool 3",
-          "Desc": "",
-          "Type": "ps1",
-          "Url": "",
-          "OneClick": false,
-          "Step": 2,
-          "Enabled": false
+          "Id": "TSForge",
+          "Name": "Windows 10 ESU",
+          "Desc": "Tool For Windows 10 ESU",
+          "Type": "cmd",
+          "Url": "https://raw.githubusercontent.com/BlueStreak79/Setup-v2.0/refs/heads/main/TSforge_Activation.cmd",
+          "OneClick": true,
+          "Windows": "10",
+          "Step": 1,
+          "Enabled": true
         },
         {
           "Id": "CUSTOM4",
