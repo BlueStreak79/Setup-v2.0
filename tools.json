@@ -25,8 +25,6 @@
           "Type": "ps1",
           "Url": "{Scripts}/Winget.ps1",
           "Sha256": "e0648e4bbd23ee6d98a8f555252ef292f4744a05e36caac6406e9fcaf53d7fef",
-          "OneClick": false,
-          "Step": 1,
           "Args": "-NoElevate"
         },
         {
@@ -260,7 +258,7 @@
           "visible": true,
           "OneClick": true,
           "OneClickArgs": "-RunDefaults -Silent",
-          "Step": 2
+          "Step": 1
         },
         {
           "Id": "WINUTIL",
