@@ -255,6 +255,33 @@ function Format-Gb {
     if ($gb -ge 100) { return ('{0:N0} GB' -f $gb) }
     return ('{0:N1} GB' -f $gb)
 }
+function Get-BatteryType {
+    # "Lithium-ion", "Lithium polymer" ... or an empty text when the battery does not say.
+    param($Battery)
+    $text = ''
+    try {
+        $d = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryStaticData -ErrorAction Stop | Select-Object -First 1
+        if ($d -and $d.Chemistry) {
+            $raw = $d.Chemistry
+            if ($raw -is [array]) { $raw = [Text.Encoding]::ASCII.GetString([byte[]]$raw) }
+            $text = ([string]$raw).Trim([char]0, ' ').ToUpper()
+        }
+    } catch { }
+    switch -Regex ($text) {
+        '^(LION|LI-ION|LI ION)$' { return 'Lithium-ion' }
+        '^(LIP|LIPO|LIPOLY|LI-POLY|LI-P)$' { return 'Lithium polymer' }
+        '^NIMH$' { return 'Nickel-metal hydride' }
+        '^NICD$' { return 'Nickel-cadmium' }
+        '^PBAC$' { return 'Lead acid' }
+    }
+    if ($text) { return $text }
+    try {
+        $names = @{ 3 = 'Lead acid'; 4 = 'Nickel-cadmium'; 5 = 'Nickel-metal hydride'; 6 = 'Lithium-ion'; 7 = 'Zinc air'; 8 = 'Lithium polymer' }
+        $code = [int]$Battery.Chemistry
+        if ($names.ContainsKey($code)) { return $names[$code] }
+    } catch { }
+    return ''
+}
 function Get-BatteryCapacity {
     # Full-charge and design capacity in mWh. Tries four sources, because different PCs answer different ones.
     $full = 0.0; $design = 0.0; $how = ''
@@ -334,16 +361,35 @@ function Get-HealthRows {
     } catch { }
     try {
         $bat = @(Get-CimSafe Win32_Battery)
-        if ($bat.Count -eq 0) { $rows.Add((New-InfoRow 'H.Battery' '-1|No battery (desktop PC)')) }
+        if ($bat.Count -eq 0) { $rows.Add((New-InfoRow 'H.Battery' '-1||No battery (desktop PC)')) }
         else {
             $charge = 'n/a'
             if ($bat[0].EstimatedChargeRemaining -ne $null) { $charge = [string][int]$bat[0].EstimatedChargeRemaining }
+            $type = Get-BatteryType $bat[0]
             $cap = Get-BatteryCapacity
             if ($cap -and $cap.Design -gt 0 -and $cap.Full -gt 0) {
                 $health = [int][math]::Round(100 * $cap.Full / $cap.Design)
                 if ($health -gt 100) { $health = 100 }
-                $rows.Add((New-InfoRow 'H.Battery' ('{0}|Holds {1:N0} of {2:N0} mWh when new  (charge {3}%, read via {4})' -f $health, $cap.Full, $cap.Design, $charge, $cap.How)))
-            } else { $rows.Add((New-InfoRow 'H.Battery' ('-2|{0}|This battery does not report its capacity to Windows' -f $charge))) }
+                $rows.Add((New-InfoRow 'H.Battery' ('{0}|{1}|Holds {2:N0} of {3:N0} mWh when new  (charge {4}%, read via {5})' -f $health, $type, $cap.Full, $cap.Design, $charge, $cap.How)))
+            } else { $rows.Add((New-InfoRow 'H.Battery' ('-2|{0}|This battery does not report its capacity to Windows' -f $type))) }
+        }
+    } catch { }
+    try {
+        $mods = @(Get-CimSafe Win32_PhysicalMemory)
+        if ($mods.Count -gt 0) {
+            $codes = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
+            $kind = ''
+            $code = [int]$mods[0].SMBIOSMemoryType
+            if ($codes.ContainsKey($code)) { $kind = $codes[$code] }
+            $speed = [int]$mods[0].ConfiguredClockSpeed
+            if ($speed -le 0) { $speed = [int]$mods[0].Speed }
+            $label = $kind
+            if ($speed -gt 0) { $label = (($kind + ' ' + $speed + ' MHz').Trim()) }
+            if (-not $label) { $label = 'Installed memory' }
+            $slots = ('{0} modules' -f $mods.Count)
+            $array = Get-CimSafe Win32_PhysicalMemoryArray | Select-Object -First 1
+            if ($array -and [int]$array.MemoryDevices -gt 0) { $slots = ('{0} of {1} slots' -f $mods.Count, [int]$array.MemoryDevices) }
+            $rows.Add((New-InfoRow 'H.RamInfo' ('{0}|{1}|{2}' -f $mods.Count, $label, $slots)))
         }
     } catch { }
     try {
@@ -724,7 +770,7 @@ function script:Update-GuiActivity {
         if (-not $script:GuiWarm) { Start-GuiWarmWorker }
     }
     if ($script:GuiHome -and $script:GuiLiveDue -and (Get-Date) -ge $script:GuiLiveDue) {
-        try { Update-GuiHomeLive } catch { $script:GuiLiveDue = (Get-Date).AddSeconds(30); Write-Log ('Home live refresh: ' + $_.Exception.Message) 'WARN' }
+        try { Update-GuiHomeLive } catch { $script:GuiLiveDue = (Get-Date).AddSeconds(5); Write-Log ('Home live refresh: ' + $_.Exception.Message) 'WARN' }
     }
     if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
     $batch = New-Object System.Collections.ArrayList
@@ -875,6 +921,7 @@ function script:Show-GuiPage {
     param([string]$MenuKey = '')
     if ($MenuKey -eq '__HOME') { Show-GuiHome; return }
     $script:GuiHome = $false
+    Stop-GuiMonitor
     $w = $script:GuiWindow
     $page = $w.FindName('Page')
     $page.Children.Clear()
@@ -918,6 +965,65 @@ function script:Show-GuiPage {
 # ============================================================================
 # 3a. THE HOME PAGE  (a dashboard: PC banner, live health tiles, quick start, what needs attention, this session)
 # ============================================================================
+$script:GuiMonitorCode = @'
+param([string]$OutFile, [int]$ParentPid = 0)
+# Live counters for the Home page: CPU, speed, disk activity, network, process count - one line each, once a second.
+$ErrorActionPreference = 'SilentlyContinue'
+function New-Counter {
+    param([string]$Category, [string]$Name, [string]$Instance)
+    try {
+        $c = New-Object Diagnostics.PerformanceCounter($Category, $Name, $Instance, $true)
+        [void]$c.NextValue()
+        return $c
+    } catch { return $null }
+}
+$script:nets = New-Object System.Collections.ArrayList
+function Reset-Nets {
+    $script:nets = New-Object System.Collections.ArrayList
+    try {
+        $cat = New-Object Diagnostics.PerformanceCounterCategory('Network Interface')
+        foreach ($n in $cat.GetInstanceNames()) {
+            $c = New-Counter 'Network Interface' 'Bytes Total/sec' $n
+            if ($c) { [void]$script:nets.Add($c) }
+        }
+    } catch { }
+}
+$cpu  = New-Counter 'Processor' '% Processor Time' '_Total'
+$perf = New-Counter 'Processor Information' '% Processor Performance' '_Total'
+$disk = New-Counter 'PhysicalDisk' '% Disk Time' '_Total'
+$baseMhz = 0
+try { $baseMhz = [double]((Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1).MaxClockSpeed) } catch { }
+$loop = 0
+$procs = 0
+while ($true) {
+    if ($ParentPid -gt 0 -and ($loop % 5) -eq 0) {
+        if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }      # the window is gone: stop
+    }
+    if (($loop % 60) -eq 0) { Reset-Nets }
+    $out = New-Object System.Collections.ArrayList
+    $cpuValue = -1
+    if ($cpu) { $cpuValue = [int][math]::Round($cpu.NextValue()) }
+    else { try { $cpuValue = [int](Get-CimInstance -ClassName Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average } catch { } }
+    if ($cpuValue -ge 0) { [void]$out.Add('cpu=' + [math]::Min(100, $cpuValue)) }
+    if ($perf -and $baseMhz -gt 0) { [void]$out.Add('mhz=' + [int]($baseMhz * $perf.NextValue() / 100)) }
+    if ($disk) { [void]$out.Add('disk=' + [int][math]::Min(100, [math]::Round($disk.NextValue()))) }
+    if ($script:nets.Count -gt 0) {
+        $sum = 0.0
+        foreach ($c in $script:nets) { $sum += $c.NextValue() }
+        [void]$out.Add('net=' + [int64]$sum)
+    }
+    if (($loop % 5) -eq 0) { $procs = [Diagnostics.Process]::GetProcesses().Length }
+    if ($procs -gt 0) { [void]$out.Add('procs=' + $procs) }
+    try {
+        $tmp = $OutFile + '.tmp'
+        [IO.File]::WriteAllLines($tmp, [string[]]$out.ToArray())
+        Move-Item -LiteralPath $tmp -Destination $OutFile -Force
+    } catch { }
+    $loop++
+    Start-Sleep -Milliseconds 1000
+}
+'@
+
 function script:Get-GuiHealth {
     # One health row ("number|text") written by the helper. Returns @{ Pct; Text }, or $null while it is not known yet.
     param([string]$Label)
@@ -1008,28 +1114,218 @@ function script:Start-GuiHealth {
 }
 
 function script:Get-GuiHomeSignature {
-    # What the tiles currently SHOW (not every number behind them), so the page is only redrawn when a tile would look different.
-    $parts = New-Object System.Collections.ArrayList
-    foreach ($label in 'H.Disk', 'H.RAM') { $h = Get-GuiHealth $label; if ($h) { [void]$parts.Add([string]$h.Pct) } else { [void]$parts.Add('-') } }
+    # What the attention list depends on (internet up/down, system drive nearly full). When it changes, the page is redrawn;
+    # everything else on the Home page is updated in place.
+    $net = '-'
     $h = Get-GuiHealth 'H.Net'
-    if ($h) { [void]$parts.Add(([string]($h.Pct -lt 0)) + ([string]($h.Pct -gt 150))) } else { [void]$parts.Add('-') }
-    if ($script:GuiSysMap.Contains('H.Battery') -and ([string]$script:GuiSysMap['H.Battery']).StartsWith('-2|')) { [void]$parts.Add([string]$script:GuiSysMap['H.Battery']) }
-    return ($parts.ToArray() -join ',')
+    if ($h) { $net = [string]($h.Pct -lt 0) }
+    $full = '-'
+    $h = Get-GuiHealth 'H.Disk'
+    if ($h) { $full = [string]($h.Pct -ge 90) }
+    return ($net + ',' + $full)
+}
+
+function script:New-GuiLiveTile {
+    # A Task-Manager style tile: title, big live value, one line of detail and (optionally) a 60-second graph.
+    # It is updated IN PLACE every second by Update-GuiHomeLive - nothing is rebuilt.
+    param([string]$Id, [string]$Title, [bool]$Graph)
+    $gw = 176; $gh = 30
+    $tile = New-Object Windows.Controls.Border
+    $tile.Width = 196
+    $tile.CornerRadius = New-Object Windows.CornerRadius 10
+    $tile.Padding = New-Object Windows.Thickness 10, 7, 10, 8
+    $tile.Margin = New-Object Windows.Thickness 0, 0, 8, 8
+    $tile.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $stack = New-Object Windows.Controls.StackPanel
+
+    $t = New-Object Windows.Controls.TextBlock
+    $t.Text = $Title.ToUpper()
+    $t.ToolTip = $Title
+    $t.FontSize = 10
+    $t.FontWeight = [Windows.FontWeights]::SemiBold
+    $t.TextTrimming = 'CharacterEllipsis'
+    $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($t)
+
+    $v = New-Object Windows.Controls.TextBlock
+    $v.Text = '...'
+    $v.FontSize = 22
+    $v.FontWeight = [Windows.FontWeights]::Bold
+    $v.Margin = New-Object Windows.Thickness 0, 1, 0, 0
+    $v.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$stack.Children.Add($v)
+
+    $s = New-Object Windows.Controls.TextBlock
+    $s.Text = ' '
+    $s.FontSize = 11
+    $s.TextTrimming = 'CharacterEllipsis'
+    $s.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($s)
+
+    $entry = @{ Value = $v; Sub = $s; Line = $null; Fill = $null; Bar = $null; Role = 'Text'; W = $gw; H = $gh }
+    if ($Graph) {
+        $canvas = New-Object Windows.Controls.Canvas
+        $canvas.Width = $gw; $canvas.Height = $gh
+        $canvas.ClipToBounds = $true
+        $canvas.Margin = New-Object Windows.Thickness 0, 6, 0, 0
+        $fill = New-Object Windows.Shapes.Polygon
+        $fill.Opacity = 0.2
+        $fill.SetResourceReference([Windows.Shapes.Shape]::FillProperty, 'Accent')
+        $line = New-Object Windows.Shapes.Polyline
+        $line.StrokeThickness = 1.5
+        $line.StrokeLineJoin = 'Round'
+        $line.SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Accent')
+        [void]$canvas.Children.Add($fill)
+        [void]$canvas.Children.Add($line)
+        [void]$stack.Children.Add($canvas)
+        $entry.Line = $line; $entry.Fill = $fill
+    } else {
+        $bar = New-Object Windows.Controls.ProgressBar
+        $bar.Minimum = 0; $bar.Maximum = 100; $bar.Value = 0
+        $bar.Height = 6
+        $bar.BorderThickness = New-Object Windows.Thickness 0
+        $bar.Margin = New-Object Windows.Thickness 0, 12, 0, 0
+        $bar.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Accent')
+        $bar.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'CardHover')
+        [void]$stack.Children.Add($bar)
+        $entry.Bar = $bar
+    }
+    $tile.Child = $stack
+    $script:GuiLive[$Id] = $entry
+
+    # a redraw never flashes empty: put back the last values and the graph
+    $last = $script:GuiLiveLast[$Id]
+    if ($last) { Set-GuiLive $Id $last.Value $last.Sub $last.Role $last.Bar }
+    if ($Graph -and $script:GuiHist[$Id]) { Update-GuiLiveGraph $Id }
+    return $tile
+}
+
+function script:Set-GuiLive {
+    param([string]$Id, [string]$Value, [string]$Sub, [string]$Role = 'Text', [int]$Bar = -1)
+    $e = $script:GuiLive[$Id]
+    if (-not $e) { return }
+    if ($e.Value.Text -ne $Value) { $e.Value.Text = $Value }
+    if ($e.Sub.Text -ne $Sub) { $e.Sub.Text = $Sub; $e.Sub.ToolTip = $Sub }
+    if ($e.Role -ne $Role) { $e.Value.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $Role); $e.Role = $Role }
+    if ($e.Bar -and $Bar -ge 0) {
+        $e.Bar.Value = [Math]::Min(100, $Bar)
+        $barRole = $Role
+        if ($Role -eq 'Text') { $barRole = 'Accent' }
+        $e.Bar.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, $barRole)
+    }
+    $script:GuiLiveLast[$Id] = @{ Value = $Value; Sub = $Sub; Role = $Role; Bar = $Bar }
+}
+
+function script:Update-GuiLiveGraph {
+    param([string]$Id)
+    $e = $script:GuiLive[$Id]
+    $list = $script:GuiHist[$Id]
+    if (-not $e -or -not $e.Line -or -not $list -or $list.Count -lt 2) { return }
+    $max = [double]$script:GuiHistMax[$Id]
+    if ($max -le 0) { $max = 100 }
+    $count = $list.Count
+    $step = $e.W / 59.0
+    $points = New-Object Windows.Media.PointCollection
+    $area = New-Object Windows.Media.PointCollection
+    $area.Add((New-Object Windows.Point ($e.W - ($count - 1) * $step), $e.H))
+    for ($i = 0; $i -lt $count; $i++) {
+        $x = $e.W - ($count - 1 - $i) * $step
+        $y = $e.H - 1 - ([Math]::Min([double]$list[$i], $max) / $max) * ($e.H - 3)
+        $p = New-Object Windows.Point $x, $y
+        $points.Add($p)
+        $area.Add($p)
+    }
+    $area.Add((New-Object Windows.Point $e.W, $e.H))
+    $e.Line.Points = $points
+    $e.Fill.Points = $area
+}
+
+function script:Add-GuiLivePoint {
+    # Max = the value that reaches the top of the graph; 0 = scale by itself (never below 1).
+    param([string]$Id, [double]$Number, [double]$Max = 100)
+    $list = $script:GuiHist[$Id]
+    if (-not $list) { $list = New-Object System.Collections.ArrayList; $script:GuiHist[$Id] = $list }
+    [void]$list.Add($Number)
+    if ($list.Count -gt 60) { $list.RemoveAt(0) }
+    if ($Max -le 0) {
+        $Max = 1
+        for ($i = 0; $i -lt $list.Count; $i++) { if ([double]$list[$i] -gt $Max) { $Max = [double]$list[$i] } }
+    }
+    $script:GuiHistMax[$Id] = $Max
+    Update-GuiLiveGraph $Id
+}
+
+function script:Test-GuiMonitorAlive {
+    try { return [bool]($script:GuiMon -and -not $script:GuiMon.HasExited) } catch { return $false }
+}
+
+function script:Stop-GuiMonitor {
+    if ($script:GuiMon) { try { if (-not $script:GuiMon.HasExited) { $script:GuiMon.Kill() } } catch { } }
+    $script:GuiMon = $null
+}
+
+function script:Start-GuiMonitor {
+    # The counters behind CPU, disk activity and network speed live in a small helper (PowerShell takes about a second to start
+    # and the counters a little longer), so the window itself never waits for them. It runs only while the Home page is open.
+    if (Test-GuiMonitorAlive) { return }
+    if ($script:GuiMonTried -and ((Get-Date) - $script:GuiMonTried).TotalSeconds -lt 20) { return }
+    $script:GuiMonTried = Get-Date
+    try {
+        $codeFile = Join-Path $script:WorkDir 'monitor.ps1'
+        [IO.File]::WriteAllText($codeFile, $script:GuiMonitorCode, (New-Object Text.UTF8Encoding($false)))
+        $script:GuiMonFile = Join-Path $script:WorkDir 'monitor.txt'
+        Remove-Item -LiteralPath $script:GuiMonFile -Force -ErrorAction SilentlyContinue
+        $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = $psExe
+        $info.Arguments = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -OutFile "{1}" -ParentPid {2}' -f $codeFile, $script:GuiMonFile, $PID)
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+        $script:GuiMon = [System.Diagnostics.Process]::Start($info)
+        try { $script:GuiMon.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
+    } catch { Write-Log ('Live monitor: ' + $_.Exception.Message) 'WARN' }
+}
+
+function script:Read-GuiMonitor {
+    $result = @{}
+    try {
+        $file = $script:GuiMonFile
+        if (-not $file -or -not (Test-Path -LiteralPath $file)) { return $result }
+        if (((Get-Date) - [IO.File]::GetLastWriteTime($file)).TotalSeconds -gt 6) { return $result }      # stale: the helper is gone
+        $lines = [IO.File]::ReadAllLines($file)
+        for ($i = 0; $i -lt $lines.Length; $i++) {
+            $cut = $lines[$i].IndexOf('=')
+            if ($cut -gt 0) { $result[$lines[$i].Substring(0, $cut)] = $lines[$i].Substring($cut + 1) }
+        }
+    } catch { }
+    return $result
 }
 
 function script:Update-GuiHomeLive {
-    # Every 10 seconds while the Home page is open: the cheap, quick-changing tiles (drive, memory, internet, battery charge)
-    # are read inside the window in a few milliseconds - no helper, no WMI. The page is redrawn only if a tile would look different.
-    $script:GuiLiveDue = (Get-Date).AddSeconds(10)
+    # Once a second while the Home page is open: update the live tiles in place. Nothing here waits: memory, battery and drive space
+    # are single quick calls; CPU, disk activity and network speed come from the helper's file; the internet check is an async ping.
+    $script:GuiLiveDue = (Get-Date).AddSeconds(1)
     if ([string]$script:GuiWindow.WindowState -eq 'Minimized') { return }
-    $before = Get-GuiHomeSignature
-    try {
-        $di = New-Object IO.DriveInfo ([string]$env:SystemDrive)
-        if ($di.IsReady -and $di.TotalSize -gt 0) {
-            $pct = [int][math]::Round(100 * ([double]$di.TotalSize - [double]$di.AvailableFreeSpace) / [double]$di.TotalSize)
-            $script:GuiSysMap['H.Disk'] = ('{0}|{1} free of {2} ({3})' -f $pct, (Format-GuiGb $di.AvailableFreeSpace), (Format-GuiGb $di.TotalSize), [string]$env:SystemDrive)
-        }
-    } catch { }
+    $script:GuiLiveTick++
+    $tick = $script:GuiLiveTick
+    if ($script:GuiBootStep -ge 3 -and -not (Test-GuiMonitorAlive)) { Start-GuiMonitor }
+    $m = Read-GuiMonitor
+
+    # CPU
+    if ($m.ContainsKey('cpu')) {
+        $cpu = [int]$m['cpu']
+        $bits = New-Object System.Collections.ArrayList
+        if ($m.ContainsKey('mhz') -and [int]$m['mhz'] -gt 0) { [void]$bits.Add(('{0:N2} GHz' -f ([double]$m['mhz'] / 1000))) }
+        if ($script:GuiCpuCores) { [void]$bits.Add([string]$script:GuiCpuCores) }
+        if ($m.ContainsKey('procs')) { [void]$bits.Add(('{0} processes' -f $m['procs'])) }
+        $role = 'Text'; if ($cpu -ge 95) { $role = 'Bad' } elseif ($cpu -ge 85) { $role = 'Warn' }
+        Set-GuiLive 'cpu' ('{0}%' -f $cpu) ($bits.ToArray() -join '  |  ') $role
+        Add-GuiLivePoint 'cpu' $cpu 100
+    } else { Set-GuiLive 'cpu' '--' 'Reading the processor counters...' 'Dim' }
+
+    # Memory
     try {
         if (-not $script:GuiMemInfo) {
             Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
@@ -1038,10 +1334,38 @@ function script:Update-GuiHomeLive {
         $total = [double]$script:GuiMemInfo.TotalPhysicalMemory
         $free = [double]$script:GuiMemInfo.AvailablePhysicalMemory
         if ($total -gt 0) {
-            $script:GuiSysMap['H.RAM'] = ('{0}|{1} used of {2}' -f [int][math]::Round(100 * ($total - $free) / $total), (Format-GuiGb ($total - $free)), (Format-GuiGb $total))
+            $pct = [int][math]::Round(100 * ($total - $free) / $total)
+            $sub = ('{0} of {1} used' -f (Format-GuiGb ($total - $free)), (Format-GuiGb $total))
+            if ($script:GuiRamSlots) { $sub += ('  |  ' + $script:GuiRamSlots) }
+            $role = 'Text'; if ($pct -ge 95) { $role = 'Bad' } elseif ($pct -ge 85) { $role = 'Warn' }
+            Set-GuiLive 'ram' ('{0}%' -f $pct) $sub $role
+            Add-GuiLivePoint 'ram' $pct 100
         }
     } catch { }
-    try {                                                              # internet: collect the last ping, then send the next (never waits)
+
+    # Drive: space every 5 seconds, activity from the helper
+    try {
+        if ($tick % 5 -eq 1 -or -not $script:GuiDiskSub) {
+            $di = New-Object IO.DriveInfo ([string]$env:SystemDrive)
+            if ($di.IsReady -and $di.TotalSize -gt 0) {
+                $used = [int][math]::Round(100 * ([double]$di.TotalSize - [double]$di.AvailableFreeSpace) / [double]$di.TotalSize)
+                $script:GuiDiskUsed = $used
+                $script:GuiDiskSub = ('{0}% full  |  {1} free of {2}' -f $used, (Format-GuiGb $di.AvailableFreeSpace), (Format-GuiGb $di.TotalSize))
+                $script:GuiSysMap['H.Disk'] = ('{0}|{1} free of {2} ({3})' -f $used, (Format-GuiGb $di.AvailableFreeSpace), (Format-GuiGb $di.TotalSize), [string]$env:SystemDrive)
+            }
+        }
+        if ($script:GuiDiskSub) {
+            $role = 'Text'; if ($script:GuiDiskUsed -ge 95) { $role = 'Bad' } elseif ($script:GuiDiskUsed -ge 90) { $role = 'Warn' }
+            if ($m.ContainsKey('disk')) {
+                $act = [int]$m['disk']
+                Set-GuiLive 'disk' ('{0}%' -f $act) ('active  |  ' + $script:GuiDiskSub) $role
+                Add-GuiLivePoint 'disk' $act 100
+            } else { Set-GuiLive 'disk' ('{0}%' -f $script:GuiDiskUsed) $script:GuiDiskSub $role }
+        }
+    } catch { }
+
+    # Internet check every 10 seconds (asynchronous: nothing waits), speed from the helper
+    try {
         if ($script:GuiPingTask) {
             if ($script:GuiPingTask.IsCompleted) {
                 $row = '-1|No reply from the internet'
@@ -1050,20 +1374,55 @@ function script:Update-GuiHomeLive {
                 $script:GuiSysMap['H.Net'] = $row
             } elseif (((Get-Date) - $script:GuiPingStarted).TotalSeconds -gt 8) { $script:GuiPingTask = $null }
         }
-        if (-not $script:GuiPingTask -and $script:GuiSysMap.Contains('H.Net')) {
+        if (-not $script:GuiPingTask -and ($tick % 10 -eq 2)) {
             if (-not $script:GuiPing) { $script:GuiPing = New-Object Net.NetworkInformation.Ping }
             $script:GuiPingTask = $script:GuiPing.SendPingAsync('1.1.1.1', 1500)
             $script:GuiPingStarted = Get-Date
         }
     } catch { $script:GuiPingTask = $null }
-    try {                                                              # a battery that hides its health: keep its charge level fresh
-        if ($script:GuiSysMap.Contains('H.Battery') -and ([string]$script:GuiSysMap['H.Battery']).StartsWith('-2|')) {
-            Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
-            $level = [int][math]::Round(100 * [Windows.Forms.SystemInformation]::PowerStatus.BatteryLifePercent)
-            if ($level -ge 0 -and $level -le 100) { $script:GuiSysMap['H.Battery'] = ('-2|{0}|This battery does not report its capacity to Windows' -f $level) }
+    try {
+        $netState = 'Checking the internet...'; $netRole = 'Text'
+        $hn = Get-GuiHealth 'H.Net'
+        if ($hn) { if ($hn.Pct -lt 0) { $netState = 'Offline'; $netRole = 'Bad' } else { $netState = ('Online  |  {0} ms' -f $hn.Pct) } }
+        if ($m.ContainsKey('net')) {
+            $mbps = [double]$m['net'] * 8 / 1000000
+            if ($mbps -ge 1) { $speed = ('{0:N1} Mbps' -f $mbps) } else { $speed = ('{0:N0} Kbps' -f ($mbps * 1000)) }
+            Set-GuiLive 'net' $speed $netState $netRole
+            Add-GuiLivePoint 'net' $mbps 0
+        } else { Set-GuiLive 'net' '--' $netState $netRole }
+    } catch { }
+
+    # Battery (one quick call; the health and type come from the slower check)
+    try {
+        if (-not $script:GuiFormsLoaded) { Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop; $script:GuiFormsLoaded = $true }
+        $power = [Windows.Forms.SystemInformation]::PowerStatus
+        $status = [int]$power.BatteryChargeStatus
+        $hb = Get-GuiHealth 'H.Battery'
+        $noBattery = (($status -ne 255) -and (($status -band 128) -ne 0))
+        if ($status -eq 255 -and $hb -and $hb.Pct -eq -1) { $noBattery = $true }          # 255 = "unknown": the slower check decides
+        if ($noBattery) { Set-GuiLive 'bat' 'None' 'Desktop PC - no battery' 'Dim' }
+        else {
+            $level = [int][math]::Round(100 * [double]$power.BatteryLifePercent)
+            if ($level -lt 0) { $level = 0 } elseif ($level -gt 100) { $level = 100 }
+            $online = ([string]$power.PowerLineStatus -eq 'Online')
+            $state = 'On battery'
+            if ($online) { if (($status -band 8) -ne 0) { $state = 'Charging' } else { $state = 'Plugged in' } }
+            elseif ([int]$power.BatteryLifeRemaining -gt 0) {
+                $secs = [int]$power.BatteryLifeRemaining
+                $state = ('On battery  ~{0}h {1:00}m' -f [int][math]::Floor($secs / 3600), [int][math]::Floor(($secs % 3600) / 60))
+            }
+            $healthText = ''
+            if ($hb) { if ($hb.Pct -ge 0) { $healthText = ('  |  Health {0}%' -f $hb.Pct) } elseif ($hb.Pct -eq -2) { $healthText = '  |  Health n/a' } }
+            $role = 'Text'
+            if ($online) { $role = 'Good' } elseif ($level -lt 15) { $role = 'Bad' } elseif ($level -lt 30) { $role = 'Warn' }
+            Set-GuiLive 'bat' ('{0}%' -f $level) ($state + $healthText) $role $level
         }
     } catch { }
-    if ((Get-GuiHomeSignature) -ne $before) { Show-GuiHome }
+
+    # a change the attention list depends on: redraw the page once
+    $signature = Get-GuiHomeSignature
+    if ($null -eq $script:GuiHomeSig) { $script:GuiHomeSig = $signature }
+    elseif ($signature -ne $script:GuiHomeSig) { $script:GuiHomeSig = $signature; Show-GuiHome }
 }
 
 function script:Open-GuiFromHome {
@@ -1165,14 +1524,49 @@ function script:Show-GuiHome {
         [void]$page.Children.Add($hero)
     } catch { Write-Log ('Home banner: ' + $_.Exception.Message) 'WARN' }
 
-    # ---- health tiles (each is built on its own, so one problem never blanks the page) ----
+    # ---- LIVE: Task-Manager style tiles, updated in place every second ----
+    Add-GuiHomeHeading $page 'LIVE'
+    $script:GuiLive = @{}
+    $script:GuiCpuCores = ''
+    $script:GuiRamSlots = ''
+    $liveWrap = New-Object Windows.Controls.WrapPanel
+    try {
+        $cpuTitle = 'CPU'
+        if ($map.Contains('Processor')) {
+            $pt = [string]$map['Processor']
+            $short = ((($pt -replace '\s{2,}.*$', '') -replace '\((R|TM)\)', '') -replace '\bCPU\b', '') -replace '@.*$', ''
+            $cpuTitle = ('CPU  ' + (($short -replace '\s+', ' ').Trim()))
+            if ($pt -match '\((\d+) cores / (\d+) threads\)') { $script:GuiCpuCores = ('{0}C/{1}T' -f $Matches[1], $Matches[2]) }
+        }
+        $ramTitle = 'MEMORY'
+        $ri = Get-GuiHealth 'H.RamInfo'
+        if ($ri) {
+            $ramBits = $ri.Text -split '\|'
+            if ($ramBits.Count -ge 1 -and $ramBits[0]) { $ramTitle = ('MEMORY  ' + $ramBits[0]) }
+            if ($ramBits.Count -ge 2) { $script:GuiRamSlots = $ramBits[1] }
+        }
+        $batTitle = 'BATTERY'
+        $hb = Get-GuiHealth 'H.Battery'
+        if ($hb) {
+            $batBits = $hb.Text -split '\|', 2
+            if ($batBits[0]) { $batTitle = ('BATTERY  ' + $batBits[0]) }
+        }
+        [void]$liveWrap.Children.Add((New-GuiLiveTile 'cpu' $cpuTitle $true))
+        [void]$liveWrap.Children.Add((New-GuiLiveTile 'ram' $ramTitle $true))
+        [void]$liveWrap.Children.Add((New-GuiLiveTile 'disk' ('DISK  ' + [string]$env:SystemDrive) $true))
+        [void]$liveWrap.Children.Add((New-GuiLiveTile 'net' 'NETWORK' $true))
+        [void]$liveWrap.Children.Add((New-GuiLiveTile 'bat' $batTitle $false))
+    } catch { Write-Log ('Home live tiles: ' + $_.Exception.Message) 'WARN' }
+    [void]$page.Children.Add($liveWrap)
+
+    # ---- CHECKS: slower facts, read by the helper (Refresh reads them again) ----
     $headRow = New-Object Windows.Controls.DockPanel
     $headRow.Margin = New-Object Windows.Thickness 2, 10, 0, 8
     $refresh = New-Object Windows.Controls.Button
     $refresh.Style = $w.FindResource('NavBtn')
     $refresh.Padding = New-Object Windows.Thickness 10, 2, 10, 2
     $refresh.FontSize = 11
-    $refresh.ToolTip = 'Read every health check again now (drive, memory and internet also refresh by themselves every 10 seconds)'
+    $refresh.ToolTip = 'Read the checks again now: licence, winget, restart, battery health. (They also refresh after every tool finishes.)'
     if (Test-GuiHealthRunning) { $refresh.Content = 'Refreshing...'; $refresh.IsEnabled = $false } else { $refresh.Content = 'Refresh' }
     $refresh.Add_Click({ Start-GuiHealth })
     [Windows.Controls.DockPanel]::SetDock($refresh, 'Right')
@@ -1188,44 +1582,17 @@ function script:Show-GuiHome {
         [void]$headRow.Children.Add($stamp)
     }
     $headText = New-Object Windows.Controls.TextBlock
-    $headText.Text = 'PC HEALTH'
+    $headText.Text = 'CHECKS'
     $headText.FontSize = 12
     $headText.FontWeight = [Windows.FontWeights]::SemiBold
     $headText.VerticalAlignment = 'Center'
     $headText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Group')
     [void]$headRow.Children.Add($headText)
     [void]$page.Children.Add($headRow)
+
     $wrap = New-Object Windows.Controls.WrapPanel
     $tiles = New-Object System.Collections.ArrayList
     try {
-        $h = Get-GuiHealth 'H.Disk'
-        if ($h) { $r = 'Good'; if ($h.Pct -ge 90) { $r = 'Bad' } elseif ($h.Pct -ge 80) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'System drive' ('{0}% used' -f $h.Pct) $h.Text $h.Pct $r)) }
-        else { [void]$tiles.Add((New-GuiHomeTile 'System drive' '...' 'reading' -1 'Dim')) }
-
-        $h = Get-GuiHealth 'H.RAM'
-        if ($h) { $r = 'Good'; if ($h.Pct -ge 95) { $r = 'Bad' } elseif ($h.Pct -ge 85) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'Memory' ('{0}% used' -f $h.Pct) $h.Text $h.Pct $r)) }
-        else { [void]$tiles.Add((New-GuiHomeTile 'Memory' '...' 'reading' -1 'Dim')) }
-
-        $h = Get-GuiHealth 'H.Battery'
-        if ($h) {
-            if ($h.Pct -eq -1) { [void]$tiles.Add((New-GuiHomeTile 'Battery' 'None' $h.Text -1 'Dim')) }
-            elseif ($h.Pct -eq -2) {
-                $bits = $h.Text -split '\|', 2
-                $level = 0
-                if ([int]::TryParse($bits[0], [ref]$level)) {
-                    $r = 'Good'; if ($level -lt 20) { $r = 'Warn' }
-                    [void]$tiles.Add((New-GuiHomeTile 'Battery charge' ('{0}%' -f $level) ('Charge level. ' + $bits[1]) $level $r))
-                } else { [void]$tiles.Add((New-GuiHomeTile 'Battery' 'On' ($bits[-1]) -1 'Dim')) }
-            }
-            else { $r = 'Good'; if ($h.Pct -lt 60) { $r = 'Bad' } elseif ($h.Pct -lt 80) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'Battery health' ('{0}%' -f $h.Pct) $h.Text $h.Pct $r)) }
-        } else { [void]$tiles.Add((New-GuiHomeTile 'Battery' '...' 'reading' -1 'Dim')) }
-
-        $h = Get-GuiHealth 'H.Net'
-        if ($h) {
-            if ($h.Pct -lt 0) { [void]$tiles.Add((New-GuiHomeTile 'Internet' 'Offline' $h.Text -1 'Bad')) }
-            else { $r = 'Good'; if ($h.Pct -gt 150) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'Internet' 'Online' $h.Text -1 $r)) }
-        } else { [void]$tiles.Add((New-GuiHomeTile 'Internet' '...' 'checking' -1 'Dim')) }
-
         $h = Get-GuiHealth 'H.Activation'
         if ($h) {
             if ($h.Pct -eq 1) { [void]$tiles.Add((New-GuiHomeTile 'Windows licence' 'Activated' $h.Text -1 'Good')) }
@@ -1786,6 +2153,7 @@ function script:Show-GuiOptions {
     $page = $w.FindName('Page')
     $page.Children.Clear()
     $script:GuiHome = $false
+    Stop-GuiMonitor
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]     # number keys do nothing here
     $script:GuiMenuKey = ''
     $script:GuiOptionBoxes = New-Object System.Collections.ArrayList
@@ -2256,7 +2624,15 @@ function script:Show-GuiMenu {
     $script:GuiSysMap      = [ordered]@{}
     $script:GuiSysPending  = $false
     $script:GuiHome        = $false
-    $script:GuiLiveDue     = (Get-Date).AddSeconds(10)
+    $script:GuiLiveDue     = (Get-Date).AddSeconds(1)
+    $script:GuiLive        = @{}
+    $script:GuiLiveLast    = @{}
+    $script:GuiHist        = @{}
+    $script:GuiHistMax     = @{}
+    $script:GuiLiveTick    = 0
+    $script:GuiHomeSig     = $null
+    $script:GuiMon         = $null
+    $script:GuiMonTried    = $null
     $script:GuiHealthAt    = $null
     $script:GuiPingTask    = $null
     $script:GuiHistory     = New-Object System.Collections.ArrayList
@@ -2430,5 +2806,6 @@ function script:Show-GuiMenu {
     finally {
         if ($timer) { try { $timer.Stop() } catch { } }
         Stop-GuiWarmWorker
+        Stop-GuiMonitor
     }
 }
