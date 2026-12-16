@@ -77,6 +77,10 @@ A `ps1` or `web` tool is normally run hidden and its output is shown in Live act
 
 The speed test shows a live progress bar for ping, download and upload: in the window it sits in a strip under the Live activity log, in the text menu it redraws in place. If the Ookla CLI sends no progress events, a spinner is shown and the result appears at the end.
 
+## Home dashboard
+
+The window opens on a Home page: a banner with the PC's model, serial, CPU, memory and Windows version, live health tiles (system drive, memory, battery health, internet, Windows licence, winget, pending restart), a "needs attention" list with fix buttons (for example "Auto fix connection" when there is no internet, or "Activate Windows (OEM)" when Windows is not activated), quick-start buttons, and a list of what has run in this session. The health tiles fill in a few seconds after the window opens. The **Home** button at the top of the left side returns to it. To open on the first category instead, set `"StartPage": "Menu"` in config.json.
+
 ## Licence
 
 Copyright (c) 2026 Mustafa Merchant. All rights reserved. The scripts, JSON files and documentation in this repository may be used as published, but may not be copied, modified, merged or published separately without written permission (see `LICENSE`). Programs made by other people (Ninite, winget, Ookla, Office, the tools in `Apps/` and so on) keep their owners' own terms; see `THIRD-PARTY-NOTICES.md`.
