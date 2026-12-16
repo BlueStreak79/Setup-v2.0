@@ -248,6 +248,86 @@ function Get-SlowRows {
     $rows.Add((New-InfoRow 'Graphics' ($gpus -join "`n")))
     return $rows.ToArray()
 }
+function Format-Gb {
+    param([double]$Bytes)
+    $gb = $Bytes / 1GB
+    if ($gb -ge 1000) { return ('{0:N1} TB' -f ($gb / 1024)) }
+    if ($gb -ge 100) { return ('{0:N0} GB' -f $gb) }
+    return ('{0:N1} GB' -f $gb)
+}
+function Get-HealthRows {
+    # The Home page's health tiles. One "H.xxx" row each, value = "number|text". Every check is on its own, so one failure skips only that tile.
+    $rows = New-Object Collections.Generic.List[object]
+    try {
+        $drive = [string]$env:SystemDrive
+        $ld = $null
+        foreach ($d in (Get-CimSafe Win32_LogicalDisk)) { if ([string]$d.DeviceID -eq $drive) { $ld = $d } }
+        if ($ld -and $ld.Size) {
+            $used = [int][math]::Round(100 * ([double]$ld.Size - [double]$ld.FreeSpace) / [double]$ld.Size)
+            $rows.Add((New-InfoRow 'H.Disk' ('{0}|{1} free of {2} ({3})' -f $used, (Format-Gb $ld.FreeSpace), (Format-Gb $ld.Size), $drive)))
+        }
+    } catch { }
+    try {
+        $os = Get-CimSafe Win32_OperatingSystem | Select-Object -First 1
+        if ($os -and $os.TotalVisibleMemorySize) {
+            $total = [double]$os.TotalVisibleMemorySize * 1KB
+            $free = [double]$os.FreePhysicalMemory * 1KB
+            $pct = [int][math]::Round(100 * ($total - $free) / $total)
+            $rows.Add((New-InfoRow 'H.RAM' ('{0}|{1} used of {2}' -f $pct, (Format-Gb ($total - $free)), (Format-Gb $total))))
+        }
+        if ($os -and $os.LastBootUpTime) {
+            $span = (Get-Date) - $os.LastBootUpTime
+            $upText = ('Up {0} h' -f [int]$span.TotalHours)
+            if ($span.TotalHours -ge 48) { $upText = ('Up {0} days' -f [int]$span.TotalDays) }
+            $rows.Add((New-InfoRow 'H.Uptime' ('{0}|{1}' -f [int]$span.TotalHours, $upText)))
+        }
+    } catch { }
+    try {
+        $pending = 0
+        foreach ($key in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')) {
+            if (Test-Path -LiteralPath $key) { $pending = 1 }
+        }
+        $text = 'Nothing waiting'
+        if ($pending -eq 1) { $text = 'Windows is waiting for a restart' }
+        $rows.Add((New-InfoRow 'H.Reboot' ('{0}|{1}' -f $pending, $text)))
+    } catch { }
+    try {
+        $bat = @(Get-CimSafe Win32_Battery)
+        if ($bat.Count -eq 0) { $rows.Add((New-InfoRow 'H.Battery' '-1|No battery (desktop PC)')) }
+        else {
+            $full = $null; $design = $null
+            try { $full = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryFullChargedCapacity -ErrorAction Stop | Select-Object -First 1 } catch { }
+            try { $design = Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryStaticData -ErrorAction Stop | Select-Object -First 1 } catch { }
+            if ($full -and $design -and [double]$design.DesignedCapacity -gt 0 -and [double]$full.FullChargedCapacity -gt 0) {
+                $health = [int][math]::Round(100 * [double]$full.FullChargedCapacity / [double]$design.DesignedCapacity)
+                if ($health -gt 100) { $health = 100 }
+                $rows.Add((New-InfoRow 'H.Battery' ('{0}|Holds {1:N0} of {2:N0} mWh new  (charge {3}%)' -f $health, [double]$full.FullChargedCapacity, [double]$design.DesignedCapacity, $bat[0].EstimatedChargeRemaining)))
+            } else { $rows.Add((New-InfoRow 'H.Battery' '-2|The battery does not report its health')) }
+        }
+    } catch { }
+    try {
+        $ping = New-Object Net.NetworkInformation.Ping
+        $reply = $ping.Send('1.1.1.1', 1500)
+        if ($reply.Status -eq [Net.NetworkInformation.IPStatus]::Success) { $rows.Add((New-InfoRow 'H.Net' ('{0}|Reply from the internet in {0} ms' -f [int]$reply.RoundtripTime))) }
+        else { $rows.Add((New-InfoRow 'H.Net' '-1|No reply from the internet')) }
+    } catch { $rows.Add((New-InfoRow 'H.Net' '-1|No reply from the internet')) }
+    try {
+        $wg = 0
+        if (Get-Command winget -ErrorAction SilentlyContinue) { $wg = 1 }
+        elseif (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe')) { $wg = 1 }
+        $text = 'Not found on this PC'
+        if ($wg -eq 1) { $text = 'Package manager is available' }
+        $rows.Add((New-InfoRow 'H.Winget' ('{0}|{1}' -f $wg, $text)))
+    } catch { }
+    try {
+        $lic = Get-CimInstance -ClassName SoftwareLicensingProduct -Filter "ApplicationId='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction Stop | Select-Object -First 1
+        if ($lic) {
+            if ([int]$lic.LicenseStatus -eq 1) { $rows.Add((New-InfoRow 'H.Activation' ('1|Key type: {0}' -f (Get-OrNA $lic.ProductKeyChannel)))) }
+            else { $rows.Add((New-InfoRow 'H.Activation' ('0|Licence status {0}' -f [int]$lic.LicenseStatus))) }
+        }
+    } catch { }
+    return $rows.ToArray()
+}
 function Save-InfoRows {
     # One "Label<TAB>Value" line per detail, written to a temp name and renamed, so the window never reads half a file.
     param($Rows, [string]$Path)
@@ -334,6 +414,7 @@ try {
         # ExtraArgs = the details file to write (the second stage goes to the same name + ".2")
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'Reading this PC''s details...' })
         Save-InfoRows (Get-QuickRows) $ExtraArgs
+        Save-InfoRows (Get-HealthRows) ($ExtraArgs + '.3')
         Save-InfoRows (Get-SlowRows) ($ExtraArgs + '.2')
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'PC details are complete.' })
     }
@@ -455,11 +536,12 @@ function script:Start-GuiAction {
         }
         [void]$script:GuiJobs.Add(@{ Process = $process; Key = $Key; Args = $ExtraArgs; Label = $label; File = $statusFile; Offset = 0; Partial = ''
                                Pending = (New-Object 'Collections.Generic.Queue[string]'); Lines = 0; Silent = [bool]$Silent
-                               Json = $JsonPath; Started = (Get-Date); Warned = $false; Got1 = $false; Got2 = $false })
+                               Json = $JsonPath; Started = (Get-Date); Warned = $false; Got1 = $false; Got2 = $false; Got3 = $false })
     } catch {
         Add-GuiLogLine 'Bad' ('Could not start {0}: {1}' -f $label, $_.Exception.Message)
     }
     Update-GuiBusy
+    if ($script:GuiHome -and -not $Silent) { try { Show-GuiHome } catch { } }
     if ($clock.ElapsedMilliseconds -gt 250) { Write-Log ('PERF: starting {0} took {1} ms' -f $label, $clock.ElapsedMilliseconds) 'PERF' }
 }
 
@@ -599,7 +681,7 @@ function script:Update-GuiActivity {
     if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
     $batch = New-Object System.Collections.ArrayList
     $budget = 25
-    $liveSeen = $false; $liveText = ''; $clearLive = $false           # the one-line live progress strip (a tool's progress bar)
+    $homeDirty = $false; $liveSeen = $false; $liveText = ''; $clearLive = $false           # the one-line live progress strip (a tool's progress bar)
     for ($index = $script:GuiJobs.Count - 1; $index -ge 0; $index--) {
         $job = $script:GuiJobs[$index]
         try {
@@ -632,6 +714,8 @@ function script:Update-GuiActivity {
                 try { $code = [string]$job.Process.ExitCode } catch { }
                 Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
                 if (-not $job.Silent) {
+                    [void]$script:GuiHistory.Add(@{ Label = $job.Label; Code = $code; At = (Get-Date) })
+                    if ($script:GuiHome) { $homeDirty = $true }
                     if ($job.Lines -eq 0 -and $code -ne '0') { [void]$batch.Add(@{ Kind = 'Warn'; Message = ('{0}: the helper ended without any message (exit code {1}). See the log in C:\ProgramData\BlueSetup\logs.' -f $job.Label, $code) }) }
                     else { [void]$batch.Add(@{ Kind = 'Dim'; Message = ('{0}: helper finished (exit code {1}).' -f $job.Label, $code) }) }
                 }
@@ -648,6 +732,7 @@ function script:Update-GuiActivity {
         }
     }
     if ($batch.Count -gt 0) { Add-GuiLogLines $batch }
+    if ($homeDirty -and $script:GuiHome) { try { Show-GuiHome } catch { Write-Log ('Home refresh: ' + $_.Exception.Message) 'WARN' } }
     if ($liveSeen -or $clearLive) {
         try {
             $strip = $script:GuiWindow.FindName('LiveLine')
@@ -734,6 +819,8 @@ function script:New-GuiCard {
 
 function script:Show-GuiPage {
     param([string]$MenuKey = '')
+    if ($MenuKey -eq '__HOME') { Show-GuiHome; return }
+    $script:GuiHome = $false
     $w = $script:GuiWindow
     $page = $w.FindName('Page')
     $page.Children.Clear()
@@ -772,6 +859,352 @@ function script:Show-GuiPage {
         if ($navKey -eq $script:GuiRoot) { $role = 'CardHover' }
         $script:GuiNav[$navKey].SetResourceReference([Windows.Controls.Control]::BackgroundProperty, $role)
     }
+}
+
+# ============================================================================
+# 3a. THE HOME PAGE  (a dashboard: PC banner, live health tiles, quick start, what needs attention, this session)
+# ============================================================================
+function script:Get-GuiHealth {
+    # One health row ("number|text") written by the helper. Returns @{ Pct; Text }, or $null while it is not known yet.
+    param([string]$Label)
+    if (-not $script:GuiSysMap.Contains($Label)) { return $null }
+    $raw = [string]$script:GuiSysMap[$Label]
+    $cut = $raw.IndexOf('|')
+    if ($cut -lt 1) { return $null }
+    $number = 0
+    if (-not [int]::TryParse($raw.Substring(0, $cut), [ref]$number)) { return $null }
+    return @{ Pct = $number; Text = $raw.Substring($cut + 1) }
+}
+
+function script:Add-GuiHomeHeading {
+    param($Parent, [string]$Text)
+    $head = New-Object Windows.Controls.TextBlock
+    $head.Text = $Text
+    $head.FontSize = 12
+    $head.FontWeight = [Windows.FontWeights]::SemiBold
+    $head.Margin = New-Object Windows.Thickness 2, 10, 0, 8
+    $head.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Group')
+    [void]$Parent.Children.Add($head)
+}
+
+function script:New-GuiHomeTile {
+    # One health tile. Bar = 0..100 fills the thin bar, -1 = no bar. Role = the theme colour: Good / Warn / Bad / Dim.
+    param([string]$Title, [string]$Value, [string]$Sub, [int]$Bar, [string]$Role)
+    $tile = New-Object Windows.Controls.Border
+    $tile.Width = 214
+    $tile.CornerRadius = New-Object Windows.CornerRadius 14
+    $tile.Padding = New-Object Windows.Thickness 14, 12, 14, 12
+    $tile.Margin = New-Object Windows.Thickness 0, 0, 12, 12
+    $tile.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $tile.ToolTip = ('{0}: {1}  {2}' -f $Title, $Value, $Sub)
+    $stack = New-Object Windows.Controls.StackPanel
+
+    $t = New-Object Windows.Controls.TextBlock
+    $t.Text = $Title.ToUpper()
+    $t.FontSize = 11
+    $t.FontWeight = [Windows.FontWeights]::SemiBold
+    $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($t)
+
+    $v = New-Object Windows.Controls.TextBlock
+    $v.Text = $Value
+    $v.FontSize = 22
+    $v.FontWeight = [Windows.FontWeights]::Bold
+    $v.Margin = New-Object Windows.Thickness 0, 4, 0, 0
+    $v.TextTrimming = 'CharacterEllipsis'
+    $v.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $Role)
+    [void]$stack.Children.Add($v)
+
+    $s = New-Object Windows.Controls.TextBlock
+    $s.Text = $Sub
+    $s.FontSize = 12
+    $s.TextTrimming = 'CharacterEllipsis'
+    $s.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($s)
+
+    if ($Bar -ge 0) {
+        $p = New-Object Windows.Controls.ProgressBar
+        $p.Minimum = 0; $p.Maximum = 100
+        $p.Value = [Math]::Min(100, $Bar)
+        $p.Height = 5
+        $p.BorderThickness = New-Object Windows.Thickness 0
+        $p.Margin = New-Object Windows.Thickness 0, 9, 0, 0
+        $p.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, $Role)
+        $p.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'CardHover')
+        [void]$stack.Children.Add($p)
+    }
+    $tile.Child = $stack
+    return $tile
+}
+
+function script:Open-GuiFromHome {
+    # A button on the Home page: open the tool's tick-list or sub-menu (the Back button returns here), or just start it.
+    param([string]$Key)
+    if (-not $Key -or -not $script:Catalog.Contains($Key)) { return }
+    if (Test-GuiTickPage $Key) {
+        $script:GuiStack.Clear(); $script:GuiStack.Push('__HOME'); Show-GuiOptions $Key
+    } elseif ((Get-ToolType $script:Catalog[$Key]) -eq 'menu') {
+        $script:GuiStack.Clear(); $script:GuiStack.Push('__HOME'); Show-GuiPage $Key
+    } else {
+        Start-GuiAction $Key
+    }
+}
+
+function script:Show-GuiHome {
+    $w = $script:GuiWindow
+    $page = $w.FindName('Page')
+    $page.Children.Clear()
+    $script:GuiHome = $true
+    $script:GuiMenuKey = ''
+    $script:GuiStack.Clear()
+    $script:GuiPageKeys = New-Object Collections.Generic.List[string]
+    $w.FindName('PageTitle').Text = 'Home'
+    $w.FindName('BackBtn').Visibility = 'Collapsed'
+    foreach ($navKey in @($script:GuiNav.Keys)) {
+        $role = 'Card'
+        if ($navKey -eq '__HOME') { $role = 'CardHover' }
+        $script:GuiNav[$navKey].SetResourceReference([Windows.Controls.Control]::BackgroundProperty, $role)
+    }
+    $map = $script:GuiSysMap
+    $white = [Windows.Media.Brushes]::White
+    $good = [string][char]0x2713
+    $bad = [string][char]0x2717
+
+    # ---- banner ----
+    try {
+        $hero = New-Object Windows.Controls.Border
+        $hero.CornerRadius = New-Object Windows.CornerRadius 18
+        $hero.Padding = New-Object Windows.Thickness 22, 18, 22, 18
+        $hero.Margin = New-Object Windows.Thickness 0, 0, 0, 14
+        $hero.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Grad')
+        $dock = New-Object Windows.Controls.DockPanel
+
+        $right = New-Object Windows.Controls.StackPanel
+        $right.VerticalAlignment = 'Center'
+        $right.Margin = New-Object Windows.Thickness 16, 0, 0, 0
+        [Windows.Controls.DockPanel]::SetDock($right, 'Right')
+        $chip = New-Object Windows.Controls.Border
+        $chip.CornerRadius = New-Object Windows.CornerRadius 12
+        $chip.Padding = New-Object Windows.Thickness 14, 7, 14, 7
+        $chip.Background = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromArgb(80, 0, 0, 0))
+        $chipText = New-Object Windows.Controls.StackPanel
+        $osName = 'Windows'
+        if ($map.Contains('Windows')) { $osName = [string]$map['Windows'] }
+        $line1 = New-Object Windows.Controls.TextBlock
+        $line1.Text = $osName
+        $line1.FontWeight = [Windows.FontWeights]::Bold
+        $line1.FontSize = 14
+        $line1.Foreground = $white
+        [void]$chipText.Children.Add($line1)
+        if ($map.Contains('Version')) {
+            $line2 = New-Object Windows.Controls.TextBlock
+            $line2.Text = [string]$map['Version']
+            $line2.FontSize = 12
+            $line2.Foreground = $white
+            $line2.Opacity = 0.85
+            [void]$chipText.Children.Add($line2)
+        }
+        $chip.Child = $chipText
+        [void]$right.Children.Add($chip)
+        [void]$dock.Children.Add($right)
+
+        $left = New-Object Windows.Controls.StackPanel
+        $model = [string]$env:COMPUTERNAME
+        if ($map.Contains('Model')) { $model = [string]$map['Model'] }
+        $big = New-Object Windows.Controls.TextBlock
+        $big.Text = $model
+        $big.FontSize = 26
+        $big.FontWeight = [Windows.FontWeights]::Bold
+        $big.TextTrimming = 'CharacterEllipsis'
+        $big.Foreground = $white
+        [void]$left.Children.Add($big)
+
+        $parts = New-Object System.Collections.ArrayList
+        if ($map.Contains('Serial number')) { [void]$parts.Add('Serial ' + [string]$map['Serial number']) }
+        if ($map.Contains('Processor')) { [void]$parts.Add(([string]$map['Processor']) -replace '\s{2,}.*$', '') }
+        if ($map.Contains('Memory')) { [void]$parts.Add(([string]$map['Memory']) -replace '\s{2,}.*$', '') }
+        $sub = New-Object Windows.Controls.TextBlock
+        if ($parts.Count -gt 0) { $sub.Text = ($parts.ToArray() -join '   |   ') } else { $sub.Text = 'Reading this PC''s details...' }
+        $sub.FontSize = 13
+        $sub.TextTrimming = 'CharacterEllipsis'
+        $sub.Foreground = $white
+        $sub.Opacity = 0.9
+        $sub.Margin = New-Object Windows.Thickness 0, 4, 0, 0
+        [void]$left.Children.Add($sub)
+        [void]$dock.Children.Add($left)
+        $hero.Child = $dock
+        [void]$page.Children.Add($hero)
+    } catch { Write-Log ('Home banner: ' + $_.Exception.Message) 'WARN' }
+
+    # ---- health tiles (each is built on its own, so one problem never blanks the page) ----
+    Add-GuiHomeHeading $page 'PC HEALTH'
+    $wrap = New-Object Windows.Controls.WrapPanel
+    $tiles = New-Object System.Collections.ArrayList
+    try {
+        $h = Get-GuiHealth 'H.Disk'
+        if ($h) { $r = 'Good'; if ($h.Pct -ge 90) { $r = 'Bad' } elseif ($h.Pct -ge 80) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'System drive' ('{0}% used' -f $h.Pct) $h.Text $h.Pct $r)) }
+        else { [void]$tiles.Add((New-GuiHomeTile 'System drive' '...' 'reading' -1 'Dim')) }
+
+        $h = Get-GuiHealth 'H.RAM'
+        if ($h) { $r = 'Good'; if ($h.Pct -ge 95) { $r = 'Bad' } elseif ($h.Pct -ge 85) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'Memory' ('{0}% used' -f $h.Pct) $h.Text $h.Pct $r)) }
+        else { [void]$tiles.Add((New-GuiHomeTile 'Memory' '...' 'reading' -1 'Dim')) }
+
+        $h = Get-GuiHealth 'H.Battery'
+        if ($h) {
+            if ($h.Pct -eq -1) { [void]$tiles.Add((New-GuiHomeTile 'Battery' 'None' $h.Text -1 'Dim')) }
+            elseif ($h.Pct -eq -2) { [void]$tiles.Add((New-GuiHomeTile 'Battery' 'Unknown' $h.Text -1 'Warn')) }
+            else { $r = 'Good'; if ($h.Pct -lt 60) { $r = 'Bad' } elseif ($h.Pct -lt 80) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'Battery health' ('{0}%' -f $h.Pct) $h.Text $h.Pct $r)) }
+        } else { [void]$tiles.Add((New-GuiHomeTile 'Battery' '...' 'reading' -1 'Dim')) }
+
+        $h = Get-GuiHealth 'H.Net'
+        if ($h) {
+            if ($h.Pct -lt 0) { [void]$tiles.Add((New-GuiHomeTile 'Internet' 'Offline' $h.Text -1 'Bad')) }
+            else { $r = 'Good'; if ($h.Pct -gt 150) { $r = 'Warn' }; [void]$tiles.Add((New-GuiHomeTile 'Internet' 'Online' $h.Text -1 $r)) }
+        } else { [void]$tiles.Add((New-GuiHomeTile 'Internet' '...' 'checking' -1 'Dim')) }
+
+        $h = Get-GuiHealth 'H.Activation'
+        if ($h) {
+            if ($h.Pct -eq 1) { [void]$tiles.Add((New-GuiHomeTile 'Windows licence' 'Activated' $h.Text -1 'Good')) }
+            else { [void]$tiles.Add((New-GuiHomeTile 'Windows licence' 'Not activated' $h.Text -1 'Warn')) }
+        } else { [void]$tiles.Add((New-GuiHomeTile 'Windows licence' '...' 'checking' -1 'Dim')) }
+
+        $h = Get-GuiHealth 'H.Winget'
+        if ($h) {
+            if ($h.Pct -eq 1) { [void]$tiles.Add((New-GuiHomeTile 'Winget' 'Ready' $h.Text -1 'Good')) }
+            else { [void]$tiles.Add((New-GuiHomeTile 'Winget' 'Missing' $h.Text -1 'Warn')) }
+        } else { [void]$tiles.Add((New-GuiHomeTile 'Winget' '...' 'checking' -1 'Dim')) }
+
+        $h = Get-GuiHealth 'H.Reboot'
+        if ($h) {
+            $up = ''
+            $u = Get-GuiHealth 'H.Uptime'
+            if ($u) { $up = $u.Text }
+            if ($h.Pct -eq 1) { [void]$tiles.Add((New-GuiHomeTile 'Restart' 'Needed' ($h.Text + '  ' + $up).Trim() -1 'Warn')) }
+            else { [void]$tiles.Add((New-GuiHomeTile 'Restart' 'Not needed' ($h.Text + '  ' + $up).Trim() -1 'Good')) }
+        } else { [void]$tiles.Add((New-GuiHomeTile 'Restart' '...' 'checking' -1 'Dim')) }
+    } catch { Write-Log ('Home tiles: ' + $_.Exception.Message) 'WARN' }
+    for ($i = 0; $i -lt $tiles.Count; $i++) { [void]$wrap.Children.Add($tiles[$i]) }
+    [void]$page.Children.Add($wrap)
+
+    # ---- needs attention (only when the health checks found something; each line can have a fix button) ----
+    try {
+        $notes = New-Object System.Collections.ArrayList
+        $h = Get-GuiHealth 'H.Net';        if ($h -and $h.Pct -lt 0) { [void]$notes.Add(@('No internet connection.', 'NETAUTO', 'Auto fix connection')) }
+        $h = Get-GuiHealth 'H.Activation'; if ($h -and $h.Pct -ne 1) { [void]$notes.Add(@('Windows is not activated.', 'OEM', 'Activate Windows (OEM)')) }
+        $h = Get-GuiHealth 'H.Winget';     if ($h -and $h.Pct -ne 1) { [void]$notes.Add(@('Winget is not installed or not ready.', 'WINGET', 'Install or repair winget')) }
+        $h = Get-GuiHealth 'H.Reboot';     if ($h -and $h.Pct -eq 1) { [void]$notes.Add(@('A restart is waiting - restart before installing more.', '', '')) }
+        $h = Get-GuiHealth 'H.Disk';       if ($h -and $h.Pct -ge 90) { [void]$notes.Add(@('The system drive is almost full.', '', '')) }
+        $h = Get-GuiHealth 'H.Battery';    if ($h -and $h.Pct -ge 0 -and $h.Pct -lt 60) { [void]$notes.Add(@(('The battery holds only {0}% of its original capacity.' -f $h.Pct), '', '')) }
+        $loaded = ($map.Contains('H.Net') -and $map.Contains('H.Activation') -and $map.Contains('H.Reboot'))
+        if ($notes.Count -gt 0 -or $loaded) {
+            Add-GuiHomeHeading $page 'NEEDS ATTENTION'
+            if ($notes.Count -eq 0) {
+                $ok = New-Object Windows.Controls.TextBlock
+                $ok.Text = ($good + '  All good - nothing needs attention.')
+                $ok.Margin = New-Object Windows.Thickness 2, 0, 0, 6
+                $ok.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good')
+                [void]$page.Children.Add($ok)
+            }
+            for ($i = 0; $i -lt $notes.Count; $i++) {
+                $row = New-Object Windows.Controls.DockPanel
+                $row.Margin = New-Object Windows.Thickness 2, 0, 0, 8
+                $key = [string]$notes[$i][1]
+                if ($key -and $script:Catalog.Contains($key)) {
+                    $b = New-Object Windows.Controls.Button
+                    $b.Style = $w.FindResource('NavBtn')
+                    $b.Content = [string]$notes[$i][2]
+                    $b.Padding = New-Object Windows.Thickness 12, 4, 12, 4
+                    $b.FontSize = 12
+                    $b.Margin = New-Object Windows.Thickness 14, 0, 0, 0
+                    $b.Tag = $key
+                    $b.Add_Click({ param($sender, $e) Open-GuiFromHome ([string]$sender.Tag) })
+                    [Windows.Controls.DockPanel]::SetDock($b, 'Right')
+                    [void]$row.Children.Add($b)
+                }
+                $txt = New-Object Windows.Controls.TextBlock
+                $txt.Text = ('!  ' + [string]$notes[$i][0])
+                $txt.VerticalAlignment = 'Center'
+                $txt.TextWrapping = 'Wrap'
+                $txt.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn')
+                [void]$row.Children.Add($txt)
+                [void]$page.Children.Add($row)
+            }
+        }
+    } catch { Write-Log ('Home attention list: ' + $_.Exception.Message) 'WARN' }
+
+    # ---- quick start ----
+    try {
+        Add-GuiHomeHeading $page 'QUICK START'
+        $quick = New-Object Windows.Controls.WrapPanel
+        $first = $true
+        foreach ($key in @('F', 'NETREPORT', 'NETSPEED', 'I')) {
+            if (-not $script:Catalog.Contains($key)) { continue }
+            $b = New-Object Windows.Controls.Button
+            if ($first -and (Get-ToolType $script:Catalog[$key]) -eq 'group') {
+                $b.Style = $w.FindResource('PrimaryBtn')
+                $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad')
+            } else { $b.Style = $w.FindResource('NavBtn') }
+            $first = $false
+            $b.Content = [string]$script:Catalog[$key].Name
+            $b.Padding = New-Object Windows.Thickness 18, 10, 18, 10
+            $b.Margin = New-Object Windows.Thickness 0, 0, 10, 10
+            $b.Tag = $key
+            $b.Add_Click({ param($sender, $e) Open-GuiFromHome ([string]$sender.Tag) })
+            [void]$quick.Children.Add($b)
+        }
+        $copySerial = New-Object Windows.Controls.Button
+        $copySerial.Style = $w.FindResource('NavBtn')
+        $copySerial.Content = 'Copy serial'
+        $copySerial.Padding = New-Object Windows.Thickness 18, 10, 18, 10
+        $copySerial.Margin = New-Object Windows.Thickness 0, 0, 10, 10
+        $copySerial.IsEnabled = [bool]($script:GuiSerial -and $script:GuiSerial -ne 'N/A')
+        $copySerial.Add_Click({ param($sender, $e) if (Set-GuiClipboard $script:GuiSerial) { Show-GuiCopied $sender 'Copy serial' } })
+        [void]$quick.Children.Add($copySerial)
+        $copyAll = New-Object Windows.Controls.Button
+        $copyAll.Style = $w.FindResource('NavBtn')
+        $copyAll.Content = 'Copy all details'
+        $copyAll.Padding = New-Object Windows.Thickness 18, 10, 18, 10
+        $copyAll.Margin = New-Object Windows.Thickness 0, 0, 10, 10
+        $copyAll.IsEnabled = [bool]($script:GuiSysMap.Count -gt 0)
+        $copyAll.Add_Click({ param($sender, $e) if (Set-GuiClipboard $script:GuiAllText) { Show-GuiCopied $sender 'Copy all details' } })
+        [void]$quick.Children.Add($copyAll)
+        [void]$page.Children.Add($quick)
+    } catch { Write-Log ('Home quick start: ' + $_.Exception.Message) 'WARN' }
+
+    # ---- this session ----
+    try {
+        Add-GuiHomeHeading $page 'THIS SESSION'
+        $shown = 0
+        for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) {
+            if ($script:GuiJobs[$i].Silent) { continue }
+            $t = New-Object Windows.Controls.TextBlock
+            $t.Text = ('...  ' + [string]$script:GuiJobs[$i].Label + '   running')
+            $t.Margin = New-Object Windows.Thickness 2, 0, 0, 5
+            $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Accent')
+            [void]$page.Children.Add($t)
+            $shown++
+        }
+        $count = $script:GuiHistory.Count
+        for ($i = $count - 1; $i -ge 0 -and $i -ge $count - 8; $i--) {
+            $item = $script:GuiHistory[$i]
+            $okRun = ([string]$item.Code -eq '0')
+            $mark = $good; $role = 'Good'; $verdict = 'finished'
+            if (-not $okRun) { $mark = $bad; $role = 'Warn'; $verdict = ('stopped (code {0})' -f $item.Code) }
+            $t = New-Object Windows.Controls.TextBlock
+            $t.Text = ('{0}  {1}   {2}   {3}' -f $mark, [string]$item.Label, $verdict, ([datetime]$item.At).ToString('HH:mm'))
+            $t.Margin = New-Object Windows.Thickness 2, 0, 0, 5
+            $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $role)
+            [void]$page.Children.Add($t)
+            $shown++
+        }
+        if ($shown -eq 0) {
+            $t = New-Object Windows.Controls.TextBlock
+            $t.Text = 'Nothing has run yet. Start the one-click setup, or pick a category on the left.'
+            $t.TextWrapping = 'Wrap'
+            $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+            [void]$page.Children.Add($t)
+        }
+    } catch { Write-Log ('Home session list: ' + $_.Exception.Message) 'WARN' }
 }
 
 function script:Test-GuiTickPage {
@@ -852,6 +1285,16 @@ function script:Build-GuiSidebar {
         $b
     }
 
+    $homeBtn = New-Object Windows.Controls.Button
+    $homeBtn.Style = $script:GuiWindow.FindResource('NavBtn')
+    $homeBtn.Content = 'Home'
+    $homeBtn.Tag = '__HOME'
+    $homeBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
+    $homeBtn.HorizontalContentAlignment = 'Left'
+    $homeBtn.ToolTip = 'Dashboard: PC health, quick start, this session'
+    $homeBtn.Add_Click({ Show-GuiHome })
+    $script:GuiNav['__HOME'] = $homeBtn
+    [void]$side.Children.Add($homeBtn)
     foreach ($key in $groupKeys) {                                   # the one-click buttons
         $b = & $newButton $key 'PrimaryBtn'
         $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad')
@@ -982,9 +1425,10 @@ function script:Show-GuiSysTiles {
 
     $script:GuiSerial = ''
     if ($script:GuiSysMap.Contains('Serial number')) { $script:GuiSerial = [string]$script:GuiSysMap['Serial number'] }
-    $script:GuiAllText = (($script:GuiSysMap.Keys | ForEach-Object { '{0,-14}: {1}' -f $_, (([string]$script:GuiSysMap[$_]) -replace '\s*\r?\n\s*', ', ') }) -join "`r`n")
+    $script:GuiAllText = (($script:GuiSysMap.Keys | Where-Object { -not ([string]$_).StartsWith('H.') } | ForEach-Object { '{0,-14}: {1}' -f $_, (([string]$script:GuiSysMap[$_]) -replace '\s*\r?\n\s*', ', ') }) -join "`r`n")
     $script:GuiWindow.FindName('CopySerialBtn').IsEnabled = ($script:GuiSerial -and $script:GuiSerial -ne 'N/A')
     $script:GuiWindow.FindName('CopyAllBtn').IsEnabled = ($script:GuiSysMap.Count -gt 0)
+    if ($script:GuiHome) { try { Show-GuiHome } catch { Write-Log ('Home refresh: ' + $_.Exception.Message) 'WARN' } }
 }
 
 function script:Update-GuiSysInfoFiles {
@@ -993,6 +1437,9 @@ function script:Update-GuiSysInfoFiles {
     if (-not $Job.Got1 -and (Test-Path -LiteralPath $Job.Json)) {
         if (Import-GuiSysInfoRows $Job.Json) { $Job.Got1 = $true; Show-GuiSysTiles }
     }
+    if (-not $Job.Got3 -and (Test-Path -LiteralPath ($Job.Json + '.3'))) {
+        if (Import-GuiSysInfoRows ($Job.Json + '.3')) { $Job.Got3 = $true; if ($script:GuiHome) { Show-GuiHome } }
+    }
     if (-not $Job.Got2 -and (Test-Path -LiteralPath ($Job.Json + '.2'))) {
         if (Import-GuiSysInfoRows ($Job.Json + '.2')) { $Job.Got2 = $true; $script:GuiSysPending = $false; Show-GuiSysTiles }
     }
@@ -1000,7 +1447,7 @@ function script:Update-GuiSysInfoFiles {
 
 function script:Start-GuiSysInfo {
     $json = Join-Path $script:WorkDir 'sysinfo.json'
-    foreach ($f in @($json, ($json + '.2'))) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    foreach ($f in @($json, ($json + '.2'), ($json + '.3'))) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     $script:GuiSysMap = [ordered]@{}
     $script:GuiSysPending = $true
     Show-GuiInfoNote 'Reading this PC''s details...'
@@ -1033,7 +1480,7 @@ function script:Update-GuiReload {
         $script:GuiWarmDue = Get-Date                         # a fresh one is started by the next refresh
         Build-GuiSidebar
         $script:GuiStack.Clear()
-        Show-GuiPage $script:GuiRoot
+        if ($script:GuiHome) { Show-GuiHome } else { Show-GuiPage $script:GuiRoot }
         $script:GuiWindow.FindName('SubText').Text = ('{0}   |   {1} tools' -f (Get-OsLabel), $script:Catalog.Count)
         Add-GuiLogLine 'Good' ('Lists reloaded - {0} tools.' -f $script:Catalog.Count)
         if ($script:CatalogProblems) { foreach ($problem in @($script:CatalogProblems)) { Add-GuiLogLine 'Warn' $problem } }
@@ -1171,6 +1618,7 @@ function script:Show-GuiOptions {
     $w = $script:GuiWindow
     $page = $w.FindName('Page')
     $page.Children.Clear()
+    $script:GuiHome = $false
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]     # number keys do nothing here
     $script:GuiMenuKey = ''
     $script:GuiOptionBoxes = New-Object System.Collections.ArrayList
@@ -1640,6 +2088,8 @@ function script:Show-GuiMenu {
     $script:GuiAllText     = ''
     $script:GuiSysMap      = [ordered]@{}
     $script:GuiSysPending  = $false
+    $script:GuiHome        = $false
+    $script:GuiHistory     = New-Object System.Collections.ArrayList
     $script:GuiReloadPending = $false
     $script:GuiOptionIsGroup = $false
     $script:GuiLogChars    = 0
@@ -1746,7 +2196,7 @@ function script:Show-GuiMenu {
         Build-GuiThemeList
         Set-GuiTheme (Resolve-ThemeName ([string]$script:Config.Theme))
         Build-GuiSidebar
-        Show-GuiPage $script:GuiRoot
+        if ([string](Get-Prop $script:Config 'StartPage' 'Home') -eq 'Menu') { Show-GuiPage $script:GuiRoot } else { Show-GuiHome }
         Set-GuiActivityPosition ([string](Get-Prop $script:Config 'ActivityPosition' 'Right'))
         Set-GuiInfoMode ([string](Get-Prop $script:Config 'InfoBar' 'Compact'))
         Show-GuiInfoNote 'Reading this PC''s details...'
