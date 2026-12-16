@@ -375,6 +375,19 @@ function Get-HealthRows {
         }
     } catch { }
     try {
+        $physical = @(Get-PhysicalDisk -ErrorAction Stop)
+        if ($physical.Count -gt 0) {
+            $parts = New-Object System.Collections.ArrayList
+            foreach ($d in $physical) {
+                $kind = [string]$d.MediaType
+                if (-not $kind -or $kind -eq 'Unspecified') { $kind = 'Disk' }
+                if ([string]$d.BusType -eq 'NVMe') { $kind = 'NVMe SSD' }
+                [void]$parts.Add(('{0} ({1}, {2}, {3})' -f ([string]$d.FriendlyName).Trim(), $kind, (Format-Gb $d.Size), [string]$d.HealthStatus))
+            }
+            $rows.Add((New-InfoRow 'H.Disks' ('{0}|{1}' -f $physical.Count, ($parts.ToArray() -join ' ;; '))))
+        }
+    } catch { }
+    try {
         $mods = @(Get-CimSafe Win32_PhysicalMemory)
         if ($mods.Count -gt 0) {
             $codes = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
@@ -967,7 +980,8 @@ function script:Show-GuiPage {
 # ============================================================================
 $script:GuiMonitorCode = @'
 param([string]$OutFile, [int]$ParentPid = 0)
-# Live counters for the Home page: CPU, speed, disk activity, network, process count - one line each, once a second.
+# Live counters for the Home page, one line each, once a second: CPU, speed, disk activity, download / upload, process count,
+# and (rarely) the local and public address.
 $ErrorActionPreference = 'SilentlyContinue'
 function New-Counter {
     param([string]$Category, [string]$Name, [string]$Instance)
@@ -977,16 +991,71 @@ function New-Counter {
         return $c
     } catch { return $null }
 }
-$script:nets = New-Object System.Collections.ArrayList
+$script:rx = New-Object System.Collections.ArrayList
+$script:tx = New-Object System.Collections.ArrayList
 function Reset-Nets {
-    $script:nets = New-Object System.Collections.ArrayList
+    $script:rx = New-Object System.Collections.ArrayList
+    $script:tx = New-Object System.Collections.ArrayList
     try {
         $cat = New-Object Diagnostics.PerformanceCounterCategory('Network Interface')
         foreach ($n in $cat.GetInstanceNames()) {
-            $c = New-Counter 'Network Interface' 'Bytes Total/sec' $n
-            if ($c) { [void]$script:nets.Add($c) }
+            $c1 = New-Counter 'Network Interface' 'Bytes Received/sec' $n
+            $c2 = New-Counter 'Network Interface' 'Bytes Sent/sec' $n
+            if ($c1 -and $c2) { [void]$script:rx.Add($c1); [void]$script:tx.Add($c2) }
         }
     } catch { }
+}
+function Get-LocalAddress {
+    # the adapter that has a default gateway is the one in use
+    try {
+        foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            if ([string]$nic.OperationalStatus -ne 'Up') { continue }
+            if ([string]$nic.NetworkInterfaceType -eq 'Loopback' -or [string]$nic.NetworkInterfaceType -eq 'Tunnel') { continue }
+            $props = $nic.GetIPProperties()
+            $gateway = $false
+            foreach ($g in $props.GatewayAddresses) { if ([string]$g.Address.AddressFamily -eq 'InterNetwork' -and $g.Address.ToString() -ne '0.0.0.0') { $gateway = $true } }
+            if (-not $gateway) { continue }
+            foreach ($u in $props.UnicastAddresses) { if ([string]$u.Address.AddressFamily -eq 'InterNetwork') { return @{ Ip = $u.Address.ToString(); Name = [string]$nic.Name } } }
+        }
+    } catch { }
+    return $null
+}
+# the public address is asked for in a separate thread, so a slow answer never delays the counters
+$script:extPs = $null; $script:extAsync = $null; $script:ext = ''; $script:extStart = 0; $script:extDone = -1000
+function Update-Ext {
+    param([int]$Loop)
+    if ($script:extPs) {
+        if ($script:extAsync.IsCompleted) {
+            try {
+                $r = $script:extPs.EndInvoke($script:extAsync)
+                if ($r -and $r.Count -gt 0) { $v = ([string]$r[0]).Trim(); if ($v -match '^[0-9a-fA-F:.]{3,45}$') { $script:ext = $v } }
+            } catch { }
+            try { $script:extPs.Dispose() } catch { }
+            $script:extPs = $null; $script:extDone = $Loop
+        } elseif (($Loop - $script:extStart) -gt 15) {
+            try { $script:extPs.Stop() } catch { }
+            try { $script:extPs.Dispose() } catch { }
+            $script:extPs = $null; $script:extDone = $Loop
+        }
+        return
+    }
+    $wait = 300
+    if (-not $script:ext) { $wait = 30 }
+    if ($Loop -ge 3 -and ($Loop - $script:extDone) -ge $wait) {
+        try {
+            $ps = [PowerShell]::Create()
+            [void]$ps.AddScript({
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                $wc = New-Object Net.WebClient
+                foreach ($u in 'https://api.ipify.org', 'https://ifconfig.me/ip', 'https://icanhazip.com') {
+                    try { $t = $wc.DownloadString($u).Trim(); if ($t) { return $t } } catch { }
+                }
+            })
+            $script:extAsync = $ps.BeginInvoke()
+            $script:extPs = $ps
+            $script:extStart = $Loop
+        } catch { $script:extDone = $Loop }
+    }
 }
 $cpu  = New-Counter 'Processor' '% Processor Time' '_Total'
 $perf = New-Counter 'Processor Information' '% Processor Performance' '_Total'
@@ -995,11 +1064,14 @@ $baseMhz = 0
 try { $baseMhz = [double]((Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1).MaxClockSpeed) } catch { }
 $loop = 0
 $procs = 0
+$addr = $null
 while ($true) {
     if ($ParentPid -gt 0 -and ($loop % 5) -eq 0) {
         if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }      # the window is gone: stop
     }
     if (($loop % 60) -eq 0) { Reset-Nets }
+    if (($loop % 5) -eq 0) { $addr = Get-LocalAddress }
+    Update-Ext $loop
     $out = New-Object System.Collections.ArrayList
     $cpuValue = -1
     if ($cpu) { $cpuValue = [int][math]::Round($cpu.NextValue()) }
@@ -1007,11 +1079,15 @@ while ($true) {
     if ($cpuValue -ge 0) { [void]$out.Add('cpu=' + [math]::Min(100, $cpuValue)) }
     if ($perf -and $baseMhz -gt 0) { [void]$out.Add('mhz=' + [int]($baseMhz * $perf.NextValue() / 100)) }
     if ($disk) { [void]$out.Add('disk=' + [int][math]::Min(100, [math]::Round($disk.NextValue()))) }
-    if ($script:nets.Count -gt 0) {
-        $sum = 0.0
-        foreach ($c in $script:nets) { $sum += $c.NextValue() }
-        [void]$out.Add('net=' + [int64]$sum)
+    if ($script:rx.Count -gt 0) {
+        $down = 0.0; $up = 0.0
+        foreach ($c in $script:rx) { $down += $c.NextValue() }
+        foreach ($c in $script:tx) { $up += $c.NextValue() }
+        [void]$out.Add('rx=' + [int64]$down)
+        [void]$out.Add('tx=' + [int64]$up)
     }
+    if ($addr) { [void]$out.Add('lip=' + $addr.Ip); [void]$out.Add('nic=' + $addr.Name) }
+    if ($script:ext) { [void]$out.Add('ext=' + $script:ext) }
     if (($loop % 5) -eq 0) { $procs = [Diagnostics.Process]::GetProcesses().Length }
     if ($procs -gt 0) { [void]$out.Add('procs=' + $procs) }
     try {
@@ -1099,6 +1175,14 @@ function script:Format-GuiGb {
     return ('{0:N1} GB' -f $gb)
 }
 
+function script:Format-GuiSpeed {
+    # bytes per second -> "3.2 Mbps" / "640 Kbps" (network speeds are quoted in bits)
+    param([double]$BytesPerSecond)
+    $bits = $BytesPerSecond * 8
+    if ($bits -ge 1000000) { return ('{0:N1} Mbps' -f ($bits / 1000000)) }
+    return ('{0:N0} Kbps' -f ($bits / 1000))
+}
+
 function script:Test-GuiHealthRunning {
     for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if ($script:GuiJobs[$i].Key -eq 'HEALTH') { return $true } }
     return $false
@@ -1128,10 +1212,12 @@ function script:Get-GuiHomeSignature {
 function script:New-GuiLiveTile {
     # A Task-Manager style tile: title, big live value, one line of detail and (optionally) a 60-second graph.
     # It is updated IN PLACE every second by Update-GuiHomeLive - nothing is rebuilt.
-    param([string]$Id, [string]$Title, [bool]$Graph)
+    param([string]$Id, [string]$Title, [bool]$Graph, [bool]$Wide = $false)
     $gw = 176; $gh = 30
+    $tileWidth = 196
+    if ($Wide) { $gw = 240; $tileWidth = 260 }
     $tile = New-Object Windows.Controls.Border
-    $tile.Width = 196
+    $tile.Width = $tileWidth
     $tile.CornerRadius = New-Object Windows.CornerRadius 10
     $tile.Padding = New-Object Windows.Thickness 10, 7, 10, 8
     $tile.Margin = New-Object Windows.Thickness 0, 0, 8, 8
@@ -1162,7 +1248,7 @@ function script:New-GuiLiveTile {
     $s.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
     [void]$stack.Children.Add($s)
 
-    $entry = @{ Value = $v; Sub = $s; Line = $null; Fill = $null; Bar = $null; Role = 'Text'; W = $gw; H = $gh }
+    $entry = @{ Value = $v; Sub = $s; Line = $null; Line2 = $null; Fill = $null; Bar = $null; Role = 'Text'; W = $gw; H = $gh; Tile = $tile }
     if ($Graph) {
         $canvas = New-Object Windows.Controls.Canvas
         $canvas.Width = $gw; $canvas.Height = $gh
@@ -1177,6 +1263,14 @@ function script:New-GuiLiveTile {
         $line.SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Accent')
         [void]$canvas.Children.Add($fill)
         [void]$canvas.Children.Add($line)
+        if ($Id -eq 'net') {                                        # the network tile draws a second line: upload
+            $line2 = New-Object Windows.Shapes.Polyline
+            $line2.StrokeThickness = 1.5
+            $line2.StrokeLineJoin = 'Round'
+            $line2.SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Group')
+            [void]$canvas.Children.Add($line2)
+            $entry.Line2 = $line2
+        }
         [void]$stack.Children.Add($canvas)
         $entry.Line = $line; $entry.Fill = $fill
     } else {
@@ -1238,6 +1332,17 @@ function script:Update-GuiLiveGraph {
     $area.Add((New-Object Windows.Point $e.W, $e.H))
     $e.Line.Points = $points
     $e.Fill.Points = $area
+    $list2 = $script:GuiHist[$Id + '2']
+    if ($e.Line2 -and $list2 -and $list2.Count -ge 2) {
+        $count2 = $list2.Count
+        $points2 = New-Object Windows.Media.PointCollection
+        for ($i = 0; $i -lt $count2; $i++) {
+            $x = $e.W - ($count2 - 1 - $i) * $step
+            $y = $e.H - 1 - ([Math]::Min([double]$list2[$i], $max) / $max) * ($e.H - 3)
+            $points2.Add((New-Object Windows.Point $x, $y))
+        }
+        $e.Line2.Points = $points2
+    }
 }
 
 function script:Add-GuiLivePoint {
@@ -1250,6 +1355,8 @@ function script:Add-GuiLivePoint {
     if ($Max -le 0) {
         $Max = 1
         for ($i = 0; $i -lt $list.Count; $i++) { if ([double]$list[$i] -gt $Max) { $Max = [double]$list[$i] } }
+        $other = $script:GuiHist[$Id + '2']
+        if ($other) { for ($i = 0; $i -lt $other.Count; $i++) { if ([double]$other[$i] -gt $Max) { $Max = [double]$other[$i] } } }
     }
     $script:GuiHistMax[$Id] = $Max
     Update-GuiLiveGraph $Id
@@ -1343,28 +1450,36 @@ function script:Update-GuiHomeLive {
         }
     } catch { }
 
-    # Drive: space every 5 seconds, activity from the helper
+    # Drives: every 5 seconds, ALL fixed and removable drives that are ready; activity (all disks together) from the helper
     try {
         if ($tick % 5 -eq 1 -or -not $script:GuiDiskSub) {
-            $di = New-Object IO.DriveInfo ([string]$env:SystemDrive)
-            if ($di.IsReady -and $di.TotalSize -gt 0) {
+            $lines = New-Object System.Collections.ArrayList
+            $worst = 0
+            $sysDrive = ([string]$env:SystemDrive).ToUpper()
+            foreach ($di in [IO.DriveInfo]::GetDrives()) {
+                if ([string]$di.DriveType -ne 'Fixed' -and [string]$di.DriveType -ne 'Removable') { continue }
+                if (-not $di.IsReady -or $di.TotalSize -le 0) { continue }
                 $used = [int][math]::Round(100 * ([double]$di.TotalSize - [double]$di.AvailableFreeSpace) / [double]$di.TotalSize)
-                $script:GuiDiskUsed = $used
-                $script:GuiDiskSub = ('{0}% full  |  {1} free of {2}' -f $used, (Format-GuiGb $di.AvailableFreeSpace), (Format-GuiGb $di.TotalSize))
-                $script:GuiSysMap['H.Disk'] = ('{0}|{1} free of {2} ({3})' -f $used, (Format-GuiGb $di.AvailableFreeSpace), (Format-GuiGb $di.TotalSize), [string]$env:SystemDrive)
+                if ($used -gt $worst) { $worst = $used }
+                $driveName = ([string]$di.Name).TrimEnd('\')
+                if ($lines.Count -lt 5) { [void]$lines.Add(('{0}  {1}% full  |  {2} free of {3}' -f $driveName, $used, (Format-GuiGb $di.AvailableFreeSpace), (Format-GuiGb $di.TotalSize))) }
+                if ($driveName.ToUpper() -eq $sysDrive) {
+                    $script:GuiSysMap['H.Disk'] = ('{0}|{1} free of {2} ({3})' -f $used, (Format-GuiGb $di.AvailableFreeSpace), (Format-GuiGb $di.TotalSize), $driveName)
+                }
             }
+            if ($lines.Count -gt 0) { $script:GuiDiskSub = ($lines.ToArray() -join "`n"); $script:GuiDiskUsed = $worst }
         }
         if ($script:GuiDiskSub) {
             $role = 'Text'; if ($script:GuiDiskUsed -ge 95) { $role = 'Bad' } elseif ($script:GuiDiskUsed -ge 90) { $role = 'Warn' }
             if ($m.ContainsKey('disk')) {
                 $act = [int]$m['disk']
-                Set-GuiLive 'disk' ('{0}%' -f $act) ('active  |  ' + $script:GuiDiskSub) $role
+                Set-GuiLive 'disk' ('{0}%' -f $act) $script:GuiDiskSub $role
                 Add-GuiLivePoint 'disk' $act 100
-            } else { Set-GuiLive 'disk' ('{0}%' -f $script:GuiDiskUsed) $script:GuiDiskSub $role }
+            } else { Set-GuiLive 'disk' ('{0}% full' -f $script:GuiDiskUsed) $script:GuiDiskSub $role }
         }
     } catch { }
 
-    # Internet check every 10 seconds (asynchronous: nothing waits), speed from the helper
+    # Internet check every 10 seconds (asynchronous: nothing waits)
     try {
         if ($script:GuiPingTask) {
             if ($script:GuiPingTask.IsCompleted) {
@@ -1380,16 +1495,26 @@ function script:Update-GuiHomeLive {
             $script:GuiPingStarted = Get-Date
         }
     } catch { $script:GuiPingTask = $null }
+
+    # Network: download and upload speed, local and public address (all from the helper's file)
     try {
-        $netState = 'Checking the internet...'; $netRole = 'Text'
+        $netRole = 'Text'
+        $state = 'Checking the internet...'
         $hn = Get-GuiHealth 'H.Net'
-        if ($hn) { if ($hn.Pct -lt 0) { $netState = 'Offline'; $netRole = 'Bad' } else { $netState = ('Online  |  {0} ms' -f $hn.Pct) } }
-        if ($m.ContainsKey('net')) {
-            $mbps = [double]$m['net'] * 8 / 1000000
-            if ($mbps -ge 1) { $speed = ('{0:N1} Mbps' -f $mbps) } else { $speed = ('{0:N0} Kbps' -f ($mbps * 1000)) }
-            Set-GuiLive 'net' $speed $netState $netRole
-            Add-GuiLivePoint 'net' $mbps 0
-        } else { Set-GuiLive 'net' '--' $netState $netRole }
+        if ($hn) { if ($hn.Pct -lt 0) { $state = 'Offline'; $netRole = 'Bad' } else { $state = ('Online  {0} ms' -f $hn.Pct) } }
+        if ($m.ContainsKey('nic')) { $state += ('  |  ' + $m['nic']) }
+        $local = '--'; $public = '--'
+        if ($m.ContainsKey('lip')) { $local = [string]$m['lip'] }
+        if ($m.ContainsKey('ext')) { $public = [string]$m['ext'] }
+        $detail = ('Local {0}  |  Public {1}' -f $local, $public) + "`n" + $state
+        if ($m.ContainsKey('rx') -and $m.ContainsKey('tx')) {
+            $downBytes = [double]$m['rx']; $upBytes = [double]$m['tx']
+            $arrowDown = [string][char]0x2193; $arrowUp = [string][char]0x2191
+            $speedText = ('{0} {1}   {2} {3}' -f $arrowDown, (Format-GuiSpeed $downBytes), $arrowUp, (Format-GuiSpeed $upBytes))
+            Set-GuiLive 'net' $speedText $detail $netRole
+            Add-GuiLivePoint 'net2' ($upBytes * 8 / 1000000) 0
+            Add-GuiLivePoint 'net' ($downBytes * 8 / 1000000) 0
+        } else { Set-GuiLive 'net' '--' $detail $netRole }
     } catch { }
 
     # Battery (one quick call; the health and type come from the slower check)
@@ -1553,8 +1678,12 @@ function script:Show-GuiHome {
         }
         [void]$liveWrap.Children.Add((New-GuiLiveTile 'cpu' $cpuTitle $true))
         [void]$liveWrap.Children.Add((New-GuiLiveTile 'ram' $ramTitle $true))
-        [void]$liveWrap.Children.Add((New-GuiLiveTile 'disk' ('DISK  ' + [string]$env:SystemDrive) $true))
-        [void]$liveWrap.Children.Add((New-GuiLiveTile 'net' 'NETWORK' $true))
+        $diskTile = New-GuiLiveTile 'disk' 'DISKS  activity and space' $true $true
+        $hd = Get-GuiHealth 'H.Disks'
+        if ($hd) { $diskTile.ToolTip = ($hd.Text -replace ' ;; ', "`n") }
+        [void]$liveWrap.Children.Add($diskTile)
+        [void]$liveWrap.Children.Add((New-GuiLiveTile 'net' 'NETWORK  download / upload' $true $true))
+        $script:GuiLive['net'].Value.FontSize = 17
         [void]$liveWrap.Children.Add((New-GuiLiveTile 'bat' $batTitle $false))
     } catch { Write-Log ('Home live tiles: ' + $_.Exception.Message) 'WARN' }
     [void]$page.Children.Add($liveWrap)
@@ -1625,6 +1754,7 @@ function script:Show-GuiHome {
         $h = Get-GuiHealth 'H.Winget';     if ($h -and $h.Pct -ne 1) { [void]$notes.Add(@('Winget is not installed or not ready.', 'WINGET', 'Install or repair winget')) }
         $h = Get-GuiHealth 'H.Reboot';     if ($h -and $h.Pct -eq 1) { [void]$notes.Add(@('A restart is waiting - restart before installing more.', '', '')) }
         $h = Get-GuiHealth 'H.Disk';       if ($h -and $h.Pct -ge 90) { [void]$notes.Add(@('The system drive is almost full.', '', '')) }
+        $h = Get-GuiHealth 'H.Disks';      if ($h -and $h.Text -match ', (Warning|Unhealthy)\)') { [void]$notes.Add(@(('A disk reports a problem: ' + (($h.Text -split ' ;; ' | Where-Object { $_ -match ', (Warning|Unhealthy)\)' } | Select-Object -First 1))), '', '')) }
         $h = Get-GuiHealth 'H.Battery';    if ($h -and $h.Pct -ge 0 -and $h.Pct -lt 60) { [void]$notes.Add(@(('The battery holds only {0}% of its original capacity.' -f $h.Pct), '', '')) }
         $loaded = ($map.Contains('H.Net') -and $map.Contains('H.Activation') -and $map.Contains('H.Reboot'))
         if ($notes.Count -gt 0 -or $loaded) {
