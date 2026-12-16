@@ -81,12 +81,12 @@ The speed test shows a live progress bar for ping, download and upload: in the w
 
 The window opens on a Home page that behaves like a small Task Manager.
 
-- **LIVE tiles** update in place every second, with a 60-second graph: CPU (percentage, speed, cores, process count), Memory (used, type and speed, slots), Disk (activity, space left), Network (speed, internet check) and Battery (percentage, charging state, time left, type and health in one tile). A desktop PC shows "None" for the battery.
+- **LIVE tiles** update in place every second, with a 60-second graph: CPU (percentage, speed, cores, process count), Memory (used, type and speed, slots), Disk (activity of all disks together, plus space on every fixed or removable drive, with each disk's type and health on hover), Network (download and upload speed on one graph, local and public IP address, internet check) and Battery (percentage, charging state, time left, type and health in one tile). A desktop PC shows "None" for the battery.
 - **CHECKS** (Windows licence, winget, pending restart) are read by a helper in the background. **Refresh** reads them again, and they also refresh after every tool finishes.
 - **Needs attention** appears only when something is wrong, with fix buttons (for example "Auto fix connection" when there is no internet).
 - **Quick start** buttons and a list of what has run in this session.
 
-CPU, disk activity and network speed come from a small background helper that runs only while Home is open, at low priority, and stops when you leave the page or close the window. On a Windows that is not in English the helper may not find the counters; the other tiles still work. The **Home** button returns to the page. To open on the first category instead, set `"StartPage": "Menu"` in config.json.
+CPU, disk activity, network speed and the public IP address (looked up from api.ipify.org, every 5 minutes at most) come from a small background helper that runs only while Home is open, at low priority, and stops when you leave the page or close the window. On a Windows that is not in English the helper may not find the counters; the other tiles still work. The **Home** button returns to the page. To open on the first category instead, set `"StartPage": "Menu"` in config.json.
 
 ## Licence
 
