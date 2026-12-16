@@ -79,7 +79,14 @@ The speed test shows a live progress bar for ping, download and upload: in the w
 
 ## Home dashboard
 
-The window opens on a Home page: a banner with the PC's model, serial, CPU, memory and Windows version, live health tiles (system drive, memory, battery health, internet, Windows licence, winget, pending restart), a "needs attention" list with fix buttons (for example "Auto fix connection" when there is no internet, or "Activate Windows (OEM)" when Windows is not activated), quick-start buttons, and a list of what has run in this session. The health tiles fill in a few seconds after the window opens. The **Home** button at the top of the left side returns to it. To open on the first category instead, set `"StartPage": "Menu"` in config.json.
+The window opens on a Home page that behaves like a small Task Manager.
+
+- **LIVE tiles** update in place every second, with a 60-second graph: CPU (percentage, speed, cores, process count), Memory (used, type and speed, slots), Disk (activity, space left), Network (speed, internet check) and Battery (percentage, charging state, time left, type and health in one tile). A desktop PC shows "None" for the battery.
+- **CHECKS** (Windows licence, winget, pending restart) are read by a helper in the background. **Refresh** reads them again, and they also refresh after every tool finishes.
+- **Needs attention** appears only when something is wrong, with fix buttons (for example "Auto fix connection" when there is no internet).
+- **Quick start** buttons and a list of what has run in this session.
+
+CPU, disk activity and network speed come from a small background helper that runs only while Home is open, at low priority, and stops when you leave the page or close the window. On a Windows that is not in English the helper may not find the counters; the other tiles still work. The **Home** button returns to the page. To open on the first category instead, set `"StartPage": "Menu"` in config.json.
 
 ## Licence
 
