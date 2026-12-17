@@ -981,6 +981,14 @@ function Get-OneClickOptions {
     return $list.ToArray()
 }
 
+function Add-FailedKey {
+    # When the window started this run it hands over a status file: a tool that failed is written to a small side file next to it,
+    # so the window can offer "Retry failed". Does nothing when run from the text menu.
+    param([string]$Key)
+    if (-not $env:BLUESETUP_STATUS) { return }
+    try { Add-Content -LiteralPath ($env:BLUESETUP_STATUS + '.failed') -Value $Key -ErrorAction Stop } catch { }
+}
+
 function Invoke-ToolGroup {
     # Runs a list of steps. A step is a list of tool keys that start together; the next step starts after the
     # previous one has finished. The last step is only started (its tools keep running on their own).
@@ -1005,6 +1013,7 @@ function Invoke-ToolGroup {
         Write-Status ('Step {0} of {1}: {2}' -f $stepNumber, $steps.Count, ($stepNames -join ', ')) 'Dim'
 
         $running = New-Object System.Collections.ArrayList
+        $runKeys = New-Object System.Collections.ArrayList
         if ($downloads) {
             $mine = New-Object System.Collections.ArrayList
             for ($d = 0; $d -lt $downloads.Count; $d++) { if ($keys -contains $downloads[$d].Key) { [void]$mine.Add($downloads[$d]) } }
@@ -1014,8 +1023,8 @@ function Invoke-ToolGroup {
         }
         foreach ($k in $keys) {
             $ok = Invoke-ToolByKey -Key $k -Depth ($Depth + 1) -InGroup $true
-            if (-not $ok) { $problems++ }
-            elseif ($script:LastStart) { [void]$running.Add($script:LastStart) }
+            if (-not $ok) { $problems++; Add-FailedKey $k }
+            elseif ($script:LastStart) { [void]$running.Add($script:LastStart); [void]$runKeys.Add($k) }
         }
 
         if ($stepNumber -ge $steps.Count -and -not $script:GuiQueue) {
@@ -1035,6 +1044,7 @@ function Invoke-ToolGroup {
             if ($job.Type -ne 'exe' -and $null -ne $code -and $code -ne 0) {
                 Write-Status ('{0} finished with exit code {1}.' -f $job.Name, $code) 'Warn'
                 $problems++
+                Add-FailedKey ([string]$runKeys[$r])
             } else {
                 Write-Status ('{0} finished.' -f $job.Name) 'Good'
             }
