@@ -77,6 +77,21 @@ A `ps1` or `web` tool is normally run hidden and its output is shown in Live act
 
 The speed test shows a live progress bar for ping, download and upload: in the window it sits in a strip under the Live activity log, in the text menu it redraws in place. If the Ookla CLI sends no progress events, a spinner is shown and the result appears at the end.
 
+## Folders
+
+```
+Run.ps1, Gui.ps1            the launcher and the window (these two stay at the top, so the short link keeps working)
+config.json, tools.json,    settings and tool lists (extra.json is yours)
+extra.json, extra.example.json
+Update-ToolHashes.ps1       local hash updater (the GitHub Action does the same online)
+scripts/                    the helper scripts: NetDoctor, OemActivate, Settings, SystemInfo, Winget
+apps/                       the programs: Ninite, the Office installers, LCDtest, MemTest64 ...
+docs/                       notes and charts
+.github/workflows/          pin-hashes.yml (keeps the pinned hashes right); organize-files.yml (one-time mover)
+```
+
+Tool links use `{Scripts}` and `{Apps}`, which `config.json` points at `scripts/` and `apps/`. To move a folder later, change those two lines and nothing else. A link to a file at the top of the repository uses `{Base}/name`.
+
 ## Home dashboard
 
 The window opens on a Home page that behaves like a small Task Manager.
