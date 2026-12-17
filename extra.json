@@ -28,7 +28,7 @@
           "Name": "RAR-License",
           "Desc": "WinRAR License",
           "Type": "ps1",
-          "Url": "https://raw.githubusercontent.com/BlueStreak79/Setup-v2.0/refs/heads/main/rarreg.ps1",
+          "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/rarreg.ps1",
           "Visible": true,
           "OneClick": true,
           "Step": 2,
@@ -39,8 +39,9 @@
           "Id": "TSForge",
           "Name": "Windows 10 ESU",
           "Desc": "Tool For Windows 10 ESU",
-          "Type": "cmd",
-          "Url": "https://raw.githubusercontent.com/BlueStreak79/Setup-v2.0/refs/heads/main/TSforge_Activation.cmd",
+          "Type": "ps1",
+          "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_TSF-ESU.ps1",
+          "Visible": true,
           "OneClick": true,
           "Windows": "10",
           "Step": 1,
@@ -48,14 +49,24 @@
           "Sha256": "565ab59ca47e726bffa51dd7ae25343a239666095906f4e800f92d9bdeb82af2"
         },
         {
-          "Id": "CUSTOM4",
-          "Name": "Custom tool 4",
-          "Desc": "",
-          "Type": "exe",
-          "Url": "",
+          "Id": "ActWin",
+          "Name": "Activate Windows",
+          "Desc": "Activate Windows using MassGrave",
+          "Type": "ps1",
+          "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Win.ps1",
+          "Visible": true,
           "OneClick": false,
-          "Step": 2,
-          "Enabled": false
+          "Enabled": true
+        },
+        {
+          "Id": "ActOff",
+          "Name": "Activate Office",
+          "Desc": "Activate Office using MassGrave",
+          "Type": "ps1",
+          "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Off.ps1",
+          "Visible": true,
+          "OneClick": false,
+          "Enabled": true
         }
       ]
     }
