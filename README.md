@@ -92,6 +92,29 @@ docs/                       notes and charts
 
 Tool links use `{Scripts}` and `{Apps}`, which `config.json` points at `scripts/` and `apps/`. To move a folder later, change those two lines and nothing else. A link to a file at the top of the repository uses `{Base}/name`.
 
+## Keyboard
+
+The whole window works without a mouse. Press F1 in the window for this list.
+
+| Keys | What they do |
+|---|---|
+| 1 - 9 | Start the numbered card with that number (type two digits for 10 and up) |
+| Tab / Shift+Tab | Move to the next / previous button |
+| Arrow keys | Move around the buttons and tick-boxes |
+| Enter or Space | Press the button (Space also ticks a box; Enter ticks too) |
+| Ctrl+1 - 9 | Open the entries on the left (Ctrl+1 is Home) |
+| F6 | Jump between the left list and the page |
+| Esc or Backspace | Back |
+| H | Home |
+| F5 | Refresh the Home checks |
+| M | Open the menu |
+| Ctrl+A / Ctrl+N / Ctrl+D | On a tick list: select all / none / defaults |
+| Ctrl+Enter | On a tick list: Start |
+
+A bright ring shows which button has the keyboard focus. It only appears while you use the keyboard, not after a mouse click.
+
+The HARDWARE row on Home shows the total storage (SSD / HDD / NVMe), the memory slots (used and empty, with the largest size the board supports) and the drive slots. Windows can see every disk and every memory module, so those numbers are exact. It cannot see an empty SATA or M.2 socket; for those it shows what the BIOS lists, and says "not listed by this BIOS" when the BIOS lists nothing.
+
 ## Home dashboard
 
 The window opens on a Home page that behaves like a small Task Manager.
