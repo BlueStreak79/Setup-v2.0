@@ -110,6 +110,9 @@ The whole window works without a mouse. Press F1 in the window for this list.
 | M | Open the menu |
 | Ctrl+A / Ctrl+N / Ctrl+D | On a tick list: select all / none / defaults |
 | Ctrl+Enter | On a tick list: Start |
+| R | Retry the items that failed |
+| K | Open the post-setup checklist |
+| C | Compact / comfortable layout |
 
 A bright ring shows which button has the keyboard focus. It only appears while you use the keyboard, not after a mouse click.
 
@@ -125,6 +128,30 @@ The window opens on a Home page that behaves like a small Task Manager.
 - **Quick start** buttons and a list of what has run in this session.
 
 CPU, disk activity, network speed and the public IP address (looked up from api.ipify.org, every 5 minutes at most) come from a small background helper that runs only while Home is open, at low priority, and stops when you leave the page or close the window. On a Windows that is not in English the helper may not find the counters; the other tiles still work. The **Home** button returns to the page. To open on the first category instead, set `"StartPage": "Menu"` in config.json.
+
+### Click a tile for details
+
+Every tile on Home opens a small pop-up with the details when you click it: the disks with their health, each memory module, the battery with its charge cycles, the missing drivers with their VEN / DEV numbers, the addresses of the network, and so on. Esc closes it.
+
+### Battery cycles and missing drivers
+
+The battery tile adds the number of charge cycles when the battery reports them (many do not). The Drivers tile counts devices that Windows has no working driver for (disabled and disconnected devices are not counted). The count also appears under "Needs attention" with a button for Device Manager.
+
+### Post-setup checklist
+
+Home, Quick start, "Post-setup checklist" (or the K key). It shows the licence, Windows updates waiting, restart, drivers, antivirus, BitLocker, internet, winget, free space on the system drive, battery health, power plan, time zone, default browser and the PC name. The list fills in as the answers arrive; Windows Update is the slow one and is read in the background, so the window stays quick. BitLocker needs the window to run as administrator.
+
+### Retry failed items
+
+When a tool fails inside the one-click setup (or on its own), it is remembered. "Needs attention" then shows "Retry failed", and the R key does the same: only the failed items run again, not the whole list. A tool that works the second time drops off the list. (This needs the new Run.ps1 and Gui.ps1 together.)
+
+### Handover report
+
+Home, Quick start: "Copy report" copies a report, "Save report..." saves it as a text file (pick the Desktop or a USB stick). It holds the PC details, storage, memory and slots, battery, the checklist, what ran in this session and what failed. Nothing is written until you press the button.
+
+### Alerts and compact layout
+
+When a job that ran 8 seconds or longer finishes, a sound plays and, if the window is in the background, the taskbar button turns green (all fine) or red (something failed) until you click the window. Switch it off with `"Alerts": "Off"` in config.json or in the 3-line menu. `"Compact": true` (or the C key, or the menu) gives smaller cards without descriptions and a tighter left list.
 
 ## Licence
 
