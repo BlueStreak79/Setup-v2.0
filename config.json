@@ -27,8 +27,8 @@
   "_vars": "Links in tools.json use these as {Base}, {Scripts}, {Apps}. Moving files? Change the value here, once.",
   "Vars": {
     "Base": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main",
-    "Scripts": "{Base}",
-    "Apps": "{Base}"
+    "Scripts": "{Base}/scripts",
+    "Apps": "{Base}/apps"
   },
   "_catalogs": "Every link here is loaded and merged, in order; later files win on the same key. extra.json is yours to fill in. A link can also be a list of mirrors: [\"main link\", \"backup link\"].",
   "Catalogs": [

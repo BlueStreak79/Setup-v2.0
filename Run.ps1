@@ -43,7 +43,7 @@ $script:Defaults = [pscustomobject]@{
     GuiUrl          = '{Base}/Gui.ps1' # the window version of the menu
     CacheBust       = $true            # add a changing ?cb= number to GitHub links so you always get the newest uploaded file
     AutoRun         = ''               # a menu key to run automatically at start, for example 'F' (or set $env:BLUESETUP_RUN first)
-    Vars            = [pscustomobject]@{ Base = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main'; Scripts = '{Base}'; Apps = '{Base}' }
+    Vars            = [pscustomobject]@{ Base = 'https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main'; Scripts = '{Base}/scripts'; Apps = '{Base}/apps' }
     Catalogs        = @('{Base}/tools.json')
 }
 
