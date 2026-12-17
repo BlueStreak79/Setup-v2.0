@@ -58,6 +58,10 @@ function Update-OneTool {
     if (-not $source) { return }
     $leaf = Split-Path -Leaf (($source -split '\?')[0])
     $file = Join-Path $Folder $leaf
+    if (-not (Test-Path -LiteralPath $file)) {                      # files may live in sub-folders (scripts, apps ...)
+        $found = Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter $leaf -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $file = $found.FullName }
+    }
 
     if (-not (Test-Path -LiteralPath $file)) {
         Write-Host ('{0,-38} file not found: {1}' -f $Label, $leaf) -ForegroundColor Yellow
