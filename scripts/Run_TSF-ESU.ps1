@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 # URL of the file to download
-$DownloadURL = "https://github.com/ch4ins4w13/Activator/raw/refs/heads/main/TSF-ESU.cmd"
+$DownloadURL = "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/extras/mas/TSforge_Activation.cmd"
 
 # Path to save the downloaded file
 $FilePath = "$env:TEMP\TSF-ESU.cmd"
