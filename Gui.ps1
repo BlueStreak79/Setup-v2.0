@@ -405,6 +405,84 @@ function Get-HealthRows {
             $rows.Add((New-InfoRow 'H.RamInfo' ('{0}|{1}|{2}' -f $mods.Count, $label, $slots)))
         }
     } catch { }
+    $sataUsed = 0
+    $nvmeUsed = 0
+    try {
+        # Storage totals: internal disks only (USB sticks and cards are counted apart). Bus type tells SATA from NVMe.
+        $pd = @(Get-PhysicalDisk -ErrorAction Stop)
+        $cSsd = 0; $cHdd = 0; $cOth = 0; $cUsb = 0; $cInternal = 0; $bytes = 0.0
+        foreach ($d in $pd) {
+            $bus = [string]$d.BusType
+            $media = [string]$d.MediaType
+            if ($bus -eq 'USB' -or $bus -eq 'SD' -or $bus -eq 'MMC') { $cUsb++; continue }
+            $cInternal++
+            $bytes += [double]$d.Size
+            if ($bus -eq 'NVMe') { $nvmeUsed++; $cSsd++ }
+            elseif ($media -eq 'SSD') { $cSsd++ }
+            elseif ($media -eq 'HDD') { $cHdd++ }
+            else { $cOth++ }
+            if ($bus -eq 'SATA' -or $bus -eq 'ATA') { $sataUsed++ }
+        }
+        if ($pd.Count -gt 0) {
+            $rows.Add((New-InfoRow 'H.Storage' ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}' -f $cInternal, $cSsd, $cHdd, $cOth, $nvmeUsed, $sataUsed, $cUsb, (Format-Gb $bytes))))
+        }
+    } catch { }
+    try {
+        # Memory slots (from the BIOS): every module listed is a filled slot, the memory array says how many slots the board has.
+        $mods = @(Get-CimSafe Win32_PhysicalMemory)
+        $arrays = @(Get-CimSafe Win32_PhysicalMemoryArray)
+        $slotTotal = 0
+        $maxKb = 0.0
+        foreach ($a in $arrays) {
+            if ($arrays.Count -gt 1 -and [int]$a.Use -ne 3) { continue }
+            $slotTotal += [int]$a.MemoryDevices
+            if ($a.MaxCapacityEx) { $maxKb += [double]$a.MaxCapacityEx } elseif ($a.MaxCapacity) { $maxKb += [double]$a.MaxCapacity }
+        }
+        if ($slotTotal -le 0) { foreach ($a in $arrays) { $slotTotal += [int]$a.MemoryDevices } }
+        if ($mods.Count -gt 0) {
+            if ($slotTotal -lt $mods.Count) { $slotTotal = $mods.Count }
+            $installed = 0.0
+            $detail = New-Object System.Collections.ArrayList
+            foreach ($m in $mods) {
+                $installed += [double]$m.Capacity
+                $where = [string]$m.DeviceLocator
+                if (-not $where.Trim()) { $where = [string]$m.BankLabel }
+                $speed = [int]$m.ConfiguredClockSpeed
+                if ($speed -le 0) { $speed = [int]$m.Speed }
+                $line = ('{0}: {1}' -f $where.Trim(), (Format-Gb ([double]$m.Capacity)))
+                if ($speed -gt 0) { $line += (' {0} MHz' -f $speed) }
+                $maker = ([string]$m.Manufacturer).Trim()
+                if ($maker -match '^[A-Za-z]' -and $maker -notmatch '^(Unknown|Undefined|Manufacturer)') { $line += (' ' + $maker) }
+                [void]$detail.Add(($line -replace '[\|\r\n]', ' '))
+            }
+            $maxText = ''
+            if ($maxKb -gt 0) { $maxText = ('{0} GB' -f [math]::Round($maxKb / 1048576)) }
+            $rows.Add((New-InfoRow 'H.RamSlots' ('{0}|{1}|{2}|{3}|{4}' -f $mods.Count, $slotTotal, (Format-Gb $installed), $maxText, ($detail.ToArray() -join ' ;; '))))
+        }
+    } catch { }
+    try {
+        # SATA ports and M.2 / PCIe slots. Windows cannot see an empty socket by itself, so this only uses what the BIOS lists
+        # (-1 = the BIOS does not list them).
+        $sataTotal = -1
+        $ports = @(Get-CimSafe Win32_PortConnector | Where-Object { (([string]$_.InternalReferenceDesignator) + ' ' + ([string]$_.ExternalReferenceDesignator)) -match 'SATA' })
+        if ($ports.Count -gt 0 -and $ports.Count -ge $sataUsed) { $sataTotal = $ports.Count }
+        $m2Total = -1; $m2Free = 0; $m2Used = 0; $pcieTotal = -1; $pcieFree = 0
+        $slots = @(Get-CimSafe Win32_SystemSlot)
+        if ($slots.Count -gt 0) {
+            $m2 = @($slots | Where-Object { (([string]$_.SlotDesignation) + ' ' + ([string]$_.Tag)) -match 'M\.?2|M-?Key|NVMe' })
+            $pcie = @($slots | Where-Object { (([string]$_.SlotDesignation) + ' ' + ([string]$_.Tag)) -match 'PCI' -and (([string]$_.SlotDesignation) + ' ' + ([string]$_.Tag)) -notmatch 'M\.?2|M-?Key|NVMe' })
+            if ($m2.Count -gt 0) {
+                $m2Total = $m2.Count
+                $m2Free = @($m2 | Where-Object { [int]$_.CurrentUsage -eq 3 }).Count
+                $m2Used = @($m2 | Where-Object { [int]$_.CurrentUsage -eq 4 }).Count
+            }
+            if ($pcie.Count -gt 0) {
+                $pcieTotal = $pcie.Count
+                $pcieFree = @($pcie | Where-Object { [int]$_.CurrentUsage -eq 3 }).Count
+            }
+        }
+        $rows.Add((New-InfoRow 'H.Ports' ('1|{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $sataTotal, $sataUsed, $m2Total, $m2Free, $m2Used, $pcieTotal, $pcieFree)))
+    } catch { }
     try {
         $ping = New-Object Net.NetworkInformation.Ping
         $reply = $ping.Send('1.1.1.1', 1500)
@@ -781,6 +859,11 @@ function script:Update-GuiActivity {
     if ($script:GuiWarmDue -and (Get-Date) -ge $script:GuiWarmDue) {           # prepare the next waiting helper
         $script:GuiWarmDue = $null
         if (-not $script:GuiWarm) { Start-GuiWarmWorker }
+    }
+    if ($script:GuiNumDue -and (Get-Date) -ge $script:GuiNumDue) { try { Complete-GuiNumberKey } catch { $script:GuiNumBuf = ''; $script:GuiNumDue = $null } }
+    if ($script:GuiFocusMenu) {
+        $script:GuiFocusMenu = $false
+        try { if ($script:GuiWindow.FindName('MainMenuPopup').IsOpen) { [void]$script:GuiWindow.FindName('MenuTextBtn').Focus() } } catch { }
     }
     if ($script:GuiHome -and $script:GuiLiveDue -and (Get-Date) -ge $script:GuiLiveDue) {
         try { Update-GuiHomeLive } catch { $script:GuiLiveDue = (Get-Date).AddSeconds(5); Write-Log ('Home live refresh: ' + $_.Exception.Message) 'WARN' }
@@ -1162,6 +1245,45 @@ function script:New-GuiHomeTile {
         $p.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, $Role)
         $p.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'CardHover')
         [void]$stack.Children.Add($p)
+    }
+    $tile.Child = $stack
+    return $tile
+}
+
+function script:New-GuiInfoTile {
+    # A wider tile: a big value and a few small lines under it (the HARDWARE row on Home).
+    param([string]$Title, [string]$Value, [string[]]$Lines, [int]$Width, [string]$Tip)
+    $tile = New-Object Windows.Controls.Border
+    $tile.Width = $Width
+    $tile.CornerRadius = New-Object Windows.CornerRadius 10
+    $tile.Padding = New-Object Windows.Thickness 10, 7, 10, 8
+    $tile.Margin = New-Object Windows.Thickness 0, 0, 8, 8
+    $tile.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    if ($Tip) { $tile.ToolTip = $Tip }
+    $stack = New-Object Windows.Controls.StackPanel
+    $t = New-Object Windows.Controls.TextBlock
+    $t.Text = $Title.ToUpper()
+    $t.FontSize = 10
+    $t.TextTrimming = 'CharacterEllipsis'
+    $t.FontWeight = [Windows.FontWeights]::SemiBold
+    $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($t)
+    $v = New-Object Windows.Controls.TextBlock
+    $v.Text = $Value
+    $v.FontSize = 16
+    $v.FontWeight = [Windows.FontWeights]::Bold
+    $v.Margin = New-Object Windows.Thickness 0, 2, 0, 3
+    $v.TextTrimming = 'CharacterEllipsis'
+    $v.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$stack.Children.Add($v)
+    foreach ($line in @($Lines)) {
+        if (-not $line) { continue }
+        $l = New-Object Windows.Controls.TextBlock
+        $l.Text = $line
+        $l.FontSize = 11
+        $l.TextTrimming = 'CharacterEllipsis'
+        $l.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        [void]$stack.Children.Add($l)
     }
     $tile.Child = $stack
     return $tile
@@ -1688,6 +1810,65 @@ function script:Show-GuiHome {
     } catch { Write-Log ('Home live tiles: ' + $_.Exception.Message) 'WARN' }
     [void]$page.Children.Add($liveWrap)
 
+    # ---- HARDWARE: storage and memory totals, filled and empty slots (read once by the helper, shown when it has finished) ----
+    try {
+        $hwSt = Get-GuiHealth 'H.Storage'
+        $hwRam = Get-GuiHealth 'H.RamSlots'
+        $hwPort = Get-GuiHealth 'H.Ports'
+        if ($hwSt -or $hwRam -or $hwPort) {
+            Add-GuiHomeHeading $page 'HARDWARE  storage and slots'
+            $hwWrap = New-Object Windows.Controls.WrapPanel
+            $nvmeCount = 0
+            if ($hwSt) {
+                $b = $hwSt.Text -split '\|'
+                if ($b.Count -ge 7) {
+                    $nvmeCount = [int]$b[3]
+                    $kinds = New-Object System.Collections.ArrayList
+                    if ([int]$b[0] -gt 0) { $k = ('SSD x{0}' -f [int]$b[0]); if ($nvmeCount -gt 0) { $k += (' ({0} NVMe)' -f $nvmeCount) }; [void]$kinds.Add($k) }
+                    if ([int]$b[1] -gt 0) { [void]$kinds.Add(('HDD x{0}' -f [int]$b[1])) }
+                    if ([int]$b[2] -gt 0) { [void]$kinds.Add(('Other x{0}' -f [int]$b[2])) }
+                    $l1 = 'No internal disk found'
+                    if ($kinds.Count -gt 0) { $l1 = ($kinds.ToArray() -join '  +  ') }
+                    $l2 = ('{0} internal disk(s)' -f $hwSt.Pct)
+                    if ([int]$b[5] -gt 0) { $l2 += ('   {0} USB' -f [int]$b[5]) }
+                    $tip = 'Storage'
+                    $hd2 = Get-GuiHealth 'H.Disks'
+                    if ($hd2) { $tip = ($hd2.Text -replace ' ;; ', "`n") }
+                    [void]$hwWrap.Children.Add((New-GuiInfoTile 'Storage' $b[6] @($l1, $l2) 215 $tip))
+                }
+            }
+            if ($hwRam) {
+                $bb = $hwRam.Text -split '\|', 4
+                if ($bb.Count -ge 4) {
+                    $used = [int]$hwRam.Pct
+                    $tot = [int]$bb[0]
+                    if ($tot -lt $used) { $tot = $used }
+                    if ($tot -gt 0) { $val = ('{0} of {1} slots used' -f $used, $tot) } else { $val = ('{0} module(s)' -f $used) }
+                    $r1 = ('{0} installed' -f $bb[1])
+                    if ($tot -gt 0) { $r1 += ('   {0} empty' -f ($tot - $used)) }
+                    $r2 = ''
+                    if ($bb[2]) { $r2 = ('Board supports up to {0}' -f $bb[2]) }
+                    [void]$hwWrap.Children.Add((New-GuiInfoTile 'Memory slots' $val @($r1, $r2) 215 ($bb[3] -replace ' ;; ', "`n")))
+                }
+            }
+            if ($hwPort) {
+                $pp = $hwPort.Text -split '\|'
+                if ($pp.Count -ge 7) {
+                    $sTot = [int]$pp[0]; $sUsed = [int]$pp[1]
+                    if ($sTot -gt 0) { $pv = ('SATA {0} of {1} used' -f $sUsed, $sTot); $p1 = ('SATA empty: {0}' -f ($sTot - $sUsed)) }
+                    else { $pv = ('SATA {0} in use' -f $sUsed); $p1 = 'SATA empty: not listed by this BIOS' }
+                    if ([int]$pp[2] -gt 0) { $p2 = ('M.2: {0} used, {1} free (of {2})' -f [int]$pp[4], [int]$pp[3], [int]$pp[2]) }
+                    else { $p2 = ('M.2/NVMe: {0} drive(s), free slots not listed' -f $nvmeCount) }
+                    $p3 = ''
+                    if ([int]$pp[5] -gt 0) { $p3 = ('PCIe slots: {0} free (of {1})' -f [int]$pp[6], [int]$pp[5]) }
+                    $ptip = "Windows cannot see an empty SATA or M.2 socket by itself.`nThese numbers come from what the BIOS lists; if it lists nothing, the free count says so.`nCheck the board manual to be sure."
+                    [void]$hwWrap.Children.Add((New-GuiInfoTile 'Drive slots' $pv @($p1, $p2, $p3) 215 $ptip))
+                }
+            }
+            [void]$page.Children.Add($hwWrap)
+        }
+    } catch { Write-Log ('Home hardware tiles: ' + $_.Exception.Message) 'WARN' }
+
     # ---- CHECKS: slower facts, read by the helper (Refresh reads them again) ----
     $headRow = New-Object Windows.Controls.DockPanel
     $headRow.Margin = New-Object Windows.Thickness 2, 10, 0, 8
@@ -1886,9 +2067,11 @@ function script:Invoke-GuiKey {
     if ((Get-ToolType $tool) -eq 'menu') {
         $script:GuiStack.Push($script:GuiMenuKey)
         Show-GuiPage $Key
+        Set-GuiPageFocus
     } elseif (Test-GuiTickPage $Key) {                                # an entry with tick-boxes
         $script:GuiStack.Push($script:GuiMenuKey)
         Show-GuiOptions $Key
+        Set-GuiPageFocus $true
     } else {
         Start-GuiAction $Key
     }
@@ -1910,6 +2093,144 @@ function script:Invoke-GuiNav {
     } else {
         Start-GuiAction $Key
     }
+}
+
+function script:Set-GuiRing {
+    # The focus ring around the button that has the keyboard focus is only drawn while the keyboard is in use (not after a mouse click).
+    param([bool]$On)
+    if ($script:GuiRingOn -eq $On) { return }
+    $script:GuiRingOn = $On
+    $v = 0.0
+    if ($On) { $v = 1.0 }
+    try { $script:GuiWindow.Resources['RingOn'] = [double]$v } catch { }
+}
+
+function script:Invoke-GuiButton {
+    param($Button)
+    if ($Button -and $Button.IsEnabled) { $Button.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+}
+
+function script:Test-GuiInside {
+    param($Element, $Container)
+    $d = $Element
+    for ($i = 0; $i -lt 60 -and $d; $i++) {
+        if ([object]::ReferenceEquals($d, $Container)) { return $true }
+        if ($d -isnot [Windows.Media.Visual]) { return $false }
+        $d = [Windows.Media.VisualTreeHelper]::GetParent($d)
+    }
+    return $false
+}
+
+function script:Set-GuiPageFocus {
+    # After the keyboard has changed the page, put the focus on its first item (the old page's button is gone, so the focus would be lost).
+    param([bool]$Ticks = $false)
+    try {
+        if (-not ([Windows.Input.InputManager]::Current.MostRecentInputDevice -is [Windows.Input.KeyboardDevice])) { return }
+        $page = $script:GuiWindow.FindName('Page')
+        $page.UpdateLayout()
+        if ($Ticks -and $script:GuiOptionBoxes -and $script:GuiOptionBoxes.Count -gt 0) { [void]$script:GuiOptionBoxes[0].Box.Focus(); return }
+        [void]$page.MoveFocus((New-Object Windows.Input.TraversalRequest ([Windows.Input.FocusNavigationDirection]::First)))
+    } catch { }
+}
+
+function script:Invoke-GuiBack {
+    if ($script:GuiStack.Count -gt 0) { Show-GuiPage ($script:GuiStack.Pop()); Set-GuiPageFocus }
+}
+
+function script:Complete-GuiNumberKey {
+    $n = 0
+    if ($script:GuiNumBuf) { [void][int]::TryParse([string]$script:GuiNumBuf, [ref]$n) }
+    $script:GuiNumBuf = ''
+    $script:GuiNumDue = $null
+    if ($n -ge 1 -and $n -le $script:GuiPageKeys.Count) { Invoke-GuiKey $script:GuiPageKeys[$n - 1] }
+}
+
+function script:Add-GuiNumberKey {
+    # Number keys start the numbered cards. With ten or more cards a second digit is waited for (0.7 s); with fewer it starts at once.
+    param([int]$Digit)
+    $count = $script:GuiPageKeys.Count
+    if ($count -eq 0) { return $false }
+    if ($script:GuiNumDue -and (Get-Date) -gt $script:GuiNumDue.AddSeconds(1)) { $script:GuiNumBuf = '' }
+    $buf = [string]$script:GuiNumBuf + [string]$Digit
+    $n = [int]$buf
+    if ($n -gt $count -or $n -lt 1) { $buf = [string]$Digit; $n = $Digit }
+    if ($n -lt 1 -or $n -gt $count) { $script:GuiNumBuf = ''; $script:GuiNumDue = $null; return $true }
+    $script:GuiNumBuf = $buf
+    if ($n * 10 -gt $count) { Complete-GuiNumberKey }
+    else { $script:GuiNumDue = (Get-Date).AddMilliseconds(700) }
+    return $true
+}
+
+function script:Show-GuiKeyHelp {
+    Add-GuiLogLine 'Info' 'KEYBOARD  1-9 start the numbered cards (two digits for 10 and up).  Tab / Shift+Tab and the arrow keys move around, Enter or Space presses.'
+    Add-GuiLogLine 'Info' 'KEYBOARD  Ctrl+1..9 open the entries on the left (Ctrl+1 = Home).  F6 jumps between the left list and the page.  Esc or Backspace = back.  H = Home.  F5 = refresh checks.  M = menu.'
+    Add-GuiLogLine 'Info' 'KEYBOARD  Tick lists: Space or Enter ticks,  Ctrl+A all,  Ctrl+N none,  Ctrl+D defaults,  Ctrl+Enter starts.'
+}
+
+function script:Invoke-GuiKeyDown {
+    # The window's one keyboard handler. Returns $true when it used the key.
+    param($Key)
+    $w = $script:GuiWindow
+    $name = $Key.ToString()
+    $mods = [Windows.Input.Keyboard]::Modifiers
+    $ctrl = $mods.HasFlag([Windows.Input.ModifierKeys]::Control)
+    $alt = $mods.HasFlag([Windows.Input.ModifierKeys]::Alt)
+    $focus = [Windows.Input.Keyboard]::FocusedElement
+    if ($focus -is [Windows.Controls.TextBox] -and (-not $focus.IsReadOnly -or $ctrl -or $name -match '^[A-Z]$')) { return $false }     # typing / copying in a text box is left alone
+    $side = $w.FindName('Sidebar')
+
+    if ($name -match '^(D|NumPad)([0-9])$' -and -not $alt) {
+        if ($ctrl) {                                                   # Ctrl+number = the entries on the left
+            $d = [int]$Matches[2]
+            if ($d -ge 1) {
+                $buttons = New-Object System.Collections.ArrayList
+                for ($i = 0; $i -lt $side.Children.Count; $i++) { if ($side.Children[$i] -is [Windows.Controls.Button]) { [void]$buttons.Add($side.Children[$i]) } }
+                if ($d -le $buttons.Count) { [void]$buttons[$d - 1].Focus(); Invoke-GuiButton $buttons[$d - 1] }
+            }
+            return $true
+        }
+        return (Add-GuiNumberKey ([int]$Matches[2]))
+    }
+    if ($name -eq 'F1') { Show-GuiKeyHelp; return $true }
+    if ($name -eq 'F5') { if ($script:GuiHome -and -not (Test-GuiHealthRunning)) { Start-GuiHealth }; return $true }
+    if ($name -eq 'F6') {
+        if (Test-GuiInside $focus $side) { Set-GuiPageFocus } else { [void]$side.MoveFocus((New-Object Windows.Input.TraversalRequest ([Windows.Input.FocusNavigationDirection]::First))) }
+        return $true
+    }
+    if ($name -eq 'Escape' -or $name -eq 'Back' -or ($name -eq 'Left' -and $alt)) {
+        $script:GuiNumBuf = ''; $script:GuiNumDue = $null
+        if ($w.FindName('BackBtn').Visibility -eq 'Visible') { Invoke-GuiBack; return $true }
+        return $false
+    }
+    if ($ctrl -or $alt) {
+        $tickPage = ($script:GuiApplyBtn -and $script:GuiApplyBtn.IsVisible)
+        if ($tickPage -and $ctrl) {
+            if ($name -eq 'A') { Invoke-GuiButton $script:GuiBtnAll; return $true }
+            if ($name -eq 'N') { Invoke-GuiButton $script:GuiBtnNone; return $true }
+            if ($name -eq 'D') { Invoke-GuiButton $script:GuiBtnDefaults; return $true }
+            if ($name -eq 'Return') { Invoke-GuiButton $script:GuiApplyBtn; return $true }
+        }
+        return $false
+    }
+    if ($name -eq 'H') { Invoke-GuiButton $script:GuiNav['__HOME']; return $true }
+    if ($name -eq 'M') {
+        $w.FindName('MainMenuPopup').IsOpen = $true
+        $script:GuiFocusMenu = $true
+        return $true
+    }
+    if ($name -eq 'Return' -and $focus -is [Windows.Controls.CheckBox]) { $focus.IsChecked = -not [bool]$focus.IsChecked; return $true }
+    if ($name -match '^(Up|Down|Left|Right)$') {
+        $dir = [Windows.Input.FocusNavigationDirection]$name
+        if ($focus -is [Windows.Controls.Button] -or $focus -is [Windows.Controls.CheckBox]) {
+            [void]$focus.MoveFocus((New-Object Windows.Input.TraversalRequest $dir))
+            return $true
+        }
+        if ($null -eq $focus -or $focus -is [Windows.Window]) {
+            [void]$side.MoveFocus((New-Object Windows.Input.TraversalRequest ([Windows.Input.FocusNavigationDirection]::First)))
+            return $true
+        }
+    }
+    return $false
 }
 
 function script:Build-GuiSidebar {
@@ -1978,6 +2299,29 @@ function script:Build-GuiSidebar {
         foreach ($key in $otherKeys) { [void]$side.Children.Add((& $newButton $key 'NavBtn')) }
     }
     if ($menuKeys.Count -gt 0) { $script:GuiRoot = $menuKeys[0] } else { $script:GuiRoot = '' }
+
+    # a small Ctrl+number hint on the first nine entries (the keys are handled in the window's key handler)
+    $n = 0
+    for ($i = 0; $i -lt $side.Children.Count; $i++) {
+        $child = $side.Children[$i]
+        if ($child -isnot [Windows.Controls.Button]) { continue }
+        $n++
+        if ($n -gt 9) { break }
+        $dock = New-Object Windows.Controls.DockPanel
+        $hint = New-Object Windows.Controls.TextBlock
+        $hint.Text = ('Ctrl+' + $n)
+        $hint.FontSize = 10
+        $hint.Opacity = 0.55
+        $hint.VerticalAlignment = 'Center'
+        $hint.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+        [Windows.Controls.DockPanel]::SetDock($hint, 'Right')
+        $label = New-Object Windows.Controls.TextBlock
+        $label.Text = [string]$child.Content
+        $label.TextTrimming = 'CharacterEllipsis'
+        [void]$dock.Children.Add($hint)
+        [void]$dock.Children.Add($label)
+        $child.Content = $dock
+    }
 }
 
 # ============================================================================
@@ -2255,6 +2599,8 @@ function script:Add-GuiOptionRow {
         [void]$stack.Children.Add($detail)
     }
     $box.Content = $stack
+    $box.Add_GotKeyboardFocus({ param($s, $e) try { $s.Parent.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'CardHover') } catch { } })
+    $box.Add_LostKeyboardFocus({ param($s, $e) try { $s.Parent.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card') } catch { } })
     $box.Add_Checked({ Update-GuiOptionCount })
     $box.Add_Unchecked({ Update-GuiOptionCount })
     [void]$script:GuiOptionBoxes.Add(@{ Box = $box; Value = $Value; Default = $Checked })
@@ -2336,6 +2682,7 @@ function script:Show-GuiOptions {
         else { Start-GuiAction ([string]$info.Key) ([string]::Join(' ', $parts)) }
     })
     $script:GuiApplyBtn = $apply
+    $script:GuiBtnDefaults = $defaults; $script:GuiBtnAll = $all; $script:GuiBtnNone = $none
     [void]$bar.Children.Add($defaults); [void]$bar.Children.Add($all); [void]$bar.Children.Add($none)
     if ($isGroup) {
         $now = & $newButton 'Run defaults now' 'NavBtn'
@@ -2379,10 +2726,12 @@ function script:Show-GuiOptions {
 $script:GuiXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="clr-namespace:System;assembly=mscorlib"
         Title="Setup" Width="1180" Height="800" MinWidth="900" MinHeight="560"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}"
         FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
+    <sys:Double x:Key="RingOn">0</sys:Double>
     <SolidColorBrush x:Key="Bg" Color="#0A0513"/>
     <SolidColorBrush x:Key="Panel" Color="#0E071B"/>
     <SolidColorBrush x:Key="Card" Color="#150A2A"/>
@@ -2401,6 +2750,7 @@ $script:GuiXaml = @'
     </LinearGradientBrush>
 
     <Style x:Key="NavBtn" TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Background" Value="{DynamicResource Card}"/>
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
       <Setter Property="Padding" Value="16,11"/>
@@ -2408,10 +2758,16 @@ $script:GuiXaml = @'
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
-            </Border>
+            <Grid>
+              <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+              </Border>
+              <Border x:Name="Ring" CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource Accent}" Opacity="{DynamicResource RingOn}" Visibility="Collapsed" IsHitTestVisible="False"/>
+            </Grid>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Box" Property="Background" Value="{DynamicResource CardHover}"/>
               </Trigger>
@@ -2425,6 +2781,7 @@ $script:GuiXaml = @'
     </Style>
 
     <Style x:Key="PrimaryBtn" TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Background" Value="{DynamicResource Grad}"/>
       <Setter Property="Foreground" Value="White"/>
       <Setter Property="FontSize" Value="16"/>
@@ -2434,10 +2791,16 @@ $script:GuiXaml = @'
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="12" Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
-            </Border>
+            <Grid>
+              <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+              </Border>
+              <Border x:Name="Ring" CornerRadius="12" BorderThickness="2" BorderBrush="{DynamicResource Accent}" Opacity="{DynamicResource RingOn}" Visibility="Collapsed" IsHitTestVisible="False"/>
+            </Grid>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Box" Property="Opacity" Value="0.88"/>
               </Trigger>
@@ -2451,6 +2814,7 @@ $script:GuiXaml = @'
     </Style>
 
     <Style x:Key="CardBtn" TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Background" Value="{DynamicResource Card}"/>
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource CardHover}"/>
@@ -2460,11 +2824,17 @@ $script:GuiXaml = @'
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" Padding="{TemplateBinding Padding}">
-              <ContentPresenter VerticalAlignment="Center"/>
-            </Border>
+            <Grid>
+              <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                      BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+                <ContentPresenter VerticalAlignment="Center"/>
+              </Border>
+              <Border x:Name="Ring" CornerRadius="12" BorderThickness="2" BorderBrush="{DynamicResource Accent}" Opacity="{DynamicResource RingOn}" Visibility="Collapsed" IsHitTestVisible="False"/>
+            </Grid>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Box" Property="Background" Value="{DynamicResource CardHover}"/>
                 <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
@@ -2476,20 +2846,27 @@ $script:GuiXaml = @'
     </Style>
 
     <Style x:Key="TickBox" TargetType="CheckBox">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="CheckBox">
             <StackPanel Orientation="Horizontal" Background="Transparent">
-              <Border x:Name="Box" Width="24" Height="24" CornerRadius="7" BorderThickness="2"
-                      Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Dim}" VerticalAlignment="Center">
-                <Path x:Name="Tick" Data="M 4,12 L 9,17 L 19,6" Stroke="{DynamicResource Bg}" StrokeThickness="2.8"
-                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
-              </Border>
+              <Grid VerticalAlignment="Center">
+                <Border x:Name="Box" Width="24" Height="24" CornerRadius="7" BorderThickness="2"
+                        Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Dim}" VerticalAlignment="Center">
+                  <Path x:Name="Tick" Data="M 4,12 L 9,17 L 19,6" Stroke="{DynamicResource Bg}" StrokeThickness="2.8"
+                        StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+                </Border>
+                <Border x:Name="Ring" Margin="-4" CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource Accent}" Opacity="{DynamicResource RingOn}" Visibility="Collapsed" IsHitTestVisible="False"/>
+              </Grid>
               <ContentPresenter Margin="14,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsChecked" Value="True">
                 <Setter TargetName="Box" Property="Background" Value="{DynamicResource Accent}"/>
                 <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
@@ -2693,7 +3070,7 @@ $script:GuiXaml = @'
 
       <Border Grid.Column="0" Grid.Row="0" Background="{DynamicResource Panel}">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel x:Name="Sidebar" Margin="16,16,16,12"/>
+          <StackPanel x:Name="Sidebar" Margin="16,16,16,12" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Cycle"/>
         </ScrollViewer>
       </Border>
 
@@ -2719,7 +3096,7 @@ $script:GuiXaml = @'
                     ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="{DynamicResource CardHover}" Visibility="Collapsed"/>
 
       <!-- Live activity: a PowerShell-style log. Its place is changed from the menu. -->
-      <Border x:Name="ActivityPanel" Grid.Column="5" Grid.Row="0" Grid.RowSpan="3" Background="{DynamicResource Panel}" Padding="16,12,14,10">
+      <Border x:Name="ActivityPanel" Grid.Column="5" Grid.Row="0" Grid.RowSpan="3" Background="{DynamicResource Panel}" Padding="16,12,14,10" KeyboardNavigation.TabNavigation="Once">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
             <Button x:Name="LogClearBtn" DockPanel.Dock="Right" Style="{StaticResource NavBtn}" Padding="10,2" FontSize="11" Content="Clear"/>
@@ -2764,6 +3141,10 @@ function script:Show-GuiMenu {
     $script:GuiMon         = $null
     $script:GuiMonTried    = $null
     $script:GuiHealthAt    = $null
+    $script:GuiNumBuf      = ''
+    $script:GuiNumDue      = $null
+    $script:GuiRingOn      = $false
+    $script:GuiFocusMenu   = $false
     $script:GuiPingTask    = $null
     $script:GuiHistory     = New-Object System.Collections.ArrayList
     $script:GuiReloadPending = $false
@@ -2803,13 +3184,11 @@ function script:Show-GuiMenu {
         $w.Top  = $area.Top + [Math]::Floor(($area.Height - $w.Height) / 2)
         $w.Title = [string]$script:Config.Title
         $w.FindName('TitleText').Text = [string]$script:Config.Title
-        $w.FindName('SubText').Text = ('{0}   |   {1} tools' -f (Get-OsLabel), $script:Catalog.Count)
+        $w.FindName('SubText').Text = ('{0}   |   {1} tools   |   F1 = keyboard help' -f (Get-OsLabel), $script:Catalog.Count)
 
         $back = $w.FindName('BackBtn')
         $back.Content = '< Back'
-        $back.Add_Click({
-            if ($script:GuiStack.Count -gt 0) { Show-GuiPage ($script:GuiStack.Pop()) }
-        })
+        $back.Add_Click({ Invoke-GuiBack })
 
         $adminText = $w.FindName('AdminText')
         if (Test-IsAdmin) { $adminText.Text = 'Administrator'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good') }
@@ -2887,14 +3266,15 @@ function script:Show-GuiMenu {
         $timer.Add_Tick({ Update-GuiActivity })
         $timer.Start()
 
-        # keys 1-9 start the numbered cards of the current page
+        # keyboard: numbers start the cards, Tab / arrows / Enter / Space / F6 / Esc ... (see Invoke-GuiKeyDown); the focus ring shows only while keys are used
         $w.Add_PreviewKeyDown({
             param($sender, $e)
-            if ($e.Key.ToString() -match '^(D|NumPad)([1-9])$') {
-                $index = [int]$Matches[2] - 1
-                if ($index -lt $script:GuiPageKeys.Count) { Invoke-GuiKey $script:GuiPageKeys[$index]; $e.Handled = $true }
-            }
+            try {
+                Set-GuiRing $true
+                if (Invoke-GuiKeyDown $e.Key) { $e.Handled = $true }
+            } catch { Write-Log ('Key: ' + $_.Exception.Message) 'WARN' }
         })
+        $w.Add_PreviewMouseDown({ Set-GuiRing $false })
 
         $w.Add_Closing({
             param($sender, $e)
