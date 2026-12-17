@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 # URL of the file to download
-$DownloadURL = "https://github.com/BlueStreak79/Activator/raw/refs/heads/main/Off.cmd"
+$DownloadURL = "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/extras/mas/Ohook_Activation_AIO.cmd"
 
 # Path to save the downloaded file
 $FilePath = "$env:TEMP\Off.cmd"
