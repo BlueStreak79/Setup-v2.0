@@ -46,7 +46,7 @@
           "Windows": "10",
           "Step": 1,
           "Enabled": true,
-          "Sha256": "565ab59ca47e726bffa51dd7ae25343a239666095906f4e800f92d9bdeb82af2"
+          "Sha256": "6b451607baeca802bb715d67eacba7a566d7a3ada3d6e7535baa9f85f41fe78c"
         },
         {
           "Id": "ActWin",
@@ -56,7 +56,8 @@
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Win.ps1",
           "Visible": true,
           "OneClick": false,
-          "Enabled": true
+          "Enabled": true,
+          "Sha256": "0ece8533aad2329c9a2587dc64c541be42618e0a028b5fd71234e35d267ebb56"
         },
         {
           "Id": "ActOff",
@@ -66,7 +67,8 @@
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Off.ps1",
           "Visible": true,
           "OneClick": false,
-          "Enabled": true
+          "Enabled": true,
+          "Sha256": "c281daf4aa977862b6d05f9b1f618c69771b9b375101d549ee6bbb9df1c436b1"
         }
       ]
     }
