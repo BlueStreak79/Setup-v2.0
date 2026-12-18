@@ -49,6 +49,8 @@ The main screen: **F** one-click setup, **1-4** the menus, **I** system informat
 - **Speed:** a helper PowerShell is kept loaded and waiting (and starts downloading the one-click tools), so a click starts a tool at once. Tool files are fetched without waiting for GitHub's cache; a changed file is detected by its hash and downloaded fresh.
 - Every click runs outside the window, so the window cannot freeze. If the window cannot open, the text menu starts and says why.
 
+The menu button in the top right folds from three bars into a cross while the menu is open. Inside the menu, every choice with one answer (details under the title, where the Live activity panel sits, layout, alerts) is a sliding switch: click an option and the coloured pill glides to it.
+
 ## The text menu (same lists, same numbering)
 
 Same menus, numbers and one-click tick-list (type numbers to tick/untick, A all, N none, D defaults, S start). `T` next theme, `W` open the window, `R` reload, `0` back/exit. Force it with `"Ui": "console"` or `$env:BLUESETUP_CONSOLE = '1'`.
@@ -119,9 +121,9 @@ A bright ring shows which button has the keyboard focus. It only appears while y
 
 The HARDWARE row on Home shows the total storage (SSD / HDD / NVMe), the memory, the display and the drive slots. Windows can see every disk and every memory module, so the storage numbers are exact. It cannot see an empty SATA or M.2 socket; for those it shows what the BIOS lists, and says "not listed by this BIOS" when the BIOS lists nothing.
 
-**Memory on laptops:** a laptop BIOS often lists more memory slots than the board really has (for example 4 on a laptop with one soldered module and one free slot), and soldered memory is not a slot at all. So on a laptop the tile no longer claims an "empty" count: it says how many modules are fitted, marks soldered ones, and tells you to check the memory cover for a free slot. Desktops still show "x of y slots used".
+**RAM slots on laptops:** a laptop BIOS often lists more memory slots than the board really has (for example 4 on a laptop with one soldered module and one free slot), and soldered memory is not a slot at all. So on a laptop the tile no longer claims an "empty" count: it says how many modules are fitted, marks soldered ones, and tells you to check the memory cover for a free slot. Desktops still show "x of y slots used".
 
-**Display tile:** resolution, the refresh rate now (this is the most frames per second the screen can show, so it doubles as the FPS limit) and the other refresh rates the screen offers (60 / 144 Hz ...). The list of rates is read once in the background, only while nothing else is running, so it never slows a setup. Click the tile for the full list.
+**Display tile:** resolution with its common name (Full HD, 4K ...), the screen's shape and size in inches, the refresh rate now (the most frames per second the screen can show, so it doubles as the FPS limit), the other refresh rates the screen offers (60 / 144 Hz ...), the scaling percentage, colour depth and the graphics chip. The list of rates is read once in the background, only while nothing else is running, so it never slows a setup; if Windows cannot list them, the tile says so instead of waiting. Click the tile for the full list.
 
 ## Home dashboard
 
@@ -160,12 +162,14 @@ When a job that ran 8 seconds or longer finishes, a sound plays and, if the wind
 
 ### Laptop test (pre-delivery)
 
-The "Laptop test" button in the left list (or the L key, or Quick start on Home) is a checklist for showing a customer that a laptop is sound. Windows reads most of it by itself; the rest you do with eyes and ears and mark Pass or Fail.
+The "Laptop test" button in the left list (or the L key, or Quick start on Home) walks anyone through checking a laptop, one step at a time, in plain words. Numbered circles at the top show where you are (green = fine, red = problem); click one to jump there.
 
-- **Read by itself:** model and serial, drives fitted (SSD / HDD / NVMe) with health, wear, hours and temperature where the drive reports them, memory, processor and graphics, Wi-Fi (adapter found, networks in range), Bluetooth, camera and sound devices detected, and the battery (health, cycles). A drive with a failing SMART status, high wear or read/write errors is marked FAIL.
-- **Tests you do:** Screen (full-screen colours to spot dead pixels, click for the next colour, Esc closes), Keyboard (an on-screen keyboard where every key you press turns green, with the list of keys not pressed yet), Touchpad, Camera (opens the Windows Camera app), Sound (a tone in the left speaker, the right speaker, or both) and Ports and charger.
-- **Your existing tools are linked, not copied:** if LCDtest, AquaKeyTest, Camera, MemTest64 or BatteryInfoView are in your menus, the matching row gets a button that starts them.
-- **Report:** "Copy report" and "Save report..." give a plain-text result (PASS / FAIL / NOT CHECKED per line and a final RESULT line) to show the customer or keep with the job.
+1. **Automatic check** - Windows reads the laptop by itself: model and serial, hard drives (SSD / HDD / NVMe) with health, wear, hours and temperature where the drive reports them, RAM, processor and graphics, Wi-Fi, Bluetooth and battery. A failing drive is marked FAIL.
+2. **Screen** - full-screen colours to spot dead pixels (click for the next colour, Esc to finish).
+3. **Keyboard** - an on-screen keyboard; every key you press turns green. It also shows the last key in big letters, the keys held together (a ghosting check), warns about a key that registers twice for one press, and lets you cross out keys the laptop does not have (click a key) or switch the numpad off with one button.
+4. **Touchpad**, 5. **Camera** (opens the Windows Camera app), 6. **Speakers** (a tone in the left speaker, the right speaker, or both), 7. **Ports and charger**.
+
+Each test step says what to do, what "fine" looks like and what counts as a problem, then two big buttons: "It works - next" and "There is a problem - next". The last step is the result: problems, tests not done, and what passed, with "Copy the report" and "Save the report...". "Technical details" shows everything on one page; "Guided test" goes back. If LCDtest, AquaKeyTest, Camera, MemTest64 or BatteryInfoView are in your menus, the detail page has buttons that start them.
 
 ### Listed twice
 
