@@ -4002,7 +4002,7 @@ function script:Show-GuiLaptopWizard {
     $card.Padding = New-Object Windows.Thickness 26, 22, 26, 18
     $card.Margin = New-Object Windows.Thickness 12, 0, 0, 0
     $card.MaxWidth = 760
-    $card.HorizontalAlignment = 'Left'
+    $card.HorizontalAlignment = 'Stretch'
     $card.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
     $stack = New-Object Windows.Controls.StackPanel
     $card.Child = $stack
@@ -4017,19 +4017,19 @@ function script:Show-GuiLaptopWizard {
     $addRow = {
         param($Parent, $Mark, $MarkRole, $Name, $Text, $TextRole)
         $row = New-Object Windows.Controls.DockPanel
-        $row.Margin = New-Object Windows.Thickness 0, 0, 0, 7
+        $row.Margin = New-Object Windows.Thickness 0, 0, 0, 10
         $m = & $newText $Mark 13 $MarkRole $true
         $m.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
         $m.Width = 58
         $m.VerticalAlignment = 'Top'
         [Windows.Controls.DockPanel]::SetDock($m, 'Left')
         [void]$row.Children.Add($m)
-        $n = & $newText $Name 13 'Text' $true
-        $n.Width = 170
-        $n.VerticalAlignment = 'Top'
-        [Windows.Controls.DockPanel]::SetDock($n, 'Left')
-        [void]$row.Children.Add($n)
-        [void]$row.Children.Add((& $newText $Text 13 $TextRole $false))
+        $both = New-Object Windows.Controls.StackPanel
+        [void]$both.Children.Add((& $newText $Name 13.5 'Text' $true))
+        $tt = & $newText $Text 12.5 $TextRole $false
+        $tt.Margin = New-Object Windows.Thickness 0, 1, 0, 0
+        [void]$both.Children.Add($tt)
+        [void]$row.Children.Add($both)
         [void]$Parent.Children.Add($row)
     }
 
@@ -4216,7 +4216,7 @@ function script:Show-GuiLaptopWizard {
     $nav = New-Object Windows.Controls.DockPanel
     $nav.Margin = New-Object Windows.Thickness 12, 12, 0, 0
     $nav.MaxWidth = 760
-    $nav.HorizontalAlignment = 'Left'
+    $nav.HorizontalAlignment = 'Stretch'
     $detail = & $newBtn 'Technical details' 'NavBtn' 12
     $detail.Margin = New-Object Windows.Thickness 0, 0, 0, 0
     $detail.Add_Click({ $script:GuiLapView = 'list'; Show-GuiLaptop -Redraw })
