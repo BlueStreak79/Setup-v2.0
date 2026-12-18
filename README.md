@@ -114,7 +114,7 @@ The whole window works without a mouse. Press F1 in the window for this list.
 | Ctrl+Enter | On a tick list: Start |
 | R | Retry the items that failed |
 | K | Open the post-setup checklist |
-| L | Open the laptop test |
+| L | Open the System Check |
 | C | Compact / comfortable layout |
 
 A bright ring shows which button has the keyboard focus. It only appears while you use the keyboard, not after a mouse click.
@@ -160,16 +160,16 @@ Home, Quick start: "Copy report" copies a report, "Save report..." saves it as a
 
 When a job that ran 8 seconds or longer finishes, a sound plays and, if the window is in the background, the taskbar button turns green (all fine) or red (something failed) until you click the window. Switch it off with `"Alerts": "Off"` in config.json or in the 3-line menu. `"Compact": true` (or the C key, or the menu) gives smaller cards without descriptions and a tighter left list.
 
-### Laptop test (pre-delivery)
+### System Check (pre-delivery test)
 
-The "Laptop test" button in the left list (or the L key, or Quick start on Home) walks anyone through checking a laptop, one step at a time, in plain words. Numbered circles at the top show where you are (green = fine, red = problem); click one to jump there.
+The "System Check" button in the left list (or the L key, or Quick start on Home) walks anyone through checking a PC or laptop, one step at a time, in plain words. The page has a progress bar on top, the list of steps on the left (each shows Works / Problem / Skipped / To do) and the current step on the right. Click any step to jump to it.
 
-1. **Automatic check** - Windows reads the laptop by itself: model and serial, hard drives (SSD / HDD / NVMe) with health, wear, hours and temperature where the drive reports them, RAM, processor and graphics, Wi-Fi, Bluetooth and battery. A failing drive is marked FAIL.
+1. **Automatic check** - Windows reads the machine by itself: model and serial, hard drives (SSD / HDD / NVMe) with health, wear, hours and temperature where the drive reports them, RAM, processor and graphics, Wi-Fi, Bluetooth and battery. A failing drive is marked FAIL.
 2. **Screen** - full-screen colours to spot dead pixels (click for the next colour, Esc to finish).
 3. **Keyboard** - an on-screen keyboard; every key you press turns green. It also shows the last key in big letters, the keys held together (a ghosting check), warns about a key that registers twice for one press, and lets you cross out keys the laptop does not have (click a key) or switch the numpad off with one button.
 4. **Touchpad**, 5. **Camera** (opens the Windows Camera app), 6. **Speakers** (a tone in the left speaker, the right speaker, or both), 7. **Ports and charger**.
 
-Each test step says what to do, what "fine" looks like and what counts as a problem, then two big buttons: "It works - next" and "There is a problem - next". The last step is the result: problems, tests not done, and what passed, with "Copy the report" and "Save the report...". "Technical details" shows everything on one page; "Guided test" goes back. If LCDtest, AquaKeyTest, Camera, MemTest64 or BatteryInfoView are in your menus, the detail page has buttons that start them.
+Each test step says what to do, what "fine" and "a problem" look like, then three buttons: **It works**, **There is a problem** and **Skip this test**. Skip is for a test that is not needed or that the customer does not want; it is listed as skipped in the report, not as a failure. "Skip all the rest" marks every unanswered test as skipped and jumps to the result. The last step is the result: counts for passed / problems / skipped / not done, the full list, "Copy the report" and "Save the report...". "Technical details" shows everything on one page (with Pass / Fail / Skip per line); "Guided test" goes back. If LCDtest, AquaKeyTest, Camera, MemTest64 or BatteryInfoView are in your menus, the detail page has buttons that start them.
 
 ### Listed twice
 
