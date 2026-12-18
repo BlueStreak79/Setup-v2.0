@@ -2383,8 +2383,8 @@ function script:Show-GuiHome {
 
         $parts = New-Object System.Collections.ArrayList
         if ($map.Contains('Serial number')) { [void]$parts.Add('Serial ' + [string]$map['Serial number']) }
-        if ($map.Contains('Processor')) { [void]$parts.Add(([string]$map['Processor']) -replace '\s{2,}.*$', '') }
-        if ($map.Contains('Memory')) { [void]$parts.Add(([string]$map['Memory']) -replace '\s{2,}.*$', '') }
+        if ($map.Contains('Processor')) { [void]$parts.Add((([string]$map['Processor']) -replace '\s{2,}.*$', '')) }
+        if ($map.Contains('Memory')) { [void]$parts.Add((([string]$map['Memory']) -replace '\s{2,}.*$', '')) }
         $sub = New-Object Windows.Controls.TextBlock
         if ($parts.Count -gt 0) { $sub.Text = ($parts.ToArray() -join '   |   ') } else { $sub.Text = 'Reading this PC''s details...' }
         $sub.FontSize = 12
@@ -4070,7 +4070,7 @@ function script:Show-GuiLaptopWizard {
         [void]$stack.Children.Add($hd)
 
         # four small count boxes
-        $chips = New-Object Windows.Controls.UniformGrid
+        $chips = New-Object Windows.Controls.Primitives.UniformGrid
         $chips.Columns = 4
         $chips.Margin = New-Object Windows.Thickness 0, 0, 0, 8
         foreach ($cd in @(@('Passed', $pass, 'Good'), @('Problems', $fail, 'Warn'), @('Skipped', $skip, 'Dim'), @('Not done', $todo, 'Accent'))) {
@@ -4117,7 +4117,7 @@ function script:Show-GuiLaptopWizard {
         $txt.Margin = New-Object Windows.Thickness 0, 0, 0, 12
         [void]$stack.Children.Add($txt)
         if ($step.Good) {
-            $two = New-Object Windows.Controls.UniformGrid
+            $two = New-Object Windows.Controls.Primitives.UniformGrid
             $two.Columns = 2
             $two.Margin = New-Object Windows.Thickness 0, 0, 0, 12
             foreach ($bx in @(@('FINE IF', [string]$step.Good, 'Good'), @('PROBLEM IF', [string]$step.Bad, 'Warn'))) {
@@ -5455,6 +5455,7 @@ function script:Update-GuiReload {
 function script:Set-GuiSegment {
     # A sliding choice (one of several): the coloured pill glides to the chosen option.
     param([string]$Key, [int]$Index, [bool]$Animate = $true)
+    if (-not $script:GuiSeg) { return }
     $def = $script:GuiSeg[$Key]
     if (-not $def) { return }
     $def.Index = $Index
@@ -6368,7 +6369,8 @@ function script:Show-GuiMenu {
         $w.FindName('MainMenuPopup').Add_Closed({ $script:GuiMenuClosedAt = Get-Date; Set-GuiMenuIcon $false })
         foreach ($segKey in @($script:GuiSeg.Keys)) {
             $segGrid = $w.FindName([string]$script:GuiSeg[$segKey].Grid)
-            $segGrid.Add_SizeChanged(({ Set-GuiSegment $segKey ([int]$script:GuiSeg[$segKey].Index) $false }).GetNewClosure())
+            $segGrid.Tag = [string]$segKey
+            $segGrid.Add_SizeChanged({ param($sender, $e) $sk = [string]$sender.Tag; if ($script:GuiSeg -and $script:GuiSeg.Contains($sk)) { Set-GuiSegment $sk ([int]$script:GuiSeg[$sk].Index) $false } })
         }
         $w.FindName('MenuTextBtn').Add_Click({
             $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
