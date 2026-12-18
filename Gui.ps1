@@ -555,10 +555,30 @@ function Get-HealthRows {
         }
     } catch { }
     try {
-        # The screen's current mode (cheap). The list of refresh rates it can use is read apart (Get-DisplayModeRows), so Home never waits for it.
+        # The screen's current mode and a few facts about the panel (cheap). The list of refresh rates is read apart (Get-DisplayModeRows), so Home never waits for it.
         $vc = @(Get-CimSafe Win32_VideoController | Where-Object { [int]$_.CurrentHorizontalResolution -gt 0 })
         if ($vc.Count -gt 0) {
-            $rows.Add((New-InfoRow 'H.Display' ('{0}|{1}|{2}|{3}' -f [int]$vc[0].CurrentRefreshRate, [int]$vc[0].CurrentHorizontalResolution, [int]$vc[0].CurrentVerticalResolution, (([string]$vc[0].Name).Trim() -replace '\|', ' '))))
+            $inch = 0.0
+            $mon = ''
+            try {
+                $bp = Get-CimInstance -Namespace 'root\wmi' -ClassName WmiMonitorBasicDisplayParams -ErrorAction Stop | Select-Object -First 1
+                if ($bp -and [int]$bp.MaxHorizontalImageSize -gt 0) { $inch = [math]::Round([math]::Sqrt([math]::Pow([double]$bp.MaxHorizontalImageSize, 2) + [math]::Pow([double]$bp.MaxVerticalImageSize, 2)) / 2.54, 1) }
+            } catch { }
+            try {
+                $mid = Get-CimInstance -Namespace 'root\wmi' -ClassName WmiMonitorID -ErrorAction Stop | Select-Object -First 1
+                if ($mid) {
+                    $mon = (-join (@($mid.UserFriendlyName) | Where-Object { [int]$_ -gt 0 } | ForEach-Object { [char][int]$_ })).Trim()
+                    if (-not $mon) { $mon = (-join (@($mid.ManufacturerName) | Where-Object { [int]$_ -gt 0 } | ForEach-Object { [char][int]$_ })).Trim() }
+                }
+            } catch { }
+            $dpi = 0
+            try { $dpi = [int](Get-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction Stop).AppliedDPI } catch { }
+            if ($dpi -le 0) { try { $dpi = [int](Get-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop' -Name LogPixels -ErrorAction Stop).LogPixels } catch { } }
+            $scale = 0
+            if ($dpi -gt 0) { $scale = [int][math]::Round($dpi * 100 / 96) }
+            $gpuName = (([string]$vc[0].Name).Trim() -replace '\|', ' ')
+            $monName = ($mon -replace '\|', ' ')
+            $rows.Add((New-InfoRow 'H.Display' ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}' -f [int]$vc[0].CurrentRefreshRate, [int]$vc[0].CurrentHorizontalResolution, [int]$vc[0].CurrentVerticalResolution, $gpuName, [int]$vc[0].CurrentBitsPerPixel, $inch, $monName, $scale, [int]$vc[0].MaxRefreshRate)))
         }
     } catch { }
     return $rows.ToArray()
@@ -639,12 +659,12 @@ function Save-ChecklistRows {
 }
 function Get-DisplayModeRows {
     # Which refresh rates the main screen offers: asks Windows for every display mode. It needs a tiny helper class, so it runs apart from the quick rows.
+    $script:DisplayError = ''
     $rows = New-Object Collections.Generic.List[object]
     try {
         if (-not ('BlueDisplay' -as [type])) {
             $src = @(
                 'using System;',
-                'using System.Collections.Generic;',
                 'using System.Runtime.InteropServices;',
                 'public class BlueDisplay {',
                 '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]',
@@ -664,14 +684,14 @@ function Get-DisplayModeRows {
                 '    DEVMODE dm = new DEVMODE();',
                 '    dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));',
                 '    if (!EnumDisplaySettings(null, -1, ref dm)) return "";',
-                '    int cw = dm.dmPelsWidth; int ch = dm.dmPelsHeight; int cf = dm.dmDisplayFrequency;',
-                '    SortedSet<int> same = new SortedSet<int>(); SortedSet<int> all = new SortedSet<int>();',
+                '    System.Text.StringBuilder sb = new System.Text.StringBuilder();',
+                '    sb.Append(dm.dmPelsWidth + "x" + dm.dmPelsHeight + "@" + dm.dmDisplayFrequency);',
                 '    int i = 0;',
                 '    while (i < 4000 && EnumDisplaySettings(null, i, ref dm)) {',
-                '      if (dm.dmBitsPerPel >= 24 && dm.dmDisplayFrequency > 1) { all.Add(dm.dmDisplayFrequency); if (dm.dmPelsWidth == cw && dm.dmPelsHeight == ch) same.Add(dm.dmDisplayFrequency); }',
+                '      if (dm.dmBitsPerPel >= 24 && dm.dmDisplayFrequency > 1) { sb.Append(";" + dm.dmPelsWidth + "x" + dm.dmPelsHeight + "@" + dm.dmDisplayFrequency); }',
                 '      i++;',
                 '    }',
-                '    return cw + "x" + ch + "@" + cf + "|" + string.Join(",", same) + "|" + string.Join(",", all);',
+                '    return sb.ToString();',
                 '  }',
                 '}'
             ) -join "`n"
@@ -679,20 +699,30 @@ function Get-DisplayModeRows {
         }
         $res = [string][BlueDisplay]::Modes()
         if ($res) {
-            $p = $res -split '\|'
+            $parts = $res -split ';'
+            $cur = [string]$parts[0]
+            $curRes = ([string]$cur).Split([char]64)[0]
+            $same = New-Object System.Collections.ArrayList
+            $all = New-Object System.Collections.ArrayList
+            for ($n = 1; $n -lt $parts.Count; $n++) {
+                $pair = ([string]$parts[$n]).Split([char]64)
+                if ($pair.Count -lt 2) { continue }
+                $hz = [int]$pair[1]
+                if ($all -notcontains $hz) { [void]$all.Add($hz) }
+                if ($pair[0] -eq $curRes -and $same -notcontains $hz) { [void]$same.Add($hz) }
+            }
             $lists = New-Object System.Collections.ArrayList
-            for ($n = 1; $n -le 2; $n++) {
-                $raw = @()
-                if ($p.Count -gt $n -and $p[$n]) { $raw = @($p[$n] -split ',' | ForEach-Object { [int]$_ }) }
+            foreach ($src2 in @($same, $all)) {
+                $sorted = @($src2.ToArray() | Sort-Object)
                 $clean = New-Object System.Collections.ArrayList
-                foreach ($x in $raw) { if ($raw -notcontains ($x + 1)) { [void]$clean.Add($x) } }        # 59 / 119 / 143 are the same rate as 60 / 120 / 144
+                foreach ($x in $sorted) { if ($sorted -notcontains ($x + 1)) { [void]$clean.Add($x) } }      # 59 / 119 / 143 are the same rate as 60 / 120 / 144
                 [void]$lists.Add(($clean.ToArray() -join ','))
             }
             $count = 0
             if ($lists[0]) { $count = @($lists[0] -split ',').Count }
-            $rows.Add((New-InfoRow 'H.DisplayModes' ('{0}|{1}|{2}|{3}' -f $count, $p[0], $lists[0], $lists[1])))
-        }
-    } catch { }
+            $rows.Add((New-InfoRow 'H.DisplayModes' ('{0}|{1}|{2}|{3}' -f $count, $cur, $lists[0], $lists[1])))
+        } else { $script:DisplayError = 'Windows returned no display modes' }
+    } catch { $script:DisplayError = $_.Exception.Message }
     return $rows.ToArray()
 }
 function Save-LaptopRows {
@@ -915,7 +945,12 @@ try {
     }
     elseif ($Key -eq 'DISPLAY') {
         # ExtraArgs = the file to write: the refresh rates the screen offers
-        Save-InfoRows (Get-DisplayModeRows) $ExtraArgs
+        $dispRows = @(Get-DisplayModeRows)
+        if ($dispRows.Count -eq 0) {                                 # say so (and why) instead of leaving the tile waiting
+            $dispRows = @(New-InfoRow 'H.DisplayModes' '0|||')
+            $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Warn'; Message = ('Display: the list of refresh rates is not available (' + [string]$script:DisplayError + ')') })
+        }
+        Save-InfoRows $dispRows $ExtraArgs
     }
     elseif ($Key -eq 'WINGETSEARCH') {
         # ExtraArgs = "<result file>|<search text>". Writes one line per package: Id <TAB> Name|Version|Source   (or ERROR <TAB> message)
@@ -1368,7 +1403,11 @@ function script:Update-GuiActivity {
                 Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
                 if ($job.Key -eq 'CHECKLIST') { try { [void](Import-GuiSysInfoRows $job.Json) } catch { }; $script:GuiCheckDirty = $true }
                 if ($job.Key -eq 'LAPTEST') { try { [void](Import-GuiSysInfoRows $job.Json) } catch { }; $script:GuiCheckDirty = $true }
-                if ($job.Key -eq 'DISPLAY') { try { [void](Import-GuiSysInfoRows $job.Json) } catch { }; $homeDirty = $true }
+                if ($job.Key -eq 'DISPLAY') {
+                    try { [void](Import-GuiSysInfoRows $job.Json) } catch { }
+                    if (-not $script:GuiSysMap.Contains('H.DisplayModes')) { $script:GuiSysMap['H.DisplayModes'] = '0|||' }       # the helper ended without an answer: stop waiting
+                    $homeDirty = $true
+                }
                 if ($job.Key -eq 'WINGETAPPS') {
                     $script:GuiAppProgress = ''
                     foreach ($sk in @($script:GuiAppState.Keys)) {                 # the engine's own failed list decides, not the text of the log
@@ -1679,6 +1718,54 @@ while ($true) {
     Start-Sleep -Milliseconds 1000
 }
 '@
+
+function script:Get-GuiDisplayView {
+    # The screen facts in words (used by the Home tile and the detail popup).
+    $h = Get-GuiHealth 'H.Display'
+    if (-not $h) { return $null }
+    $f = $h.Text -split '\|'
+    if ($f.Count -lt 3 -or [int]$f[0] -le 0) { return $null }
+    $w = [int]$f[0]; $ht = [int]$f[1]
+    $hz = [int]$h.Pct
+    $v = @{ Width = $w; Height = $ht; Hz = $hz; Gpu = [string]$f[2]; Bits = 0; Inch = 0.0; Monitor = ''; Scale = 0; MaxHz = 0 }
+    if ($f.Count -ge 8) {
+        $v.Bits = [int]$f[3]; $v.Monitor = [string]$f[5]; $v.Scale = [int]$f[6]; $v.MaxHz = [int]$f[7]
+        $inch = 0.0
+        if ([double]::TryParse(([string]$f[4] -replace ',', '.'), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$inch)) { $v.Inch = $inch }
+    }
+    $name = ''
+    $table = @{ '1280x720' = 'HD'; '1366x768' = 'HD'; '1600x900' = 'HD+'; '1920x1080' = 'Full HD'; '1920x1200' = 'WUXGA'; '2560x1440' = 'QHD (2K)'; '2560x1600' = 'WQXGA'; '2880x1800' = 'Retina-class'; '3000x2000' = 'High-res 3:2'; '3840x2160' = '4K Ultra HD'; '3840x2400' = '4K+ (16:10)'; '2560x1080' = 'UltraWide Full HD'; '3440x1440' = 'UltraWide QHD' }
+    $key = ('{0}x{1}' -f $w, $ht)
+    if ($table.ContainsKey($key)) { $name = $table[$key] }
+    $ratio = ''
+    $r = $w / [double]$ht
+    if ([math]::Abs($r - 1.778) -lt 0.03) { $ratio = '16:9' } elseif ([math]::Abs($r - 1.6) -lt 0.03) { $ratio = '16:10' } elseif ([math]::Abs($r - 1.5) -lt 0.03) { $ratio = '3:2' } elseif ([math]::Abs($r - 1.333) -lt 0.03) { $ratio = '4:3' } elseif ($r -gt 2.2) { $ratio = '21:9' }
+    $v.Name = $name; $v.Ratio = $ratio
+    $kind = @()
+    if ($name) { $kind += $name }
+    if ($ratio) { $kind += $ratio }
+    if ($v.Inch -gt 0) { $kind += ('{0} inch' -f $v.Inch) }
+    $v.Kind = ($kind -join '   ')
+    $rates = ''
+    $listed = $false
+    $dm = Get-GuiHealth 'H.DisplayModes'
+    if ($dm) {
+        $mp = $dm.Text -split '\|'
+        if ($mp.Count -ge 3 -and $mp[1]) { $rates = [string]$mp[1]; $listed = $true }
+        if ($mp.Count -ge 4) { $v.AllRates = [string]$mp[2] }
+    }
+    $v.Rates = $rates
+    if ($rates) { $v.RateLine = ('Can use: ' + ($rates -replace ',', ' / ') + ' Hz') }
+    elseif ($dm) { if ($v.MaxHz -gt $hz) { $v.RateLine = ('Highest: {0} Hz (full list not available)' -f $v.MaxHz) } else { $v.RateLine = 'Only the current rate is offered' } }
+    else { $v.RateLine = 'Other refresh rates: reading ...' }
+    $v.FpsLine = ''
+    if ($hz -gt 0) { $v.FpsLine = ('Shows up to {0} FPS now ({0} Hz)' -f $hz) }
+    $extra = @()
+    if ($v.Scale -gt 0) { $extra += ('Scaling {0}%' -f $v.Scale) }
+    if ($v.Bits -gt 0) { $extra += ('{0}-bit colour' -f $v.Bits) }
+    $v.ExtraLine = ($extra -join '   ')
+    return $v
+}
 
 function script:Get-GuiRamView {
     # The memory-slot facts in words. Laptops: the BIOS often lists more slots than exist, and soldered memory is not a slot - so no false "empty" count.
@@ -2381,25 +2468,14 @@ function script:Show-GuiHome {
             if ($rv) {
                 $rtip = (@($rv.Detail) -join "`n")
                 if ($rv.Note) { $rtip += ("`n`n" + $rv.Note) }
-                [void]$hwWrap.Children.Add((New-GuiInfoTile 'Memory slots' $rv.Value @($rv.Line1, $rv.Line2) 215 $rtip))
+                [void]$hwWrap.Children.Add((New-GuiInfoTile 'RAM slots' $rv.Value @($rv.Line1, $rv.Line2) 215 $rtip))
             }
-            $hwDisp = Get-GuiHealth 'H.Display'
-            if ($hwDisp) {
-                $dp = $hwDisp.Text -split '\|'
-                $hz = [int]$hwDisp.Pct
-                if ($dp.Count -ge 3 -and [int]$dp[0] -gt 0) {
-                    $dv = ('{0} x {1}' -f $dp[0], $dp[1])
-                    if ($hz -gt 0) { $dv += (' @ {0} Hz' -f $hz) }
-                    $d1 = ''
-                    if ($hz -gt 0) { $d1 = ('Up to {0} FPS shown right now' -f $hz) }
-                    $d2 = 'Other refresh rates: reading ...'
-                    $dm = Get-GuiHealth 'H.DisplayModes'
-                    if ($dm) {
-                        $mp = $dm.Text -split '\|'
-                        if ($mp.Count -ge 3 -and $mp[1]) { $d2 = ('Can use: ' + ($mp[1] -replace ',', ' / ') + ' Hz') } else { $d2 = 'Only the current rate is listed' }
-                    }
-                    [void]$hwWrap.Children.Add((New-GuiInfoTile 'Display' $dv @($d1, $d2, [string]$dp[2]) 215 'Click for the details'))
-                }
+            $dv2 = Get-GuiDisplayView
+            if ($dv2) {
+                $dval = ('{0} x {1}' -f $dv2.Width, $dv2.Height)
+                if ($dv2.Hz -gt 0) { $dval += (' @ {0} Hz' -f $dv2.Hz) }
+                $dtip = (@($dv2.Kind, $dv2.FpsLine, $dv2.RateLine, $dv2.ExtraLine, $dv2.Gpu, $dv2.Monitor) | Where-Object { $_ }) -join "`n"
+                [void]$hwWrap.Children.Add((New-GuiInfoTile 'Display' $dval @($dv2.Kind, $dv2.FpsLine, $dv2.RateLine, $dv2.ExtraLine, $dv2.Gpu) 280 $dtip))
             }
             if ($hwPort) {
                 $pp = $hwPort.Text -split '\|'
@@ -2590,7 +2666,7 @@ function script:Show-GuiHome {
         $qApps.Add_Click({ Show-GuiApps })
         [void]$quick.Children.Add($qApps)
         $qLap = & $newQuick 'Laptop test' 'Pre-delivery test for customers: drives, screen, keyboard, camera, Wi-Fi, Bluetooth, sound, battery (key L)'
-        $qLap.Add_Click({ Show-GuiLaptop -Fresh })
+        $qLap.Add_Click({ Show-GuiLaptop })
         [void]$quick.Children.Add($qLap)
         $qCheck = & $newQuick 'Post-setup checklist' 'Updates, drivers, licence, antivirus, BitLocker, power plan ... (key K)'
         $qCheck.Add_Click({ Show-GuiChecklist -Fresh })
@@ -2792,7 +2868,7 @@ function script:Invoke-GuiKeyDown {
     if (-not $ctrl -and -not $alt) {
         if ($name -eq 'R') { if ($script:GuiRetry.Count -gt 0) { Invoke-GuiRetry } else { Add-GuiLogLine 'Info' 'Nothing failed - nothing to retry.' }; return $true }
         if ($name -eq 'K') { Show-GuiChecklist -Fresh; return $true }
-        if ($name -eq 'L') { Show-GuiLaptop -Fresh; return $true }
+        if ($name -eq 'L') { Show-GuiLaptop; return $true }
         if ($name -eq 'W') { Show-GuiApps; return $true }
         if ($name -eq 'C') { Set-GuiCompact (-not $script:GuiCompact); return $true }
     }
@@ -2962,7 +3038,7 @@ function script:Show-GuiTileDetail {
         'cpu' {
             foreach ($lab in @('Processor', 'Graphics', 'Motherboard', 'BIOS')) { if ($map.Contains($lab)) { & $add ('{0}: {1}' -f $lab, $map[$lab]) } }
         }
-        { $_ -eq 'ram' -or $_ -eq 'Memory slots' } {
+        { $_ -eq 'ram' -or $_ -eq 'RAM slots' } {
             $h = Get-GuiHealth 'H.RAM';      if ($h) { & $add ('In use now: ' + $h.Text) }
             $h = Get-GuiHealth 'H.RamInfo';  if ($h) { & $add ('Type: ' + (($h.Text -split '\|')[1])) }
             $rv = Get-GuiRamView
@@ -2976,21 +3052,17 @@ function script:Show-GuiTileDetail {
             }
         }
         'Display' {
-            $h = Get-GuiHealth 'H.Display'
-            if ($h) {
-                $dp = $h.Text -split '\|'
-                & $add ('Now: {0} x {1} at {2} Hz' -f $dp[0], $dp[1], $h.Pct)
-                & $add ('Graphics: ' + $dp[2])
+            $dv = Get-GuiDisplayView
+            if ($dv) {
+                & $add ('Resolution: {0} x {1}   {2}' -f $dv.Width, $dv.Height, $dv.Kind)
+                if ($dv.Monitor) { & $add ('Screen: ' + $dv.Monitor) }
+                & $add ('Graphics: ' + $dv.Gpu)
+                & $add ('Refresh rate now: {0} Hz  (so at most {0} frames per second are shown)' -f $dv.Hz)
+                if ($dv.Rates) { & $add ('Refresh rates at this resolution: ' + ($dv.Rates -replace ',', ', ') + ' Hz') } else { & $add $dv.RateLine }
+                if ($dv.AllRates -and $dv.AllRates -ne $dv.Rates) { & $add ('All rates, any resolution: ' + ($dv.AllRates -replace ',', ', ') + ' Hz') }
+                if ($dv.ExtraLine) { & $add $dv.ExtraLine }
             }
-            $h = Get-GuiHealth 'H.DisplayModes'
-            if ($h) {
-                $mp = $h.Text -split '\|'
-                if ($mp.Count -ge 4) {
-                    if ($mp[2]) { & $add ('Refresh rates at this resolution: ' + ($mp[2] -replace ',', ', ') + ' Hz') }
-                    if ($mp[3]) { & $add ('All rates, any resolution: ' + ($mp[3] -replace ',', ', ') + ' Hz') }
-                }
-            } else { & $add 'The list of refresh rates is still being read ...' }
-            & $add 'FPS: a screen shows at most as many frames per second as its refresh rate. A higher rate also needs a graphics card that can keep up.'
+            & $add 'A higher refresh rate looks smoother but needs more power from the graphics card and the battery.'
             & $add 'Change it in Settings > System > Display > Advanced display.'
         }
         { $_ -eq 'disk' -or $_ -eq 'Storage' } {
@@ -3283,14 +3355,15 @@ function script:Show-GuiScreenTest {
 }
 
 function script:Show-GuiKeyboardTest {
-    # Every key pressed turns green. Shows how many were pressed and which were not.
+    # Every key pressed turns green. Smarter bits: click a key to say "this laptop has no such key", one switch for a missing numpad, a big readout of the last key,
+    # the keys held together (ghosting), and a warning for a key that "chatters" (registers twice for one press).
     $w = $script:GuiWindow
     $win = New-Object Windows.Window
     $win.Title = 'Keyboard test'
     $win.Owner = $w
     $win.WindowStartupLocation = 'CenterOwner'
     $win.Width = 1010
-    $win.Height = 470
+    $win.Height = 610
     $win.ResizeMode = 'NoResize'
     $win.Background = $w.FindResource('Bg')
     $unit = 42
@@ -3311,26 +3384,39 @@ function script:Show-GuiKeyboardTest {
     )
     $canvas = New-Object Windows.Controls.Canvas
     $canvas.Width = 990
-    $canvas.Height = 290
+    $canvas.Height = 272
     $canvas.Margin = New-Object Windows.Thickness 8, 8, 0, 0
     $tiles = @{}
     $names = @{}
-    $dim = $w.FindResource('Card')
+    $numCodes = New-Object System.Collections.ArrayList
+    $cardBrush = $w.FindResource('Card')
     $textBrush = $w.FindResource('Text')
+    $dimBrush = $w.FindResource('Dim')
+    $green = $w.FindResource('Good')
+    $amber = $w.FindResource('Warn')
+    $bgBrush = $w.FindResource('Bg')
+    $accent = $w.FindResource('Accent')
+    $state = @{ Done = 0; Total = 0; MaxHeld = 0; Last = '-'; Numpad = $true }
+    $held = New-Object System.Collections.ArrayList
+    $downAt = @{}
+    $upAt = @{}
+    $chatter = New-Object System.Collections.ArrayList
+    $isNum = $false
     $addKey = {
         param($Spec, $X, $Row)
         $f = $Spec -split ':', 3
-        $keyName = $f[0]
-        $label = $f[1]
+        $code = [int][Windows.Input.Key]$f[0]
         $wd = [double]$f[2]
-        $code = [int][Windows.Input.Key]$keyName
         $b = New-Object Windows.Controls.Border
         $b.Width = $wd * $unit - 4
         $b.Height = $unit - 4
         $b.CornerRadius = New-Object Windows.CornerRadius 6
-        $b.Background = $dim
+        $b.Background = $cardBrush
+        $b.Cursor = [Windows.Input.Cursors]::Hand
+        $b.ToolTip = 'Click to say this key does not exist on this laptop (click again to undo)'
+        $b.Tag = ''
         $tb = New-Object Windows.Controls.TextBlock
-        $tb.Text = $label
+        $tb.Text = $f[1]
         $tb.FontSize = 12
         $tb.HorizontalAlignment = 'Center'
         $tb.VerticalAlignment = 'Center'
@@ -3340,74 +3426,145 @@ function script:Show-GuiKeyboardTest {
         [Windows.Controls.Canvas]::SetTop($b, $Row * $unit)
         [void]$canvas.Children.Add($b)
         $tiles[$code] = $b
-        $names[$code] = $label
+        $names[$code] = $f[1]
+        if ($isNum) { [void]$numCodes.Add($code) }
         $X + $wd
     }
     for ($r = 0; $r -lt $layout.Count; $r++) {
         $x = 0.0
-        $gap = 0.0
         $rowTop = $r
-        if ($r -eq 0) { $rowTop = 0 } else { $rowTop = $r + 0.4 }
+        if ($r -gt 0) { $rowTop = $r + 0.4 }
         foreach ($spec in $layout[$r]) {
             if ($r -eq 0 -and $spec -like 'Snapshot*') { $x += 0.3 }
             if ($r -eq 5 -and $spec -like 'Left:*') { $x += 0.2 }
             $x = & $addKey $spec $x $rowTop
         }
     }
+    $isNum = $true
     for ($r = 0; $r -lt $numpad.Count; $r++) {
         $x = 18.2
         foreach ($spec in $numpad[$r]) { $x = & $addKey $spec $x ($r + 1.4) }
     }
-    $state = @{ Done = 0; Total = $tiles.Count }
-    $green = $w.FindResource('Good')
-    $bgBrush = $w.FindResource('Bg')
+    $state.Total = $tiles.Count
 
-    $panel = New-Object Windows.Controls.DockPanel
-    $panel.Margin = New-Object Windows.Thickness 12, 0, 12, 12
-    $bar = New-Object Windows.Controls.StackPanel
-    $bar.Orientation = 'Horizontal'
-    $bar.HorizontalAlignment = 'Left'
-    $bar.Margin = New-Object Windows.Thickness 0, 6, 0, 0
-    [Windows.Controls.DockPanel]::SetDock($bar, 'Bottom')
+    $big = New-Object Windows.Controls.TextBlock
+    $big.FontSize = 30
+    $big.FontWeight = [Windows.FontWeights]::Bold
+    $big.Foreground = $accent
+    $big.Text = 'Press a key'
+    $heldTx = New-Object Windows.Controls.TextBlock
+    $heldTx.FontSize = 13
+    $heldTx.Foreground = $textBrush
+    $heldTx.Margin = New-Object Windows.Thickness 0, 2, 0, 0
+    $bar = New-Object Windows.Controls.ProgressBar
+    $bar.Height = 8
+    $bar.Minimum = 0
+    $bar.Maximum = 100
+    $bar.Margin = New-Object Windows.Thickness 0, 8, 0, 4
+    $bar.BorderThickness = New-Object Windows.Thickness 0
+    $bar.Foreground = $green
+    $bar.Background = $cardBrush
     $info = New-Object Windows.Controls.TextBlock
     $info.FontSize = 13
     $info.TextWrapping = 'Wrap'
     $info.Foreground = $textBrush
-    $info.Margin = New-Object Windows.Thickness 0, 4, 0, 4
-    [Windows.Controls.DockPanel]::SetDock($info, 'Bottom')
+    $warnTx = New-Object Windows.Controls.TextBlock
+    $warnTx.FontSize = 12.5
+    $warnTx.TextWrapping = 'Wrap'
+    $warnTx.Foreground = $amber
     $note = New-Object Windows.Controls.TextBlock
     $note.FontSize = 11.5
     $note.TextWrapping = 'Wrap'
-    $note.Foreground = $w.FindResource('Dim')
-    $note.Text = 'Press every key. The Fn key cannot be seen by Windows. The Windows key may open the Start menu - press Esc to close it and carry on. Numpad Enter counts as Enter.'
-    [Windows.Controls.DockPanel]::SetDock($note, 'Bottom')
+    $note.Foreground = $dimBrush
+    $note.Margin = New-Object Windows.Thickness 0, 4, 0, 0
+    $note.Text = 'Press every key. Keys the laptop does not have: click them to cross them out (or use the numpad switch). Fn cannot be seen by Windows. The Windows key may open Start - press Esc to carry on.'
+
+    $ui = @{ Ok = $null }
     $refresh = {
         $missing = New-Object System.Collections.ArrayList
-        foreach ($k in @($tiles.Keys)) { if ($tiles[$k].Tag -ne 'x') { [void]$missing.Add([string]$names[$k]) } }
-        $shown = ($missing.ToArray() | Select-Object -First 30) -join '  '
-        if ($missing.Count -eq 0) { $info.Text = ('All {0} keys pressed.' -f $state.Total) }
-        else { $info.Text = ('{0} of {1} keys pressed.   Not pressed yet: {2}' -f $state.Done, $state.Total, $shown) }
+        $total = 0
+        foreach ($k in @($tiles.Keys)) {
+            $tag = [string]$tiles[$k].Tag
+            if ($tag -eq 'skip') { continue }
+            $total++
+            if ($tag -ne 'x' -and $tag -ne 'chat') { [void]$missing.Add([string]$names[$k]) }
+        }
+        $done = $total - $missing.Count
+        $state.Done = $done
+        $state.Total = $total
+        if ($total -gt 0) { $bar.Value = 100.0 * $done / $total } else { $bar.Value = 0 }
+        if ($missing.Count -eq 0) {
+            $info.Text = ('All {0} keys work.' -f $total)
+            $info.Foreground = $green
+            if ($ui.Ok) { $ui.Ok.Background = $green; $ui.Ok.Foreground = $bgBrush }
+        } else {
+            $shown = ($missing.ToArray() | Select-Object -First 24) -join '  '
+            $info.Text = ('{0} of {1} keys pressed.   Still to press: {2}' -f $done, $total, $shown)
+            $info.Foreground = $textBrush
+        }
+        if ($chatter.Count -gt 0) { $warnTx.Text = ('Warning - these keys registered twice for one press (worn or dirty): ' + (($chatter.ToArray()) -join ' ')) } else { $warnTx.Text = '' }
+        $heldTx.Text = ('Held together now: {0}      Most at once so far: {1}' -f ($(if ($held.Count -gt 0) { $held.ToArray() -join ' + ' } else { '-' })), $state.MaxHeld)
     }.GetNewClosure()
-    $mark = {
+
+    foreach ($code in @($tiles.Keys)) {
+        $tiles[$code].Add_MouseLeftButtonDown({
+            param($s, $e)
+            if ([string]$s.Tag -eq 'skip') { $s.Tag = ''; $s.Opacity = 1.0; $s.Child.TextDecorations = $null }
+            elseif ([string]$s.Tag -eq '') { $s.Tag = 'skip'; $s.Opacity = 0.35; $s.Child.TextDecorations = [Windows.TextDecorations]::Strikethrough }
+            & $refresh
+        }.GetNewClosure())
+    }
+
+    $onDown = {
         param($s, $e)
         $k = $e.Key
         if ($k -eq [Windows.Input.Key]::System) { $k = $e.SystemKey }
         if ($k -eq [Windows.Input.Key]::ImeProcessed) { $k = $e.ImeProcessedKey }
         $e.Handled = $true
         $code = [int]$k
-        if ($tiles.ContainsKey($code)) {
-            $tile = $tiles[$code]
-            if ($tile.Tag -ne 'x') {
-                $tile.Tag = 'x'
-                $tile.Background = $green
-                $tile.Child.Foreground = $bgBrush
-                $state.Done++
-                & $refresh
-            }
+        if (-not $tiles.ContainsKey($code)) { $big.Text = $k.ToString(); return }
+        if ($e.IsRepeat) { return }                                           # holding a key down is not a second press
+        $now = [Environment]::TickCount
+        $label = [string]$names[$code]
+        $big.Text = $label
+        if ($held -notcontains $label) { [void]$held.Add($label) }
+        if ($held.Count -gt $state.MaxHeld) { $state.MaxHeld = $held.Count }
+        $tile = $tiles[$code]
+        if ($upAt.ContainsKey($code) -and ($now - [int]$upAt[$code]) -lt 35 -and [string]$tile.Tag -ne 'skip') {       # a second "press" within 35 ms of the release: contact bounce
+            if ($chatter -notcontains $label) { [void]$chatter.Add($label) }
+            $tile.Tag = 'chat'
+            $tile.Background = $amber
+            $tile.Child.Foreground = $bgBrush
+        } elseif ([string]$tile.Tag -eq '' ) {
+            $tile.Tag = 'x'
+            $tile.Background = $green
+            $tile.Child.Foreground = $bgBrush
+        } elseif ([string]$tile.Tag -eq 'skip') {
+            $tile.Tag = 'x'; $tile.Opacity = 1.0; $tile.Child.TextDecorations = $null
+            $tile.Background = $green
+            $tile.Child.Foreground = $bgBrush
         }
+        & $refresh
     }.GetNewClosure()
-    $win.Add_PreviewKeyDown($mark)
-    $win.Add_PreviewKeyUp($mark)                                          # Print Screen only reports on release
+    $onUp = {
+        param($s, $e)
+        $k = $e.Key
+        if ($k -eq [Windows.Input.Key]::System) { $k = $e.SystemKey }
+        $e.Handled = $true
+        $code = [int]$k
+        if (-not $tiles.ContainsKey($code)) { return }
+        $label = [string]$names[$code]
+        $upAt[$code] = [Environment]::TickCount
+        [void]$held.Remove($label)
+        if ($code -eq [int][Windows.Input.Key]::Snapshot -and [string]$tiles[$code].Tag -eq '') {        # Print Screen only reports on release
+            $tiles[$code].Tag = 'x'
+            $tiles[$code].Background = $green
+            $tiles[$code].Child.Foreground = $bgBrush
+        }
+        & $refresh
+    }.GetNewClosure()
+    $win.Add_PreviewKeyDown($onDown)
+    $win.Add_PreviewKeyUp($onUp)
 
     $mkBtn = {
         param($text)
@@ -3420,26 +3577,58 @@ function script:Show-GuiKeyboardTest {
         $b
     }
     $okBtn = & $mkBtn 'All keys work'
+    $ui.Ok = $okBtn
     $badBtn = & $mkBtn 'Some keys fail'
+    $numBtn = & $mkBtn 'This laptop has no numpad'
+    $resetBtn = & $mkBtn 'Start over'
     $closeBtn = & $mkBtn 'Close'
+    $numBtn.Add_Click({
+        param($s, $e)
+        $state.Numpad = -not $state.Numpad
+        foreach ($code in @($numCodes.ToArray())) {
+            $tile = $tiles[$code]
+            if (-not $state.Numpad) { if ([string]$tile.Tag -ne 'x') { $tile.Tag = 'skip'; $tile.Opacity = 0.35; $tile.Child.TextDecorations = [Windows.TextDecorations]::Strikethrough } }
+            else { if ([string]$tile.Tag -eq 'skip') { $tile.Tag = ''; $tile.Opacity = 1.0; $tile.Child.TextDecorations = $null } }
+        }
+        if ($state.Numpad) { $s.Content = 'This laptop has no numpad' } else { $s.Content = 'Numpad: not on this laptop (click to undo)' }
+        & $refresh
+    }.GetNewClosure())
+    $resetBtn.Add_Click({
+        foreach ($code in @($tiles.Keys)) {
+            $tile = $tiles[$code]
+            $tile.Tag = ''; $tile.Opacity = 1.0; $tile.Background = $cardBrush; $tile.Child.Foreground = $textBrush; $tile.Child.TextDecorations = $null
+        }
+        $chatter.Clear(); $held.Clear(); $state.MaxHeld = 0; $state.Numpad = $true
+        $numBtn.Content = 'This laptop has no numpad'
+        $okBtn.Background = $w.FindResource('Card'); $okBtn.Foreground = $textBrush
+        $big.Text = 'Press a key'
+        & $refresh
+    }.GetNewClosure())
     $okBtn.Add_Click({
-        $script:GuiLapNote['keyboard'] = ('{0} of {1} keys pressed' -f $state.Done, $state.Total)
+        $note2 = ('{0} of {1} keys pressed, most at once: {2}' -f $state.Done, $state.Total, $state.MaxHeld)
+        if ($chatter.Count -gt 0) { $note2 += ('. Keys that registered twice: ' + ($chatter.ToArray() -join ' ')) }
+        $script:GuiLapNote['keyboard'] = $note2
         $script:GuiLapVerdict['keyboard'] = 'pass'
         $win.Close()
     }.GetNewClosure())
     $badBtn.Add_Click({
         $missing = New-Object System.Collections.ArrayList
-        foreach ($k in @($tiles.Keys)) { if ($tiles[$k].Tag -ne 'x') { [void]$missing.Add([string]$names[$k]) } }
-        $script:GuiLapNote['keyboard'] = ('{0} of {1} keys pressed. Not working: {2}' -f $state.Done, $state.Total, (($missing.ToArray() | Select-Object -First 25) -join ' '))
+        foreach ($k in @($tiles.Keys)) { $tag = [string]$tiles[$k].Tag; if ($tag -ne 'x' -and $tag -ne 'skip' -and $tag -ne 'chat') { [void]$missing.Add([string]$names[$k]) } }
+        $note2 = ('{0} of {1} keys pressed. Not working: {2}' -f $state.Done, $state.Total, (($missing.ToArray() | Select-Object -First 25) -join ' '))
+        if ($chatter.Count -gt 0) { $note2 += ('. Registered twice: ' + ($chatter.ToArray() -join ' ')) }
+        $script:GuiLapNote['keyboard'] = $note2
         $script:GuiLapVerdict['keyboard'] = 'fail'
         $win.Close()
     }.GetNewClosure())
     $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
-    foreach ($b in @($okBtn, $badBtn, $closeBtn)) { [void]$bar.Children.Add($b) }
-    [void]$panel.Children.Add($bar)
-    [void]$panel.Children.Add($info)
-    [void]$panel.Children.Add($note)
-    [void]$panel.Children.Add($canvas)
+
+    $buttons = New-Object Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'
+    $buttons.Margin = New-Object Windows.Thickness 0, 8, 0, 0
+    foreach ($b in @($okBtn, $badBtn, $numBtn, $resetBtn, $closeBtn)) { [void]$buttons.Children.Add($b) }
+    $panel = New-Object Windows.Controls.StackPanel
+    $panel.Margin = New-Object Windows.Thickness 14, 10, 14, 10
+    foreach ($c in @($big, $heldTx, $bar, $info, $warnTx, $canvas, $buttons, $note)) { [void]$panel.Children.Add($c) }
     $win.Content = $panel
     & $refresh
     [void]$win.ShowDialog()
@@ -3482,14 +3671,14 @@ function script:Get-GuiLaptopItems {
     & $new 'model' 'This laptop' $r[0] $r[1] $false @()
 
     $r = & $rowOf 'L.DiskCount'
-    & $new 'diskcount' 'Drives fitted' $r[0] $r[1] $false @()
+    & $new 'diskcount' 'Hard drives fitted' $r[0] $r[1] $false @()
     $r = & $rowOf 'L.Disks'
-    & $new 'disks' 'Drive health' $r[0] $r[1] $false @()
+    & $new 'disks' 'Hard drive health' $r[0] $r[1] $false @()
 
     $r = & $rowOf 'L.Ram'
-    & $new 'ram' 'Memory' $r[0] $r[1] $false (& $tool 'MEMTEST' 'Memory test (MemTest64)')
+    & $new 'ram' 'RAM (memory)' $r[0] $r[1] $false (& $tool 'MEMTEST' 'Memory test (MemTest64)')
     $r = & $rowOf 'L.Cpu'
-    & $new 'cpu' 'Processor / graphics' $r[0] $r[1] $false @()
+    & $new 'cpu' 'Processor and graphics' $r[0] $r[1] $false @()
 
     $dtext = 'Look for dead pixels, patches, lines and flicker on the colour test.'
     $h = Get-GuiHealth 'H.Display'
@@ -3523,7 +3712,7 @@ function script:Get-GuiLaptopItems {
         @{ Text = 'Right'; Do = { Start-GuiTone 'Right' } },
         @{ Text = 'Both'; Do = { Start-GuiTone 'Both' } }
     )
-    & $new 'sound' 'Sound / speakers' $r[0] ($r[1] + "`nPlay the test tone: it must come only from the left speaker, then only from the right (headphones unplugged).") $true $acts
+    & $new 'sound' 'Sound and speakers' $r[0] ($r[1] + "`nPlay the test tone: it must come only from the left speaker, then only from the right (headphones unplugged).") $true $acts
 
     $hb = Get-GuiHealth 'H.Battery'
     $auto = -1; $btxt = 'checking ...'
@@ -3582,13 +3771,70 @@ function script:Save-GuiLaptopReport {
     } catch { Add-GuiLogLine 'Bad' ('Could not save the report: ' + $_.Exception.Message) }
 }
 
+function script:Get-GuiLapSteps {
+    # The guided test: plain words, one thing at a time.
+    return @(
+        @{ Id = 'auto'; Short = 'Automatic check'; Title = 'Automatic check'
+           Text = 'Windows is reading the laptop by itself: hard drive, RAM, Wi-Fi, Bluetooth, battery and more. You do not have to do anything here.' },
+        @{ Id = 'screen'; Key = 'screen'; Short = 'Screen'; Title = 'Check the screen'
+           Text = 'Press the button. The whole screen turns black, white, red, green and blue, one after the other (click to change the colour, Esc to finish). Look closely at every colour.'
+           Good = 'Every colour is even and clean.'; Bad = 'Tiny dots that stay dark or bright, lines, dark patches or flickering.'
+           Actions = @(@{ Text = 'Start the screen test'; Do = { Show-GuiScreenTest } }) },
+        @{ Id = 'keyboard'; Key = 'keyboard'; Short = 'Keyboard'; Title = 'Check the keyboard'
+           Text = 'Press the button, then press every key on the laptop. Each key you press turns green on the screen. Keys that this laptop does not have can be crossed out by clicking them.'
+           Good = 'Every key turns green once when pressed.'; Bad = 'A key that does nothing, or one that types twice (the test warns you).'
+           Actions = @(@{ Text = 'Start the keyboard test'; Do = { Show-GuiKeyboardTest } }) },
+        @{ Id = 'touchpad'; Key = 'touchpad'; Short = 'Touchpad'; Title = 'Check the touchpad'
+           Text = 'Move the pointer with the touchpad. Click on the left and right side. Scroll with two fingers. Tap once to click.'
+           Good = 'The pointer moves smoothly and every click works.'; Bad = 'The pointer jumps or sticks, or a click does nothing.'
+           Actions = @() },
+        @{ Id = 'camera'; Key = 'camera'; Short = 'Camera'; Title = 'Check the camera'
+           Text = 'Press the button to open the camera. You should see a clear live picture of yourself. Cover the lens with a finger - the picture should go dark.'
+           Good = 'A clear, live picture.'; Bad = 'Black picture, error message, or a blurry picture.'
+           Actions = @(@{ Text = 'Open the camera'; Do = { try { Start-Process 'microsoft.windows.camera:' } catch { Add-GuiLogLine 'Warn' 'The Windows Camera app could not be opened.' } } }) },
+        @{ Id = 'sound'; Key = 'sound'; Short = 'Sound'; Title = 'Check the speakers'
+           Text = 'Unplug any headphones and turn the volume up a little. Press Left - the tone must come ONLY from the left speaker. Press Right - ONLY from the right. Press Both - from both.'
+           Good = 'Each speaker plays on its own, clear and without crackling.'; Bad = 'One speaker is silent, the sides are swapped, or the sound crackles.'
+           Actions = @(@{ Text = 'Play Left'; Do = { Start-GuiTone 'Left' } }, @{ Text = 'Play Right'; Do = { Start-GuiTone 'Right' } }, @{ Text = 'Play Both'; Do = { Start-GuiTone 'Both' } }) },
+        @{ Id = 'ports'; Key = 'ports'; Short = 'Ports'; Title = 'Check the ports and charger'
+           Text = 'Plug a USB stick into every USB port and check it appears. Try HDMI and the headphone jack if the laptop has them. Plug in the charger - the battery icon should show that it is charging.'
+           Good = 'Everything you plugged in is recognised.'; Bad = 'A port does nothing, or the charger is not recognised.'
+           Actions = @() },
+        @{ Id = 'result'; Short = 'Result'; Title = 'Result' }
+    )
+}
+
+function script:Get-GuiLapStepState {
+    # 1 fine, 0 problem, 3 not done yet, -1 still reading, 2 neutral
+    param($Step, $Items)
+    if ($Step.Id -eq 'auto') {
+        if (-not $script:GuiSysMap.Contains('L.Done')) { return -1 }
+        foreach ($it in $Items) { if (-not $it.Manual -and $it.State -eq 0) { return 0 } }
+        return 1
+    }
+    if ($Step.Id -eq 'result') { return 2 }
+    $v = [string]$script:GuiLapVerdict[$Step.Key]
+    if ($v -eq 'pass') { return 1 }
+    if ($v -eq 'fail') { return 0 }
+    return 3
+}
+
+function script:Set-GuiLapStep {
+    param([int]$Index)
+    $steps = @(Get-GuiLapSteps)
+    if ($Index -lt 0) { $Index = 0 }
+    if ($Index -ge $steps.Count) { $Index = $steps.Count - 1 }
+    $script:GuiLapStep = $Index
+    Show-GuiLaptop -Redraw
+}
+
 function script:Show-GuiLaptop {
-    # The laptop pre-delivery test: what Windows can read by itself, plus tests you do with eyes and ears. Mark each Pass or Fail; copy or save the report.
+    # The laptop pre-delivery test. The guided view walks through it one step at a time in plain words; "Technical details" shows the whole list at once.
     param([switch]$Redraw, [switch]$Fresh)
     $w = $script:GuiWindow
     $page = $w.FindName('Page')
     if (-not $Redraw -and -not $script:GuiLapOn) { $script:GuiStack.Clear() }
-    if (-not $Redraw -or $Fresh -or -not $script:GuiLapTried) { $script:GuiLapTried = $true; Start-GuiLaptopChecks }
+    if ($Fresh -or -not $script:GuiLapTried) { $script:GuiLapTried = $true; Start-GuiLaptopChecks }
     $script:GuiHome = $false
     Stop-GuiMonitor
     $script:GuiChecklistOn = $false
@@ -3605,7 +3851,272 @@ function script:Show-GuiLaptop {
         if ($navKey -eq '__LAPTOP') { $role = 'CardHover' }
         $script:GuiNav[$navKey].SetResourceReference([Windows.Controls.Control]::BackgroundProperty, $role)
     }
+    if ($script:GuiLapView -eq 'list') { Show-GuiLaptopList } else { Show-GuiLaptopWizard }
+}
 
+function script:Show-GuiLaptopWizard {
+    $w = $script:GuiWindow
+    $page = $w.FindName('Page')
+    $items = @(Get-GuiLaptopItems)
+    $steps = @(Get-GuiLapSteps)
+    $idx = [int]$script:GuiLapStep
+    if ($idx -lt 0) { $idx = 0 }
+    if ($idx -ge $steps.Count) { $idx = $steps.Count - 1 }
+    $step = $steps[$idx]
+    $lastIdx = $steps.Count - 1
+
+    $newText = {
+        param([string]$Text, [double]$Size, [string]$Role, [bool]$Bold)
+        $x = New-Object Windows.Controls.TextBlock
+        $x.Text = $Text
+        $x.FontSize = $Size
+        $x.TextWrapping = 'Wrap'
+        if ($Bold) { $x.FontWeight = [Windows.FontWeights]::SemiBold }
+        $x.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $Role)
+        $x
+    }
+    $newBtn = {
+        param([string]$Text, [string]$Style, [double]$Size)
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $script:GuiWindow.FindResource($Style)
+        $b.Content = $Text
+        $b.FontSize = $Size
+        $b.Padding = New-Object Windows.Thickness 20, 10, 20, 10
+        $b.Margin = New-Object Windows.Thickness 0, 0, 10, 10
+        $b
+    }
+
+    # ---- progress: numbered circles, one per step ----
+    $dots = New-Object Windows.Controls.WrapPanel
+    $dots.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+        $st = Get-GuiLapStepState $steps[$i] $items
+        $d = New-Object Windows.Controls.Button
+        $d.Style = $w.FindResource('NavBtn')
+        if ($i -eq $lastIdx) { $d.Content = 'Result' } else { $d.Content = [string]($i + 1) }
+        $d.Padding = New-Object Windows.Thickness 0, 0, 0, 0
+        $d.MinWidth = 36; $d.Height = 36
+        if ($i -eq $lastIdx) { $d.Padding = New-Object Windows.Thickness 12, 0, 12, 0 }
+        $d.FontWeight = [Windows.FontWeights]::Bold
+        $d.Margin = New-Object Windows.Thickness 0, 0, 6, 6
+        $d.ToolTip = [string]$steps[$i].Short
+        $d.Tag = $i
+        if ($i -eq $idx) { $d.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad'); $d.Foreground = [Windows.Media.Brushes]::White }
+        elseif ($st -eq 1 -and $i -ne $lastIdx) { $d.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Good'); $d.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg') }
+        elseif ($st -eq 0) { $d.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Warn'); $d.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg') }
+        $d.Add_Click({ param($sender, $e) Set-GuiLapStep ([int]$sender.Tag) })
+        [void]$dots.Children.Add($d)
+    }
+    [void]$page.Children.Add($dots)
+
+    $card = New-Object Windows.Controls.Border
+    $card.CornerRadius = New-Object Windows.CornerRadius 14
+    $card.Padding = New-Object Windows.Thickness 24, 20, 24, 16
+    $card.MaxWidth = 780
+    $card.HorizontalAlignment = 'Left'
+    $card.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $stack = New-Object Windows.Controls.StackPanel
+    $card.Child = $stack
+
+    if ($step.Id -ne 'result') {
+        [void]$stack.Children.Add((& $newText ('STEP {0} OF {1}' -f ($idx + 1), $lastIdx) 11 'Group' $true))
+    } else {
+        [void]$stack.Children.Add((& $newText 'ALL DONE' 11 'Group' $true))
+    }
+    $title = & $newText ([string]$step.Title) 24 'Text' $true
+    $title.Margin = New-Object Windows.Thickness 0, 2, 0, 8
+    [void]$stack.Children.Add($title)
+
+    if ($step.Id -eq 'auto') {
+        $done = $script:GuiSysMap.Contains('L.Done')
+        $txt = & $newText ([string]$step.Text) 14 'Text' $false
+        $txt.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+        [void]$stack.Children.Add($txt)
+        if (-not $done) {
+            $pb = New-Object Windows.Controls.ProgressBar
+            $pb.IsIndeterminate = $true
+            $pb.Height = 4
+            $pb.BorderThickness = New-Object Windows.Thickness 0
+            $pb.Margin = New-Object Windows.Thickness 0, 0, 0, 12
+            $pb.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Accent')
+            $pb.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'CardHover')
+            [void]$stack.Children.Add($pb)
+        }
+        foreach ($it in $items) {
+            if ($it.Manual) { continue }
+            $mark = '[ .. ]'; $mrole = 'Dim'; $trole = 'Text'
+            if ($it.State -eq 1) { $mark = '[ OK ]'; $mrole = 'Good' } elseif ($it.State -eq 0) { $mark = '[FAIL]'; $mrole = 'Warn'; $trole = 'Warn' } elseif ($it.State -eq 2) { $mark = '[ i ]' }
+            $row = New-Object Windows.Controls.DockPanel
+            $row.Margin = New-Object Windows.Thickness 0, 0, 0, 7
+            $m = & $newText $mark 13 $mrole $true
+            $m.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
+            $m.Width = 56
+            $m.VerticalAlignment = 'Top'
+            [Windows.Controls.DockPanel]::SetDock($m, 'Left')
+            [void]$row.Children.Add($m)
+            $n = & $newText ([string]$it.Name) 13 'Text' $true
+            $n.Width = 170
+            $n.VerticalAlignment = 'Top'
+            [Windows.Controls.DockPanel]::SetDock($n, 'Left')
+            [void]$row.Children.Add($n)
+            [void]$row.Children.Add((& $newText ([string]$it.Text) 13 $trole $false))
+            [void]$stack.Children.Add($row)
+        }
+    }
+    elseif ($step.Id -eq 'result') {
+        $pass = 0; $fail = 0; $todo = 0
+        foreach ($it in $items) { if ($it.State -eq 1) { $pass++ } elseif ($it.State -eq 0) { $fail++ } elseif ($it.State -eq 3 -or $it.State -eq -1) { $todo++ } }
+        $role = 'Text'
+        if ($fail -gt 0) { $head = ('{0} problem(s) found' -f $fail); $role = 'Warn' }
+        elseif ($todo -gt 0) { $head = ('No problems so far - {0} test(s) not done yet' -f $todo) }
+        else { $head = 'All checks passed - ready to hand over'; $role = 'Good' }
+        $hd = & $newText $head 18 $role $true
+        $hd.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+        [void]$stack.Children.Add($hd)
+        $groups = @(
+            @{ Label = 'PROBLEMS'; Test = { param($s) $s -eq 0 }; Mark = '[FAIL]'; Role = 'Warn' },
+            @{ Label = 'NOT DONE YET'; Test = { param($s) $s -eq 3 -or $s -eq -1 }; Mark = '[ ? ]'; Role = 'Accent' },
+            @{ Label = 'PASSED'; Test = { param($s) $s -eq 1 }; Mark = '[ OK ]'; Role = 'Good' }
+        )
+        foreach ($g in $groups) {
+            $sel = @($items | Where-Object { & $g.Test $_.State })
+            if ($sel.Count -eq 0) { continue }
+            $gl = & $newText $g.Label 11 'Dim' $true
+            $gl.Margin = New-Object Windows.Thickness 0, 8, 0, 4
+            [void]$stack.Children.Add($gl)
+            foreach ($it in $sel) {
+                $row = New-Object Windows.Controls.DockPanel
+                $row.Margin = New-Object Windows.Thickness 0, 0, 0, 5
+                $m = & $newText $g.Mark 13 $g.Role $true
+                $m.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
+                $m.Width = 56
+                $m.VerticalAlignment = 'Top'
+                [Windows.Controls.DockPanel]::SetDock($m, 'Left')
+                [void]$row.Children.Add($m)
+                $n = & $newText ([string]$it.Name) 13 'Text' $true
+                $n.Width = 170
+                $n.VerticalAlignment = 'Top'
+                [Windows.Controls.DockPanel]::SetDock($n, 'Left')
+                [void]$row.Children.Add($n)
+                [void]$row.Children.Add((& $newText ([string]$it.Text) 13 'Text' $false))
+                [void]$stack.Children.Add($row)
+            }
+        }
+        $acts = New-Object Windows.Controls.WrapPanel
+        $acts.Margin = New-Object Windows.Thickness 0, 14, 0, 0
+        $cp = & $newBtn 'Copy the report' 'PrimaryBtn' 14
+        $cp.Add_Click({ param($sender, $e) if (Set-GuiClipboard (Get-GuiLaptopReport)) { Show-GuiCopied $sender 'Copy the report' } })
+        $sv = & $newBtn 'Save the report...' 'NavBtn' 13
+        $sv.Add_Click({ Save-GuiLaptopReport })
+        $again = & $newBtn 'Start again' 'NavBtn' 13
+        $again.Add_Click({ $script:GuiLapVerdict.Clear(); $script:GuiLapNote.Clear(); $script:GuiLapStep = 0; Show-GuiLaptop -Redraw -Fresh })
+        foreach ($b in @($cp, $sv, $again)) { [void]$acts.Children.Add($b) }
+        [void]$stack.Children.Add($acts)
+    }
+    else {
+        $txt = & $newText ([string]$step.Text) 14.5 'Text' $false
+        $txt.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+        [void]$stack.Children.Add($txt)
+        if ($step.Good) {
+            $g1 = & $newText ('Fine if: ' + [string]$step.Good) 12.5 'Good' $false
+            $g1.Margin = New-Object Windows.Thickness 0, 0, 0, 2
+            [void]$stack.Children.Add($g1)
+            $g2 = & $newText ('A problem if: ' + [string]$step.Bad) 12.5 'Warn' $false
+            $g2.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+            [void]$stack.Children.Add($g2)
+        }
+        # what Windows found by itself for this part (camera, sound)
+        foreach ($it in $items) {
+            if ($it.Key -eq $step.Key -and $it.Manual -and $it.Text -and ($step.Id -eq 'camera' -or $step.Id -eq 'sound' -or $step.Id -eq 'keyboard' -or $step.Id -eq 'screen')) {
+                $role = 'Dim'
+                $lines = @(([string]$it.Text) -split "`n")
+                $shown = $lines[0]
+                if ($step.Id -eq 'camera' -or $step.Id -eq 'sound') { $shown = ('Windows found: ' + (($lines | Select-Object -First 2) -join ' / ')) }
+                if ($it.State -eq 0 -and ($step.Id -eq 'camera' -or $step.Id -eq 'sound')) { $role = 'Warn' }
+                if ($step.Id -eq 'keyboard' -or $step.Id -eq 'screen') { if ($lines.Count -gt 1) { $shown = ($lines | Select-Object -Skip 1) -join ' ' } else { $shown = '' } }
+                if ($shown) {
+                    $nt = & $newText $shown 12.5 $role $false
+                    $nt.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+                    [void]$stack.Children.Add($nt)
+                }
+            }
+        }
+        if (@($step.Actions).Count -gt 0) {
+            $acts = New-Object Windows.Controls.WrapPanel
+            $acts.Margin = New-Object Windows.Thickness 0, 2, 0, 6
+            foreach ($act in @($step.Actions)) {
+                $ab = & $newBtn ([string]$act.Text) 'PrimaryBtn' 14
+                $ab.Tag = $act.Do
+                $ab.Add_Click({ param($sender, $e) try { & $sender.Tag } catch { Add-GuiLogLine 'Warn' ('That could not be started: ' + $_.Exception.Message) } })
+                [void]$acts.Children.Add($ab)
+            }
+            [void]$stack.Children.Add($acts)
+        }
+        $q = & $newText 'How did it go?' 12 'Dim' $true
+        $q.Margin = New-Object Windows.Thickness 0, 8, 0, 6
+        [void]$stack.Children.Add($q)
+        $verdicts = New-Object Windows.Controls.WrapPanel
+        $cur = [string]$script:GuiLapVerdict[$step.Key]
+        $okB = & $newBtn 'It works - next' 'NavBtn' 14
+        $okB.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Good')
+        $okB.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg')
+        $okB.FontWeight = [Windows.FontWeights]::Bold
+        $okB.Tag = ($step.Key + ':pass')
+        $badB = & $newBtn 'There is a problem - next' 'NavBtn' 14
+        $badB.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Warn')
+        $badB.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg')
+        $badB.FontWeight = [Windows.FontWeights]::Bold
+        $badB.Tag = ($step.Key + ':fail')
+        if ($cur -eq 'pass') { $badB.Opacity = 0.45 } elseif ($cur -eq 'fail') { $okB.Opacity = 0.45 }
+        $pick = { param($sender, $e) $bits = ([string]$sender.Tag) -split ':'; $script:GuiLapVerdict[$bits[0]] = $bits[1]; Set-GuiLapStep ([int]$script:GuiLapStep + 1) }
+        $okB.Add_Click($pick)
+        $badB.Add_Click($pick)
+        [void]$verdicts.Children.Add($okB)
+        [void]$verdicts.Children.Add($badB)
+        [void]$stack.Children.Add($verdicts)
+        if ($cur) {
+            $nt = & $newText ('You marked this as: ' + $(if ($cur -eq 'pass') { 'works' } else { 'a problem' })) 12 'Dim' $false
+            [void]$stack.Children.Add($nt)
+            if ($script:GuiLapNote.Contains($step.Key) -and $script:GuiLapNote[$step.Key]) { [void]$stack.Children.Add((& $newText ([string]$script:GuiLapNote[$step.Key]) 12 'Dim' $false)) }
+        }
+    }
+
+    # ---- back / next ----
+    $nav = New-Object Windows.Controls.DockPanel
+    $nav.Margin = New-Object Windows.Thickness 0, 12, 0, 0
+    $detail = & $newBtn 'Technical details' 'NavBtn' 12
+    $detail.Margin = New-Object Windows.Thickness 0, 0, 0, 0
+    $detail.Add_Click({ $script:GuiLapView = 'list'; Show-GuiLaptop -Redraw })
+    [Windows.Controls.DockPanel]::SetDock($detail, 'Right')
+    [void]$nav.Children.Add($detail)
+    if ($idx -gt 0) {
+        $back = & $newBtn 'Back' 'NavBtn' 13
+        $back.Margin = New-Object Windows.Thickness 0, 0, 8, 0
+        $back.Add_Click({ Set-GuiLapStep ([int]$script:GuiLapStep - 1) })
+        [Windows.Controls.DockPanel]::SetDock($back, 'Left')
+        [void]$nav.Children.Add($back)
+    }
+    if ($idx -lt $lastIdx) {
+        $nextText = 'Next'
+        if ($step.Id -eq 'auto') { $nextText = 'Continue' } elseif (-not [string]$script:GuiLapVerdict[$step.Key]) { $nextText = 'Skip this test' }
+        $next = & $newBtn $nextText 'NavBtn' 13
+        $next.Margin = New-Object Windows.Thickness 0, 0, 8, 0
+        $next.Add_Click({ Set-GuiLapStep ([int]$script:GuiLapStep + 1) })
+        [Windows.Controls.DockPanel]::SetDock($next, 'Left')
+        [void]$nav.Children.Add($next)
+    }
+    $holder = New-Object Windows.Controls.StackPanel
+    $holder.MaxWidth = 780
+    $holder.HorizontalAlignment = 'Left'
+    [void]$page.Children.Add($card)
+    [void]$holder.Children.Add($nav)
+    [void]$page.Children.Add($holder)
+    Start-GuiFadeIn $card 0
+}
+
+function script:Show-GuiLaptopList {
+    $w = $script:GuiWindow
+    $page = $w.FindName('Page')
     $items = @(Get-GuiLaptopItems)
     $pass = 0; $fail = 0; $todo = 0
     foreach ($it in $items) {
@@ -3662,7 +4173,9 @@ function script:Show-GuiLaptop {
     $sv.Add_Click({ Save-GuiLaptopReport })
     $rs = & $newBtn 'Clear my marks'
     $rs.Add_Click({ $script:GuiLapVerdict.Clear(); $script:GuiLapNote.Clear(); Show-GuiLaptop -Redraw })
-    foreach ($b in @($again, $cp, $sv, $rs)) { [void]$bar.Children.Add($b) }
+    $gd = & $newBtn 'Guided test'
+    $gd.Add_Click({ $script:GuiLapView = 'wizard'; Show-GuiLaptop -Redraw })
+    foreach ($b in @($gd, $again, $cp, $sv, $rs)) { [void]$bar.Children.Add($b) }
     [void]$page.Children.Add($bar)
 
     foreach ($it in $items) {
@@ -3767,7 +4280,7 @@ function script:Get-GuiReportText {
     if ($h) { foreach ($d in ($h.Text -split ' ;; ')) { & $add ('      ' + $d) } }
     $rv = Get-GuiRamView
     if ($rv) {
-        & $add ('  Memory          : {0}  -  {1}  -  {2}' -f $rv.Installed, $rv.Value, $rv.Line1)
+        & $add ('  RAM slots       : {0}  -  {1}  -  {2}' -f $rv.Installed, $rv.Value, $rv.Line1)
         if ($rv.Line2) { & $add ('                    ' + $rv.Line2) }
         foreach ($m in @($rv.Detail)) { & $add ('      ' + $m) }
     }
@@ -3844,7 +4357,7 @@ function script:Set-GuiCompact {
     $script:GuiCompact = $On
     $text = 'Layout: Comfortable'
     if ($On) { $text = 'Layout: Compact' }
-    try { $script:GuiWindow.FindName('MenuLayoutBtn').Content = $text } catch { }
+    Set-GuiSegment 'Layout' $(if ($On) { 1 } else { 0 })
     Build-GuiSidebar
     if ($script:GuiChecklistOn) { Show-GuiChecklist -Redraw }
     elseif ($script:GuiLapOn) { Show-GuiLaptop -Redraw }
@@ -4563,7 +5076,7 @@ function script:Build-GuiSidebar {
     $lapBtn.HorizontalContentAlignment = 'Left'
     $lapBtn.ToolTip = 'Pre-delivery test for customers: drives, memory, screen, keyboard, camera, Wi-Fi, Bluetooth, sound, battery (key L)'
     if ($script:GuiCompact) { $lapBtn.Padding = New-Object Windows.Thickness 12, 6, 12, 6; $lapBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 5 }
-    $lapBtn.Add_Click({ Show-GuiLaptop -Fresh })
+    $lapBtn.Add_Click({ Show-GuiLaptop })
     $script:GuiNav['__LAPTOP'] = $lapBtn
     [void]$side.Children.Add($lapBtn)
     foreach ($key in $groupKeys) {                                   # the one-click buttons
@@ -4785,6 +5298,98 @@ function script:Update-GuiReload {
 # ============================================================================
 # 3f. WHERE THE LIVE ACTIVITY PANEL SITS  (right / left / bottom / hidden)
 # ============================================================================
+function script:Set-GuiSegment {
+    # A sliding choice (one of several): the coloured pill glides to the chosen option.
+    param([string]$Key, [int]$Index, [bool]$Animate = $true)
+    $def = $script:GuiSeg[$Key]
+    if (-not $def) { return }
+    $def.Index = $Index
+    $w = $script:GuiWindow
+    if (-not $w) { return }
+    for ($i = 0; $i -lt $def.Buttons.Count; $i++) {
+        $b = $w.FindName([string]$def.Buttons[$i])
+        if (-not $b) { continue }
+        if ($i -eq $Index) { $b.Foreground = [Windows.Media.Brushes]::White; $b.FontWeight = [Windows.FontWeights]::SemiBold }
+        else { $b.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Text'); $b.FontWeight = [Windows.FontWeights]::Normal }
+    }
+    $grid = $w.FindName([string]$def.Grid)
+    $pill = $w.FindName([string]$def.Pill)
+    $tr = $w.FindName([string]$def.T)
+    if (-not $grid -or -not $pill -or -not $tr) { return }
+    $aw = [double]$grid.ActualWidth
+    if ($aw -lt 40) { return }                                             # the menu is not on screen yet: placed when it opens
+    $segW = ($aw - 6) / $def.Buttons.Count
+    $pill.Width = $segW
+    $to = $Index * $segW
+    if ($Animate) {
+        $a = New-Object Windows.Media.Animation.DoubleAnimation
+        $a.To = $to
+        $a.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(260))
+        $ease = New-Object Windows.Media.Animation.CubicEase
+        $ease.EasingMode = 'EaseOut'
+        $a.EasingFunction = $ease
+        $tr.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $a)
+    } else {
+        $tr.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $null)
+        $tr.X = $to
+    }
+}
+
+function script:Set-GuiMenuIcon {
+    # The menu button: three bars that fold into a cross while the menu is open, and back.
+    param([bool]$Open)
+    $w = $script:GuiWindow
+    $ease = New-Object Windows.Media.Animation.CubicEase
+    $ease.EasingMode = 'EaseOut'
+    $anim = {
+        param($Target, $Prop, [double]$To, [int]$Ms)
+        if (-not $Target) { return }
+        $a = New-Object Windows.Media.Animation.DoubleAnimation
+        $a.To = $To
+        $a.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds($Ms))
+        $a.EasingFunction = $ease
+        $Target.BeginAnimation($Prop, $a)
+    }
+    $y = 0.0; $ang = 0.0; $sx = 1.0
+    if ($Open) { $y = 6.8; $ang = 45.0; $sx = 0.0 }
+    & $anim $w.FindName('MenuT1') ([Windows.Media.TranslateTransform]::YProperty) $y 260
+    & $anim $w.FindName('MenuR1') ([Windows.Media.RotateTransform]::AngleProperty) $ang 260
+    & $anim $w.FindName('MenuT3') ([Windows.Media.TranslateTransform]::YProperty) (-$y) 260
+    & $anim $w.FindName('MenuR3') ([Windows.Media.RotateTransform]::AngleProperty) (-$ang) 260
+    & $anim $w.FindName('MenuS2') ([Windows.Media.ScaleTransform]::ScaleXProperty) $sx 200
+}
+
+function script:Set-GuiMenuHover {
+    # The middle bar of the menu button stretches while the pointer is over it.
+    param([bool]$Over)
+    $bar = $script:GuiWindow.FindName('MenuBar2')
+    if (-not $bar) { return }
+    $a = New-Object Windows.Media.Animation.DoubleAnimation
+    if ($Over) { $a.To = 20.0 } else { $a.To = 13.0 }
+    $a.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(160))
+    $bar.BeginAnimation([Windows.FrameworkElement]::WidthProperty, $a)
+}
+
+function script:Set-GuiMenuOpened {
+    # The menu slides down and fades in; the sliding choices jump to their place first.
+    $w = $script:GuiWindow
+    foreach ($k in @($script:GuiSeg.Keys)) { Set-GuiSegment $k ([int]$script:GuiSeg[$k].Index) $false }
+    $panel = $w.FindName('MenuPanel')
+    $tr = $w.FindName('MenuPanelT')
+    if (-not $panel -or -not $tr) { return }
+    $ease = New-Object Windows.Media.Animation.CubicEase
+    $ease.EasingMode = 'EaseOut'
+    $a = New-Object Windows.Media.Animation.DoubleAnimation
+    $a.From = 0.0; $a.To = 1.0
+    $a.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(180))
+    $panel.BeginAnimation([Windows.UIElement]::OpacityProperty, $a)
+    $b = New-Object Windows.Media.Animation.DoubleAnimation
+    $b.From = -10.0; $b.To = 0.0
+    $b.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(240))
+    $b.EasingFunction = $ease
+    $tr.BeginAnimation([Windows.Media.TranslateTransform]::YProperty, $b)
+}
+
 function script:Set-GuiInfoMode {
     # How much of the PC details sits under the title: Compact (one short row), Full (every detail) or Hidden.
     param([string]$Mode)
@@ -4793,6 +5398,7 @@ function script:Set-GuiInfoMode {
     $w = $script:GuiWindow
     if ($Mode -eq 'Hidden') { $w.FindName('InfoRow').Visibility = 'Collapsed' } else { $w.FindName('InfoRow').Visibility = 'Visible' }
     $w.FindName('InfoModeBtn').Content = ('Details: ' + $Mode)
+    Set-GuiSegment 'Info' ([array]::IndexOf(@('Compact', 'Full', 'Hidden'), $Mode))
     if ($script:GuiSysMap -and $script:GuiSysMap.Count -gt 0) { Show-GuiSysTiles }
 }
 
@@ -4836,14 +5442,7 @@ function script:Set-GuiActivityPosition {
         }
     }
     $script:GuiActivityPos = $Position
-    foreach ($name in 'Right', 'Left', 'Bottom', 'Hidden') {                 # mark the active choice in the menu
-        $button = $w.FindName('MenuAct' + $name)
-        if ($button) {
-            $role = 'Card'
-            if ($name -eq $Position) { $role = 'CardHover' }
-            $button.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, $role)
-        }
-    }
+    Set-GuiSegment 'Act' ([array]::IndexOf(@('Right', 'Left', 'Bottom', 'Hidden'), $Position))
 }
 
 # ============================================================================
@@ -5040,6 +5639,32 @@ $script:GuiXaml = @'
       <GradientStop Color="#22D3EE" Offset="1"/>
     </LinearGradientBrush>
 
+    <Style x:Key="SegBtn" TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid>
+              <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="8"/>
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Border x:Name="Ring" CornerRadius="8" BorderThickness="2" BorderBrush="{DynamicResource Accent}" Opacity="{DynamicResource RingOn}" Visibility="Collapsed" IsHitTestVisible="False"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="#22808080"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="NavBtn" TargetType="Button">
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Background" Value="{DynamicResource Card}"/>
@@ -5286,14 +5911,24 @@ $script:GuiXaml = @'
               <TextBlock x:Name="AdminText" FontSize="12" FontWeight="SemiBold"/>
             </Border>
             <Button x:Name="InfoModeBtn" Style="{StaticResource NavBtn}" Padding="11,5" Margin="10,0,0,0" FontSize="12" ToolTip="Size of the PC details under the title: Compact, Full or Hidden"/>
-            <Button x:Name="MenuBtn" Style="{StaticResource NavBtn}" Padding="13,11" Margin="14,0,0,0" ToolTip="Menu">
-              <Path Data="M 0,0 L 18,0 M 0,6.5 L 18,6.5 M 0,13 L 18,13" Stroke="{DynamicResource Text}" StrokeThickness="2.2"
-                    StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            <Button x:Name="MenuBtn" Style="{StaticResource NavBtn}" Padding="13,11" Margin="14,0,0,0" ToolTip="Menu (M)">
+              <Grid Width="20" Height="16">
+                <Border x:Name="MenuBar1" Height="2.4" VerticalAlignment="Top" CornerRadius="1.2" Background="{DynamicResource Text}" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform><TransformGroup><RotateTransform x:Name="MenuR1"/><TranslateTransform x:Name="MenuT1"/></TransformGroup></Border.RenderTransform>
+                </Border>
+                <Border x:Name="MenuBar2" Height="2.4" Width="13" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="1.2" Background="{DynamicResource Accent}" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform><ScaleTransform x:Name="MenuS2"/></Border.RenderTransform>
+                </Border>
+                <Border x:Name="MenuBar3" Height="2.4" VerticalAlignment="Bottom" CornerRadius="1.2" Background="{DynamicResource Text}" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform><TransformGroup><RotateTransform x:Name="MenuR3"/><TranslateTransform x:Name="MenuT3"/></TransformGroup></Border.RenderTransform>
+                </Border>
+              </Grid>
             </Button>
             <Popup x:Name="MainMenuPopup" PlacementTarget="{Binding ElementName=MenuBtn}" Placement="Bottom" HorizontalOffset="-276"
                    StaysOpen="False" AllowsTransparency="True">
-              <Border Width="320" Margin="0,6,10,10" Padding="10" CornerRadius="12" Background="{DynamicResource Panel}"
+              <Border x:Name="MenuPanel" Width="320" Margin="0,6,10,10" Padding="10" CornerRadius="12" Background="{DynamicResource Panel}"
                       BorderBrush="{DynamicResource Border}" BorderThickness="1">
+                <Border.RenderTransform><TranslateTransform x:Name="MenuPanelT"/></Border.RenderTransform>
                 <ScrollViewer MaxHeight="620" VerticalScrollBarVisibility="Auto">
                   <StackPanel>
                     <TextBlock Text="VIEW" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,2,0,6"/>
@@ -5302,22 +5937,53 @@ $script:GuiXaml = @'
                     <Button x:Name="MenuLogsBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Open the log folder"/>
 
                     <TextBlock Text="PC DETAILS UNDER THE TITLE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <UniformGrid Columns="3" Margin="0,0,0,4">
-                      <Button x:Name="MenuInfoCompact" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Compact"/>
-                      <Button x:Name="MenuInfoFull" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Full"/>
-                      <Button x:Name="MenuInfoHidden" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0" FontSize="12.5" Content="Hidden"/>
-                    </UniformGrid>
-
+                    <Grid x:Name="SegInfo" Margin="0,0,0,6" Height="36">
+                      <Border CornerRadius="10" Background="{DynamicResource Card}"/>
+                      <Border x:Name="SegInfoPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
+                        <Border.RenderTransform><TranslateTransform x:Name="SegInfoT" X="0"/></Border.RenderTransform>
+                      </Border>
+                      <UniformGrid Columns="3" Margin="3">
+                        <Button x:Name="MenuInfoCompact" Style="{StaticResource SegBtn}" Content="Compact"/>
+                        <Button x:Name="MenuInfoFull" Style="{StaticResource SegBtn}" Content="Full"/>
+                        <Button x:Name="MenuInfoHidden" Style="{StaticResource SegBtn}" Content="Hidden"/>
+                      </UniformGrid>
+                    </Grid>
                     <TextBlock Text="LIVE ACTIVITY PANEL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <UniformGrid Columns="4" Margin="0,0,0,4">
-                      <Button x:Name="MenuActRight" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Right"/>
-                      <Button x:Name="MenuActLeft" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Left"/>
-                      <Button x:Name="MenuActBottom" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0,0,4,0" FontSize="12.5" Content="Bottom"/>
-                      <Button x:Name="MenuActHidden" Style="{StaticResource NavBtn}" Padding="4,8" Margin="0" FontSize="12.5" Content="Hide"/>
-                    </UniformGrid>
+                    <Grid x:Name="SegAct" Margin="0,0,0,6" Height="36">
+                      <Border CornerRadius="10" Background="{DynamicResource Card}"/>
+                      <Border x:Name="SegActPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
+                        <Border.RenderTransform><TranslateTransform x:Name="SegActT" X="0"/></Border.RenderTransform>
+                      </Border>
+                      <UniformGrid Columns="4" Margin="3">
+                        <Button x:Name="MenuActRight" Style="{StaticResource SegBtn}" Content="Right"/>
+                        <Button x:Name="MenuActLeft" Style="{StaticResource SegBtn}" Content="Left"/>
+                        <Button x:Name="MenuActBottom" Style="{StaticResource SegBtn}" Content="Bottom"/>
+                        <Button x:Name="MenuActHidden" Style="{StaticResource SegBtn}" Content="Hide"/>
+                      </UniformGrid>
+                    </Grid>
                     <TextBlock Text="Drag the edge of the panel to make it bigger or smaller." FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource Dim}" Margin="4,0,0,4"/>
-                    <Button x:Name="MenuLayoutBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,4,0,4" Content="Layout: Comfortable" ToolTip="Compact = smaller cards and a tighter list (key C)"/>
-                    <Button x:Name="MenuAlertsBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Alerts: On" ToolTip="A sound and a green/red taskbar button when a long job finishes"/>
+                    <TextBlock Text="LAYOUT (key C)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
+                    <Grid x:Name="SegLayout" Margin="0,0,0,6" Height="36">
+                      <Border CornerRadius="10" Background="{DynamicResource Card}"/>
+                      <Border x:Name="SegLayoutPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
+                        <Border.RenderTransform><TranslateTransform x:Name="SegLayoutT" X="0"/></Border.RenderTransform>
+                      </Border>
+                      <UniformGrid Columns="2" Margin="3">
+                        <Button x:Name="MenuLayoutComfort" Style="{StaticResource SegBtn}" Content="Comfortable"/>
+                        <Button x:Name="MenuLayoutCompact" Style="{StaticResource SegBtn}" Content="Compact"/>
+                      </UniformGrid>
+                    </Grid>
+                    <TextBlock Text="ALERTS WHEN A LONG JOB ENDS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
+                    <Grid x:Name="SegAlerts" Margin="0,0,0,6" Height="36">
+                      <Border CornerRadius="10" Background="{DynamicResource Card}"/>
+                      <Border x:Name="SegAlertsPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
+                        <Border.RenderTransform><TranslateTransform x:Name="SegAlertsT" X="0"/></Border.RenderTransform>
+                      </Border>
+                      <UniformGrid Columns="2" Margin="3">
+                        <Button x:Name="MenuAlertsOff" Style="{StaticResource SegBtn}" Content="Off"/>
+                        <Button x:Name="MenuAlertsOn" Style="{StaticResource SegBtn}" Content="On"/>
+                      </UniformGrid>
+                    </Grid>
                     <Button x:Name="MenuClearBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,4,0,4" Content="Clear the activity log"/>
 
                     <TextBlock Text="THEME" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
@@ -5462,6 +6128,15 @@ function script:Show-GuiMenu {
     $script:GuiLapVerdict  = @{}                             # laptop test: key -> pass / fail (marked by you)
     $script:GuiLapNote     = @{}                             # laptop test: key -> a note (for example which keys did not work)
     $script:GuiLapTried    = $false
+    $script:GuiLapStep     = 0
+    $script:GuiMenuClosedAt = $null
+    $script:GuiSeg = @{
+        Info   = @{ Grid = 'SegInfo';   Pill = 'SegInfoPill';   T = 'SegInfoT';   Index = 0; Buttons = @('MenuInfoCompact', 'MenuInfoFull', 'MenuInfoHidden') }
+        Act    = @{ Grid = 'SegAct';    Pill = 'SegActPill';    T = 'SegActT';    Index = 0; Buttons = @('MenuActRight', 'MenuActLeft', 'MenuActBottom', 'MenuActHidden') }
+        Layout = @{ Grid = 'SegLayout'; Pill = 'SegLayoutPill'; T = 'SegLayoutT'; Index = 0; Buttons = @('MenuLayoutComfort', 'MenuLayoutCompact') }
+        Alerts = @{ Grid = 'SegAlerts'; Pill = 'SegAlertsPill'; T = 'SegAlertsT'; Index = 1; Buttons = @('MenuAlertsOff', 'MenuAlertsOn') }
+    }
+    $script:GuiLapView     = 'wizard'
     $script:GuiDispTried   = $false
     $script:GuiToneCache   = @{}
     $script:GuiAppTasks    = @{ List = $null; Fav = $null }
@@ -5527,7 +6202,20 @@ function script:Show-GuiMenu {
         else { $adminText.Text = 'Not administrator'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn') }
 
         # ---- the 3-line menu ----
-        $w.FindName('MenuBtn').Add_Click({ $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $true })
+        $w.FindName('MenuBtn').Add_Click({
+            $pop = $script:GuiWindow.FindName('MainMenuPopup')
+            if ($pop.IsOpen) { $pop.IsOpen = $false; return }
+            if ($script:GuiMenuClosedAt -and ((Get-Date) - $script:GuiMenuClosedAt).TotalMilliseconds -lt 300) { return }       # the click that closed it must not reopen it
+            $pop.IsOpen = $true
+        })
+        $w.FindName('MenuBtn').Add_MouseEnter({ Set-GuiMenuHover $true })
+        $w.FindName('MenuBtn').Add_MouseLeave({ Set-GuiMenuHover $false })
+        $w.FindName('MainMenuPopup').Add_Opened({ Set-GuiMenuIcon $true; Set-GuiMenuOpened })
+        $w.FindName('MainMenuPopup').Add_Closed({ $script:GuiMenuClosedAt = Get-Date; Set-GuiMenuIcon $false })
+        foreach ($segKey in @($script:GuiSeg.Keys)) {
+            $segGrid = $w.FindName([string]$script:GuiSeg[$segKey].Grid)
+            $segGrid.Add_SizeChanged(({ Set-GuiSegment $segKey ([int]$script:GuiSeg[$segKey].Index) $false }).GetNewClosure())
+        }
         $w.FindName('MenuTextBtn').Add_Click({
             $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
             $script:GuiSwitchToConsole = $true
@@ -5549,7 +6237,7 @@ function script:Show-GuiMenu {
         foreach ($mode in 'Compact', 'Full', 'Hidden') {
             $modeButton = $w.FindName('MenuInfo' + $mode)
             $modeButton.Tag = $mode
-            $modeButton.Add_Click({ param($sender, $e) $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false; Set-GuiInfoMode ([string]$sender.Tag) })
+            $modeButton.Add_Click({ param($sender, $e) Set-GuiInfoMode ([string]$sender.Tag) })
         }
         foreach ($position in 'Right', 'Left', 'Bottom', 'Hidden') {
             $positionButton = $w.FindName('MenuAct' + $position)
@@ -5561,13 +6249,12 @@ function script:Show-GuiMenu {
             $script:GuiLogChars = 0
         }
         $w.FindName('MenuClearBtn').Add_Click($clearLog)
-        $w.FindName('MenuLayoutBtn').Add_Click({ $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false; Set-GuiCompact (-not $script:GuiCompact) })
-        $w.FindName('MenuAlertsBtn').Add_Click({
-            $script:GuiAlerts = -not $script:GuiAlerts
-            if ($script:GuiAlerts) { $script:GuiWindow.FindName('MenuAlertsBtn').Content = 'Alerts: On' } else { $script:GuiWindow.FindName('MenuAlertsBtn').Content = 'Alerts: Off' }
-        })
-        if ($script:GuiCompact) { $w.FindName('MenuLayoutBtn').Content = 'Layout: Compact' }
-        if (-not $script:GuiAlerts) { $w.FindName('MenuAlertsBtn').Content = 'Alerts: Off' }
+        $w.FindName('MenuLayoutComfort').Add_Click({ if ($script:GuiCompact) { Set-GuiCompact $false } })
+        $w.FindName('MenuLayoutCompact').Add_Click({ if (-not $script:GuiCompact) { Set-GuiCompact $true } })
+        $w.FindName('MenuAlertsOn').Add_Click({ $script:GuiAlerts = $true; Set-GuiSegment 'Alerts' 1 })
+        $w.FindName('MenuAlertsOff').Add_Click({ $script:GuiAlerts = $false; Set-GuiSegment 'Alerts' 0 })
+        Set-GuiSegment 'Layout' $(if ($script:GuiCompact) { 1 } else { 0 }) $false
+        Set-GuiSegment 'Alerts' $(if ($script:GuiAlerts) { 1 } else { 0 }) $false
         try { $w.TaskbarItemInfo = New-Object Windows.Shell.TaskbarItemInfo } catch { }
         $w.Add_Activated({ if ($script:GuiAlertPending) { $script:GuiAlertPending = $false; try { $script:GuiWindow.TaskbarItemInfo.ProgressState = 'None' } catch { } } })
         $w.FindName('LogClearBtn').Add_Click($clearLog)
