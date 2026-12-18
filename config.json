@@ -18,6 +18,8 @@
   "Alerts": "On",
   "_applist": "Your own list of common apps for the Apps (winget) tab: a file in your repository (winget-apps.json). Leave empty to use only the built-in list. If the file cannot be loaded, the built-in list is used.",
   "AppList": "{Base}/winget-apps.json",
+  "_favourites": "Your own favourite apps (my-apps.json). Everything in it is pinned when the Apps (winget) tab opens, so installing your usual set is one click. Leave empty to turn it off.",
+  "FavouritesList": "{Base}/my-apps.json",
   "_warm": "true = a helper PowerShell is kept waiting in the background so tools start at once. Set false on a very slow PC to save memory and CPU (tools then start a little slower).",
   "WarmHelper": true,
   "GuiUrl": "{Base}/Gui.ps1",
