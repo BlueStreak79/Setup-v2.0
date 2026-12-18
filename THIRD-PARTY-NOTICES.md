@@ -42,6 +42,10 @@ owner's own download page instead).
 | lusrmgr.exe | | | |
 | 365.exe, 24.exe, 21.exe, 19.exe, 16.exe, 13.exe | | | |
 
+## Apps installed with winget
+
+The Apps (winget) tab only asks winget to download and install a program from its owner or from the winget repository. Each program stays under its owner's licence, which you accept when you use it. Paid or restricted software still needs its own licence.
+
 ## Your own additions
 
 Anything you add through `extra.json` or `tools.local.json` is your own
