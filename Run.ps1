@@ -1061,6 +1061,21 @@ function Invoke-ToolSelection {
     # start together in one extra last step.
     param([string]$GroupKey, [string[]]$Keys)
     $picked = @($Keys | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $_ })
+    # two ticked entries that start the same file with the same options (listed twice by mistake) run only once
+    $sigSeen = @{}
+    $unique = New-Object System.Collections.ArrayList
+    foreach ($pk in $picked) {
+        $sig = ''
+        $pt = $script:Catalog[$pk]
+        if ($pt -and (Get-ToolType $pt) -ne 'group' -and (Get-ToolType $pt) -ne 'menu') {
+            $pu = (@(Get-Prop $pt 'Url' '') -join ',').Trim()
+            if ($pu) { $sig = ($pu + '|' + [string](Get-Prop $pt 'Args' '') + '|' + [string](Get-Prop $pt 'OneClickArgs' '')).ToLower() }
+        }
+        if ($sig -and $sigSeen.ContainsKey($sig)) { Write-Status ('{0} is the same file as {1} - started once.' -f [string]$pt.Name, [string]$script:Catalog[$sigSeen[$sig]].Name) 'Dim'; continue }
+        if ($sig) { $sigSeen[$sig] = $pk }
+        [void]$unique.Add($pk)
+    }
+    $picked = @($unique.ToArray())
     $steps = New-Object System.Collections.ArrayList
     $used = @{}
     foreach ($stage in @($script:Catalog[$GroupKey].Items)) {
