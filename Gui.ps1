@@ -458,15 +458,32 @@ function Get-HealthRows {
         if ($slotTotal -le 0) { foreach ($a in $arrays) { $slotTotal += [int]$a.MemoryDevices } }
         if ($mods.Count -gt 0) {
             if ($slotTotal -lt $mods.Count) { $slotTotal = $mods.Count }
+            # A laptop's BIOS often lists more memory slots than the board has, and soldered memory is not a slot at all.
+            $isLaptop = $false
+            try {
+                $enc = Get-CimSafe Win32_SystemEnclosure | Select-Object -First 1
+                if ($enc) { foreach ($ct in @($enc.ChassisTypes)) { if (@(8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32) -contains [int]$ct) { $isLaptop = $true } } }
+                if (-not $isLaptop -and @(Get-CimSafe Win32_Battery).Count -gt 0) { $isLaptop = $true }
+            } catch { }
+            $soldered = 0
             $installed = 0.0
             $detail = New-Object System.Collections.ArrayList
             foreach ($m in $mods) {
                 $installed += [double]$m.Capacity
+                $isSold = $false
+                $loc = (([string]$m.DeviceLocator) + ' ' + ([string]$m.BankLabel))
+                $ff = [int]$m.FormFactor
+                $mt = [int]$m.SMBIOSMemoryType
+                if ($loc -match 'onboard|on-board|on board|soldered|memory ?down|system board') { $isSold = $true }
+                elseif (@(2, 3, 4, 5, 9, 10, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23) -contains $ff) { $isSold = $true }
+                elseif (@(27, 28, 29, 30, 35) -contains $mt -and $ff -ne 12 -and $ff -ne 8) { $isSold = $true }
+                if ($isSold) { $soldered++ }
                 $where = [string]$m.DeviceLocator
                 if (-not $where.Trim()) { $where = [string]$m.BankLabel }
                 $speed = [int]$m.ConfiguredClockSpeed
                 if ($speed -le 0) { $speed = [int]$m.Speed }
                 $line = ('{0}: {1}' -f $where.Trim(), (Format-Gb ([double]$m.Capacity)))
+                if ($isSold) { $line += ' (soldered)' }
                 if ($speed -gt 0) { $line += (' {0} MHz' -f $speed) }
                 $maker = ([string]$m.Manufacturer).Trim()
                 if ($maker -match '^[A-Za-z]' -and $maker -notmatch '^(Unknown|Undefined|Manufacturer)') { $line += (' ' + $maker) }
@@ -474,7 +491,10 @@ function Get-HealthRows {
             }
             $maxText = ''
             if ($maxKb -gt 0) { $maxText = ('{0} GB' -f [math]::Round($maxKb / 1048576)) }
-            $rows.Add((New-InfoRow 'H.RamSlots' ('{0}|{1}|{2}|{3}|{4}' -f $mods.Count, $slotTotal, (Format-Gb $installed), $maxText, ($detail.ToArray() -join ' ;; '))))
+            $flags = New-Object System.Collections.ArrayList
+            if ($isLaptop) { [void]$flags.Add('L') }
+            if ($soldered -gt 0) { [void]$flags.Add(('S' + $soldered)) }
+            $rows.Add((New-InfoRow 'H.RamSlots' ('{0}|{1}|{2}|{3}|{4}|{5}' -f $mods.Count, $slotTotal, (Format-Gb $installed), $maxText, ($flags.ToArray() -join ','), ($detail.ToArray() -join ' ;; '))))
         }
     } catch { }
     try {
@@ -532,6 +552,13 @@ function Get-HealthRows {
         if ($lic) {
             if ([int]$lic.LicenseStatus -eq 1) { $rows.Add((New-InfoRow 'H.Activation' ('1|Key type: {0}' -f (Get-OrNA $lic.ProductKeyChannel)))) }
             else { $rows.Add((New-InfoRow 'H.Activation' ('0|Licence status {0}' -f [int]$lic.LicenseStatus))) }
+        }
+    } catch { }
+    try {
+        # The screen's current mode (cheap). The list of refresh rates it can use is read apart (Get-DisplayModeRows), so Home never waits for it.
+        $vc = @(Get-CimSafe Win32_VideoController | Where-Object { [int]$_.CurrentHorizontalResolution -gt 0 })
+        if ($vc.Count -gt 0) {
+            $rows.Add((New-InfoRow 'H.Display' ('{0}|{1}|{2}|{3}' -f [int]$vc[0].CurrentRefreshRate, [int]$vc[0].CurrentHorizontalResolution, [int]$vc[0].CurrentVerticalResolution, (([string]$vc[0].Name).Trim() -replace '\|', ' '))))
         }
     } catch { }
     return $rows.ToArray()
@@ -609,6 +636,189 @@ function Save-ChecklistRows {
         }
     } catch { & $put 'C.Updates' -1 'Could not check (no internet, or the Windows Update service is off)' }
     & $put 'C.Done' 1 'done'
+}
+function Get-DisplayModeRows {
+    # Which refresh rates the main screen offers: asks Windows for every display mode. It needs a tiny helper class, so it runs apart from the quick rows.
+    $rows = New-Object Collections.Generic.List[object]
+    try {
+        if (-not ('BlueDisplay' -as [type])) {
+            $src = @(
+                'using System;',
+                'using System.Collections.Generic;',
+                'using System.Runtime.InteropServices;',
+                'public class BlueDisplay {',
+                '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]',
+                '  public struct DEVMODE {',
+                '    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;',
+                '    public short dmSpecVersion; public short dmDriverVersion; public short dmSize; public short dmDriverExtra;',
+                '    public int dmFields; public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;',
+                '    public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;',
+                '    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;',
+                '    public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;',
+                '    public int dmDisplayFlags; public int dmDisplayFrequency; public int dmICMMethod; public int dmICMIntent;',
+                '    public int dmMediaType; public int dmDitherType; public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight;',
+                '  }',
+                '  [DllImport("user32.dll", CharSet = CharSet.Ansi)]',
+                '  public static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);',
+                '  public static string Modes() {',
+                '    DEVMODE dm = new DEVMODE();',
+                '    dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));',
+                '    if (!EnumDisplaySettings(null, -1, ref dm)) return "";',
+                '    int cw = dm.dmPelsWidth; int ch = dm.dmPelsHeight; int cf = dm.dmDisplayFrequency;',
+                '    SortedSet<int> same = new SortedSet<int>(); SortedSet<int> all = new SortedSet<int>();',
+                '    int i = 0;',
+                '    while (i < 4000 && EnumDisplaySettings(null, i, ref dm)) {',
+                '      if (dm.dmBitsPerPel >= 24 && dm.dmDisplayFrequency > 1) { all.Add(dm.dmDisplayFrequency); if (dm.dmPelsWidth == cw && dm.dmPelsHeight == ch) same.Add(dm.dmDisplayFrequency); }',
+                '      i++;',
+                '    }',
+                '    return cw + "x" + ch + "@" + cf + "|" + string.Join(",", same) + "|" + string.Join(",", all);',
+                '  }',
+                '}'
+            ) -join "`n"
+            Add-Type -TypeDefinition $src -ErrorAction Stop
+        }
+        $res = [string][BlueDisplay]::Modes()
+        if ($res) {
+            $p = $res -split '\|'
+            $lists = New-Object System.Collections.ArrayList
+            for ($n = 1; $n -le 2; $n++) {
+                $raw = @()
+                if ($p.Count -gt $n -and $p[$n]) { $raw = @($p[$n] -split ',' | ForEach-Object { [int]$_ }) }
+                $clean = New-Object System.Collections.ArrayList
+                foreach ($x in $raw) { if ($raw -notcontains ($x + 1)) { [void]$clean.Add($x) } }        # 59 / 119 / 143 are the same rate as 60 / 120 / 144
+                [void]$lists.Add(($clean.ToArray() -join ','))
+            }
+            $count = 0
+            if ($lists[0]) { $count = @($lists[0] -split ',').Count }
+            $rows.Add((New-InfoRow 'H.DisplayModes' ('{0}|{1}|{2}|{3}' -f $count, $p[0], $lists[0], $lists[1])))
+        }
+    } catch { }
+    return $rows.ToArray()
+}
+function Save-LaptopRows {
+    # The laptop pre-delivery test: everything that can be read without anyone pressing anything. The file is rewritten after every item.
+    # Row value = "state|text"   state 1 = fine, 0 = a problem, 2 = information only.
+    param([string]$Path)
+    $rows = New-Object Collections.Generic.List[object]
+    $put = {
+        param($Label, $State, $Text)
+        $row = New-InfoRow $Label ('{0}|{1}' -f $State, $Text)
+        $at = -1
+        for ($i = 0; $i -lt $rows.Count; $i++) { if ($rows[$i].Label -eq $Label) { $at = $i } }
+        if ($at -ge 0) { $rows[$at] = $row } else { $rows.Add($row) }
+        Save-InfoRows $rows.ToArray() $Path
+    }
+    try {
+        $cs = Get-CimSafe Win32_ComputerSystem | Select-Object -First 1
+        $bios = Get-CimSafe Win32_BIOS | Select-Object -First 1
+        & $put 'L.Model' 2 ('{0} {1}   -   serial {2}' -f ([string]$cs.Manufacturer).Trim(), ([string]$cs.Model).Trim(), ([string]$bios.SerialNumber).Trim())
+    } catch { }
+    try {
+        $cpu = Get-CimSafe Win32_Processor | Select-Object -First 1
+        $cn = ([string]$cpu.Name) -replace '\s+', ' '
+        $gpus = @(Get-CimSafe Win32_VideoController | ForEach-Object { ([string]$_.Name).Trim() } | Where-Object { $_ })
+        & $put 'L.Cpu' 2 ('{0} ;; {1}' -f $cn.Trim(), ($gpus -join ' / '))
+    } catch { }
+    try {
+        $mods = @(Get-CimSafe Win32_PhysicalMemory)
+        if ($mods.Count -gt 0) {
+            $codes = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
+            $total = 0.0
+            $each = New-Object System.Collections.ArrayList
+            foreach ($m in $mods) { $total += [double]$m.Capacity; [void]$each.Add((Format-Gb ([double]$m.Capacity))) }
+            $kind = ''
+            if ($codes.ContainsKey([int]$mods[0].SMBIOSMemoryType)) { $kind = $codes[[int]$mods[0].SMBIOSMemoryType] }
+            $speed = [int]$mods[0].ConfiguredClockSpeed
+            if ($speed -le 0) { $speed = [int]$mods[0].Speed }
+            $txt = ('{0} in {1} module(s): {2}' -f (Format-Gb $total), $mods.Count, ($each.ToArray() -join ' + '))
+            if ($kind) { $txt += ('   -   ' + $kind) }
+            if ($speed -gt 0) { $txt += (' ' + $speed + ' MHz') }
+            if ($total -ge 3.5GB) { & $put 'L.Ram' 1 $txt } else { & $put 'L.Ram' 0 ($txt + '   -   very little memory') }
+        } else { & $put 'L.Ram' 2 'The BIOS does not list the memory modules' }
+    } catch { & $put 'L.Ram' 2 'Could not be read' }
+    try {
+        $pd = @(Get-PhysicalDisk -ErrorAction Stop | Where-Object { @('USB', 'SD', 'MMC') -notcontains [string]$_.BusType })
+        $ssd = 0; $hdd = 0; $nv = 0; $oth = 0; $bad = 0
+        $lines = New-Object System.Collections.ArrayList
+        foreach ($d in $pd) {
+            $bus = [string]$d.BusType
+            $media = [string]$d.MediaType
+            $kind = 'Disk'
+            if ($bus -eq 'NVMe') { $kind = 'NVMe SSD'; $nv++; $ssd++ }
+            elseif ($media -eq 'SSD') { $kind = 'SSD'; $ssd++ }
+            elseif ($media -eq 'HDD') { $kind = 'HDD'; $hdd++ }
+            else { $oth++ }
+            $health = [string]$d.HealthStatus
+            if ($health -ne 'Healthy') { $bad++ }
+            $line = ('{0} - {1}, {2} - {3}' -f ([string]$d.FriendlyName).Trim(), $kind, (Format-Gb $d.Size), $health)
+            try {
+                $rel = $d | Get-StorageReliabilityCounter -ErrorAction Stop
+                if ($rel) {
+                    $bits = New-Object System.Collections.ArrayList
+                    if ($null -ne $rel.Wear -and [string]$rel.Wear -ne '') { [void]$bits.Add(('wear {0}%' -f [int]$rel.Wear)); if ([int]$rel.Wear -ge 80) { $bad++ } }
+                    if ($rel.PowerOnHours) { [void]$bits.Add(('{0} h powered on' -f [int]$rel.PowerOnHours)) }
+                    if ($rel.Temperature) { [void]$bits.Add(('{0} C' -f [int]$rel.Temperature)) }
+                    $errs = 0
+                    foreach ($pn in @('ReadErrorsTotal', 'WriteErrorsTotal')) { if ($rel.$pn) { $errs += [int]$rel.$pn } }
+                    if ($errs -gt 0) { [void]$bits.Add(('{0} read/write errors' -f $errs)); $bad++ }
+                    if ($bits.Count -gt 0) { $line += ('   (' + ($bits.ToArray() -join ', ') + ')') }
+                }
+            } catch { }
+            [void]$lines.Add($line)
+        }
+        try { foreach ($f in @(Get-CimInstance -Namespace 'root\wmi' -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction Stop)) { if ($f.PredictFailure) { $bad++; [void]$lines.Add('SMART warns that a drive is about to fail') } } } catch { }
+        & $put 'L.DiskCount' 2 ('SSD x{0} ({1} NVMe)   -   HDD x{2}   -   other x{3}' -f $ssd, $nv, $hdd, $oth)
+        if ($pd.Count -eq 0) { & $put 'L.Disks' 0 'No internal drive found' }
+        elseif ($bad -gt 0) { & $put 'L.Disks' 0 ($lines.ToArray() -join ' ;; ') }
+        else { & $put 'L.Disks' 1 ($lines.ToArray() -join ' ;; ') }
+    } catch { & $put 'L.Disks' 2 'Could not be read' }
+    try {
+        $wl = @(Get-NetAdapter -Physical -ErrorAction Stop | Where-Object { (([string]$_.InterfaceDescription) + ' ' + ([string]$_.Name)) -match 'Wi-?Fi|Wireless|802\.11|WLAN' })
+        if ($wl.Count -eq 0) { & $put 'L.Wifi' 0 'No Wi-Fi adapter found (driver missing, or the card is not fitted)' }
+        else {
+            $a = $wl[0]
+            $scan = (& netsh.exe wlan show networks 2>&1 | Out-String)
+            $n = ([regex]::Matches($scan, '(?m)^\s*SSID\s+\d+\s*:')).Count
+            $cur = ''
+            $ifc = (& netsh.exe wlan show interfaces 2>&1 | Out-String)
+            if ($ifc -match '(?m)^\s*SSID\s*:\s*(.+)$') { $cur = $Matches[1].Trim() }
+            $txt = ([string]$a.InterfaceDescription).Trim()
+            if ($n -gt 0) { $txt += ('   -   {0} network(s) in range' -f $n) }
+            if ($cur) { $txt += ('   -   connected to ' + $cur) }
+            if ($n -gt 0 -or $cur) { & $put 'L.Wifi' 1 $txt }
+            elseif ([string]$a.Status -eq 'Disabled' -or $scan -match 'powered down|turned off') { & $put 'L.Wifi' 0 ($txt + '   -   Wi-Fi is switched off (check the Fn key or airplane mode)') }
+            else { & $put 'L.Wifi' 0 ($txt + '   -   no networks found (move closer to a router; a loose antenna can cause this)') }
+        }
+    } catch { & $put 'L.Wifi' 2 'Could not be checked' }
+    try {
+        $bt = @(Get-PnpDevice -Class Bluetooth -PresentOnly -ErrorAction SilentlyContinue | Where-Object { ([string]$_.InstanceId) -match '^(USB|PCI|ACPI)\\' })
+        if ($bt.Count -eq 0) { & $put 'L.Bluetooth' 0 'No Bluetooth adapter found (driver missing, or not fitted)' }
+        else {
+            $okc = @($bt | Where-Object { [string]$_.Status -eq 'OK' }).Count
+            $names = (@($bt | ForEach-Object { ([string]$_.FriendlyName).Trim() } | Select-Object -Unique) -join ' / ')
+            if ($okc -gt 0) { & $put 'L.Bluetooth' 1 ($names + '   -   working') }
+            else { & $put 'L.Bluetooth' 0 ($names + '   -   present but not working (driver problem, or switched off)') }
+        }
+    } catch { & $put 'L.Bluetooth' 2 'Could not be checked' }
+    try {
+        $cams = @(Get-PnpDevice -Class Camera -PresentOnly -ErrorAction SilentlyContinue)
+        $cams += @(Get-PnpDevice -Class Image -PresentOnly -ErrorAction SilentlyContinue | Where-Object { ([string]$_.FriendlyName) -match 'cam|video|UVC|integrated' })
+        if ($cams.Count -eq 0) { & $put 'L.Camera' 0 'No camera found (driver missing, switched off in the BIOS, or not fitted)' }
+        else {
+            $names = (@($cams | ForEach-Object { ([string]$_.FriendlyName).Trim() } | Select-Object -Unique) -join ' / ')
+            $okc = @($cams | Where-Object { [string]$_.Status -eq 'OK' }).Count
+            if ($okc -gt 0) { & $put 'L.Camera' 1 ($names + '   -   detected') }
+            else { & $put 'L.Camera' 0 ($names + '   -   present but not working') }
+        }
+    } catch { & $put 'L.Camera' 2 'Could not be checked' }
+    try {
+        $ends = @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'OK' } | ForEach-Object { ([string]$_.FriendlyName).Trim() })
+        $cards = @(Get-CimSafe Win32_SoundDevice | ForEach-Object { ([string]$_.Name).Trim() } | Where-Object { $_ })
+        $txt = ($cards -join ' / ')
+        if ($ends.Count -gt 0) { $txt += (' ;; ' + ($ends -join ' ;; ')) }
+        if ($ends.Count -gt 0 -or $cards.Count -gt 0) { & $put 'L.Sound' 1 $txt } else { & $put 'L.Sound' 0 'No sound device found (driver missing)' }
+    } catch { & $put 'L.Sound' 2 'Could not be checked' }
+    & $put 'L.Done' 1 'done'
 }
 '@
 
@@ -698,6 +908,14 @@ try {
     elseif ($Key -eq 'CHECKLIST') {
         # ExtraArgs = the file to write: the post-setup checklist rows (rewritten after every item)
         Save-ChecklistRows $ExtraArgs
+    }
+    elseif ($Key -eq 'LAPTEST') {
+        # ExtraArgs = the file to write: the laptop pre-delivery test rows (rewritten after every item)
+        Save-LaptopRows $ExtraArgs
+    }
+    elseif ($Key -eq 'DISPLAY') {
+        # ExtraArgs = the file to write: the refresh rates the screen offers
+        Save-InfoRows (Get-DisplayModeRows) $ExtraArgs
     }
     elseif ($Key -eq 'WINGETSEARCH') {
         # ExtraArgs = "<result file>|<search text>". Writes one line per package: Id <TAB> Name|Version|Source   (or ERROR <TAB> message)
@@ -878,6 +1096,7 @@ function script:Start-GuiAction {
     $label = $Key
     if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
     elseif ($Key -eq 'WINGETAPPS') { $label = 'winget apps' }
+    elseif ($Key -eq 'LAPTEST') { $label = 'laptop test' }
     elseif ($script:Catalog.Contains($Key)) { $label = [string]$script:Catalog[$Key].Name }
     if (-not $Silent) {                                                   # the same thing twice at once would only clash
         for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) {
@@ -893,7 +1112,7 @@ function script:Start-GuiAction {
     try {
         $warm = $script:GuiWarm
         $ready = $false
-        if ($warm -and $Key -ne 'SYSINFO' -and $Key -ne 'HEALTH' -and $Key -ne 'CHECKLIST') {
+        if ($warm -and $Key -ne 'SYSINFO' -and $Key -ne 'HEALTH' -and $Key -ne 'CHECKLIST' -and $Key -ne 'LAPTEST' -and $Key -ne 'DISPLAY') {
             try { $ready = (-not $warm.Process.HasExited) -and (Test-Path -LiteralPath ($warm.Command + '.ready')) } catch { $ready = $false }
         }
         if ($ready) {
@@ -1012,6 +1231,23 @@ function script:Read-GuiJobOutput {
     }
 }
 
+function script:Write-GuiDuplicateNote {
+    # Two entries that start the very same file with the same options (for example one in tools.json and one in extra.json): both stay, and
+    # a one-click run starts that file only once. A note in the log says which ones.
+    $seen = @{}
+    $notes = New-Object System.Collections.ArrayList
+    foreach ($k in @($script:Catalog.Keys)) {
+        $tool = $script:Catalog[$k]
+        $type = Get-ToolType $tool
+        if ($type -eq 'group' -or $type -eq 'menu') { continue }
+        $url = (@(Get-Prop $tool 'Url' '') -join ',').Trim()
+        if (-not $url) { continue }
+        $sig = ($url + '|' + [string](Get-Prop $tool 'Args' '') + '|' + [string](Get-Prop $tool 'OneClickArgs' '')).ToLower()
+        if ($seen.ContainsKey($sig)) { [void]$notes.Add(('{0} = {1}' -f [string]$script:Catalog[$seen[$sig]].Name, [string]$tool.Name)) } else { $seen[$sig] = $k }
+    }
+    if ($notes.Count -gt 0) { Add-GuiLogLine 'Dim' ('Listed twice (both kept; one-click starts the file once): ' + ($notes.ToArray() -join ';  ')) }
+}
+
 function script:Invoke-GuiBootStep {
     # Background preparation, one small step at a time, started only after the window is visible and responding:
     #   step 0: write the helper script    step 1: read this PC's details    step 2: start the waiting ("warm") helper
@@ -1020,6 +1256,7 @@ function script:Invoke-GuiBootStep {
         switch ($script:GuiBootStep) {
             0 {
                 $script:GuiWorker = New-GuiWorker
+                try { Write-GuiDuplicateNote } catch { }
                 $parseErrors = $null; $parseTokens = $null
                 [void][System.Management.Automation.Language.Parser]::ParseFile($script:GuiWorker, [ref]$parseTokens, [ref]$parseErrors)
                 if ($parseErrors -and $parseErrors.Count -gt 0) {
@@ -1100,6 +1337,13 @@ function script:Update-GuiActivity {
                 $stamp = [IO.File]::GetLastWriteTimeUtc($job.Json).Ticks
                 if ($stamp -ne $job.Stamp) { $job.Stamp = $stamp; if (Import-GuiSysInfoRows $job.Json) { $script:GuiCheckDirty = $true } }
             }
+            elseif (($job.Key -eq 'LAPTEST' -or $job.Key -eq 'DISPLAY') -and $job.Json -and (Test-Path -LiteralPath $job.Json)) {
+                $stamp = [IO.File]::GetLastWriteTimeUtc($job.Json).Ticks
+                if ($stamp -ne $job.Stamp) {
+                    $job.Stamp = $stamp
+                    if (Import-GuiSysInfoRows $job.Json) { if ($job.Key -eq 'LAPTEST') { $script:GuiCheckDirty = $true } else { $homeDirty = $true } }
+                }
+            }
             elseif ($job.Key -eq 'HEALTH' -and -not $job.Got3 -and $job.Json -and (Test-Path -LiteralPath $job.Json)) {
                 if (Import-GuiSysInfoRows $job.Json) { $job.Got3 = $true; $script:GuiHealthAt = Get-Date; if ($script:GuiHome) { $homeDirty = $true } }
             }
@@ -1123,9 +1367,18 @@ function script:Update-GuiActivity {
                 }
                 Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
                 if ($job.Key -eq 'CHECKLIST') { try { [void](Import-GuiSysInfoRows $job.Json) } catch { }; $script:GuiCheckDirty = $true }
+                if ($job.Key -eq 'LAPTEST') { try { [void](Import-GuiSysInfoRows $job.Json) } catch { }; $script:GuiCheckDirty = $true }
+                if ($job.Key -eq 'DISPLAY') { try { [void](Import-GuiSysInfoRows $job.Json) } catch { }; $homeDirty = $true }
                 if ($job.Key -eq 'WINGETAPPS') {
                     $script:GuiAppProgress = ''
-                    foreach ($sk in @($script:GuiAppState.Keys)) { if ($script:GuiAppState[$sk] -eq 'queued' -or $script:GuiAppState[$sk] -eq 'installing') { Set-GuiAppState $sk 'failed' } }
+                    foreach ($sk in @($script:GuiAppState.Keys)) {                 # the engine's own failed list decides, not the text of the log
+                        $sv = [string]$script:GuiAppState[$sk]
+                        if ($sv -eq 'queued' -or $sv -eq 'installing') {
+                            if ($failedKeys -contains ('WG:' + $sk)) { Set-GuiAppState $sk 'failed' }
+                            elseif ($code -eq '0') { Set-GuiAppState $sk 'done' }
+                            else { Set-GuiAppState $sk 'failed' }
+                        } elseif ($sv -eq 'failed' -and $code -eq '0' -and ($failedKeys -notcontains ('WG:' + $sk))) { Set-GuiAppState $sk 'done' }
+                    }
                     $script:GuiAppsDirty = $true
                 }
                 if ($job.Key -eq 'WINGETSEARCH') { try { Import-GuiAppResults $job.Json } catch { $script:GuiAppSearching = $false; $script:GuiAppStatus = 'The search result could not be read.' }; $script:GuiAppsDirty = $true }
@@ -1160,6 +1413,7 @@ function script:Update-GuiActivity {
     if ($script:GuiCheckDirty) {
         $script:GuiCheckDirty = $false
         if ($script:GuiChecklistOn) { try { Show-GuiChecklist -Redraw } catch { Write-Log ('Checklist refresh: ' + $_.Exception.Message) 'WARN' } }
+        elseif ($script:GuiLapOn) { try { Show-GuiLaptop -Redraw } catch { Write-Log ('Laptop test refresh: ' + $_.Exception.Message) 'WARN' } }
     }
     if ($homeDirty -and $script:GuiHome) { try { Show-GuiHome } catch { Write-Log ('Home refresh: ' + $_.Exception.Message) 'WARN' } }
     if ($liveSeen -or $clearLive) {
@@ -1259,6 +1513,7 @@ function script:Show-GuiPage {
     $script:GuiHome = $false
     $script:GuiChecklistOn = $false
     $script:GuiAppsOn = $false
+    $script:GuiLapOn = $false
     Stop-GuiMonitor
     $w = $script:GuiWindow
     $page = $w.FindName('Page')
@@ -1424,6 +1679,41 @@ while ($true) {
     Start-Sleep -Milliseconds 1000
 }
 '@
+
+function script:Get-GuiRamView {
+    # The memory-slot facts in words. Laptops: the BIOS often lists more slots than exist, and soldered memory is not a slot - so no false "empty" count.
+    $h = Get-GuiHealth 'H.RamSlots'
+    if (-not $h) { return $null }
+    $b = $h.Text -split '\|', 5
+    if ($b.Count -lt 5) { return $null }
+    $used = [int]$h.Pct
+    $tot = [int]$b[0]
+    if ($tot -lt $used) { $tot = $used }
+    $flag = [string]$b[3]
+    $laptop = ($flag -match 'L')
+    $sold = 0
+    if ($flag -match 'S(\d+)') { $sold = [int]$Matches[1] }
+    $v = @{ Used = $used; Total = $tot; Installed = [string]$b[1]; Max = [string]$b[2]; Laptop = $laptop; Soldered = $sold; Detail = @($b[4] -split ' ;; ') }
+    if ($sold -gt 0 -and $sold -ge $used) {
+        $v.Value = ('{0} soldered' -f $b[1])
+        $v.Line1 = 'On the board - cannot be upgraded'
+        $v.Line2 = 'Free slot: look at the bottom panel (BIOS says ' + $tot + ', not reliable)'
+        $v.Note = 'This memory is soldered. Whether a spare slot exists cannot be read from Windows - open the memory cover to check.'
+    } elseif ($laptop) {
+        $v.Value = ('{0} module(s) fitted' -f $used)
+        $v.Line1 = ('{0} installed' -f $b[1])
+        if ($sold -gt 0) { $v.Line1 += ('  ({0} soldered)' -f $sold) }
+        $v.Line2 = 'Free slots: check the cover (BIOS says ' + $tot + ', not reliable)'
+        $v.Note = 'Laptop BIOS lists often show more slots than the board has, so an "empty" count would be a guess. Check the memory cover to be sure.'
+    } else {
+        $v.Value = ('{0} of {1} slots used' -f $used, $tot)
+        $v.Line1 = ('{0} installed   {1} empty' -f $b[1], ($tot - $used))
+        $v.Line2 = ''
+        if ($b[2]) { $v.Line2 = ('Board supports up to {0}' -f $b[2]) }
+        $v.Note = ''
+    }
+    return $v
+}
 
 function script:Get-GuiHealth {
     # One health row ("number|text") written by the helper. Returns @{ Pct; Text }, or $null while it is not known yet.
@@ -1939,6 +2229,7 @@ function script:Show-GuiHome {
     $script:GuiHome = $true
     $script:GuiChecklistOn = $false
     $script:GuiAppsOn = $false
+    $script:GuiLapOn = $false
     $script:GuiMenuKey = ''
     $script:GuiStack.Clear()
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]
@@ -2064,7 +2355,7 @@ function script:Show-GuiHome {
         $hwSt = Get-GuiHealth 'H.Storage'
         $hwRam = Get-GuiHealth 'H.RamSlots'
         $hwPort = Get-GuiHealth 'H.Ports'
-        if ($hwSt -or $hwRam -or $hwPort) {
+        if ($hwSt -or $hwRam -or $hwPort -or (Get-GuiHealth 'H.Display')) {
             Add-GuiHomeHeading $page 'HARDWARE  storage and slots'
             $hwWrap = New-Object Windows.Controls.WrapPanel
             $nvmeCount = 0
@@ -2086,18 +2377,28 @@ function script:Show-GuiHome {
                     [void]$hwWrap.Children.Add((New-GuiInfoTile 'Storage' $b[6] @($l1, $l2) 215 $tip))
                 }
             }
-            if ($hwRam) {
-                $bb = $hwRam.Text -split '\|', 4
-                if ($bb.Count -ge 4) {
-                    $used = [int]$hwRam.Pct
-                    $tot = [int]$bb[0]
-                    if ($tot -lt $used) { $tot = $used }
-                    if ($tot -gt 0) { $val = ('{0} of {1} slots used' -f $used, $tot) } else { $val = ('{0} module(s)' -f $used) }
-                    $r1 = ('{0} installed' -f $bb[1])
-                    if ($tot -gt 0) { $r1 += ('   {0} empty' -f ($tot - $used)) }
-                    $r2 = ''
-                    if ($bb[2]) { $r2 = ('Board supports up to {0}' -f $bb[2]) }
-                    [void]$hwWrap.Children.Add((New-GuiInfoTile 'Memory slots' $val @($r1, $r2) 215 ($bb[3] -replace ' ;; ', "`n")))
+            $rv = Get-GuiRamView
+            if ($rv) {
+                $rtip = (@($rv.Detail) -join "`n")
+                if ($rv.Note) { $rtip += ("`n`n" + $rv.Note) }
+                [void]$hwWrap.Children.Add((New-GuiInfoTile 'Memory slots' $rv.Value @($rv.Line1, $rv.Line2) 215 $rtip))
+            }
+            $hwDisp = Get-GuiHealth 'H.Display'
+            if ($hwDisp) {
+                $dp = $hwDisp.Text -split '\|'
+                $hz = [int]$hwDisp.Pct
+                if ($dp.Count -ge 3 -and [int]$dp[0] -gt 0) {
+                    $dv = ('{0} x {1}' -f $dp[0], $dp[1])
+                    if ($hz -gt 0) { $dv += (' @ {0} Hz' -f $hz) }
+                    $d1 = ''
+                    if ($hz -gt 0) { $d1 = ('Up to {0} FPS shown right now' -f $hz) }
+                    $d2 = 'Other refresh rates: reading ...'
+                    $dm = Get-GuiHealth 'H.DisplayModes'
+                    if ($dm) {
+                        $mp = $dm.Text -split '\|'
+                        if ($mp.Count -ge 3 -and $mp[1]) { $d2 = ('Can use: ' + ($mp[1] -replace ',', ' / ') + ' Hz') } else { $d2 = 'Only the current rate is listed' }
+                    }
+                    [void]$hwWrap.Children.Add((New-GuiInfoTile 'Display' $dv @($d1, $d2, [string]$dp[2]) 215 'Click for the details'))
                 }
             }
             if ($hwPort) {
@@ -2115,6 +2416,10 @@ function script:Show-GuiHome {
                 }
             }
             [void]$page.Children.Add($hwWrap)
+        }
+        if ($script:GuiSysMap.Contains('H.Display') -and -not $script:GuiSysMap.Contains('H.DisplayModes') -and -not $script:GuiDispTried -and @($script:GuiJobs | Where-Object { -not $_.Silent }).Count -eq 0) {
+            $script:GuiDispTried = $true                                   # the refresh-rate list is read once, in the background
+            Start-GuiDisplayModes
         }
     } catch { Write-Log ('Home hardware tiles: ' + $_.Exception.Message) 'WARN' }
 
@@ -2284,6 +2589,9 @@ function script:Show-GuiHome {
         $qApps = & $newQuick 'Apps (winget)' 'Search winget, pin apps and install them together (key W)'
         $qApps.Add_Click({ Show-GuiApps })
         [void]$quick.Children.Add($qApps)
+        $qLap = & $newQuick 'Laptop test' 'Pre-delivery test for customers: drives, screen, keyboard, camera, Wi-Fi, Bluetooth, sound, battery (key L)'
+        $qLap.Add_Click({ Show-GuiLaptop -Fresh })
+        [void]$quick.Children.Add($qLap)
         $qCheck = & $newQuick 'Post-setup checklist' 'Updates, drivers, licence, antivirus, BitLocker, power plan ... (key K)'
         $qCheck.Add_Click({ Show-GuiChecklist -Fresh })
         [void]$quick.Children.Add($qCheck)
@@ -2452,7 +2760,7 @@ function script:Show-GuiKeyHelp {
     Add-GuiLogLine 'Info' 'KEYBOARD  Ctrl+1..9 open the entries on the left (Ctrl+1 = Home).  F6 jumps between the left list and the page.  Esc or Backspace = back.  H = Home.  F5 = refresh checks.  M = menu.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Tick lists: Space or Enter ticks,  Ctrl+A all,  Ctrl+N none,  Ctrl+D defaults,  Ctrl+Enter starts.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Apps tab: / or Ctrl+F opens the search, Space or Enter pins an app, Ctrl+Enter installs the pinned apps, Esc closes the search.'
-    Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  W = apps (winget),  C = compact / comfortable layout.'
+    Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  L = laptop test,  W = apps (winget),  C = compact / comfortable layout.'
 }
 
 function script:Invoke-GuiKeyDown {
@@ -2484,6 +2792,7 @@ function script:Invoke-GuiKeyDown {
     if (-not $ctrl -and -not $alt) {
         if ($name -eq 'R') { if ($script:GuiRetry.Count -gt 0) { Invoke-GuiRetry } else { Add-GuiLogLine 'Info' 'Nothing failed - nothing to retry.' }; return $true }
         if ($name -eq 'K') { Show-GuiChecklist -Fresh; return $true }
+        if ($name -eq 'L') { Show-GuiLaptop -Fresh; return $true }
         if ($name -eq 'W') { Show-GuiApps; return $true }
         if ($name -eq 'C') { Set-GuiCompact (-not $script:GuiCompact); return $true }
     }
@@ -2546,11 +2855,11 @@ function script:Update-GuiRetry {
         $group = [string]$Job.Key
         foreach ($k in @($script:GuiRetry.Keys)) { if ([string]$script:GuiRetry[$k].Group -eq $group) { [void]$tried.Add([string]$k) } }
     } else { [void]$tried.Add([string]$Job.Key) }
-    $failed = New-Object System.Collections.ArrayList
-    foreach ($k in @($Failed)) { if ($k) { [void]$failed.Add([string]$k) } }
-    if (-not $group -and $Code -ne '0' -and $failed.Count -eq 0 -and $tried.Count -gt 0) { [void]$failed.Add([string]$tried[0]) }   # a single tool whose helper stopped
-    foreach ($k in $tried) { if ($failed -notcontains $k) { $script:GuiRetry.Remove($k) } }
-    foreach ($k in $failed) {
+    $failedList = New-Object System.Collections.ArrayList
+    foreach ($k in @($Failed)) { if ($k) { [void]$failedList.Add([string]$k) } }
+    if (-not $group -and $Code -ne '0' -and $failedList.Count -eq 0 -and $tried.Count -gt 0) { [void]$failedList.Add([string]$tried[0]) }   # a single tool whose helper stopped
+    foreach ($k in $tried) { if ($failedList -notcontains $k) { $script:GuiRetry.Remove($k) } }
+    foreach ($k in $failedList) {
         $label = $k
         if ($k -like 'WG:*') {
             $wid = $k.Substring(3)
@@ -2562,7 +2871,7 @@ function script:Update-GuiRetry {
         if ($script:Catalog.Contains($k)) { $label = [string]$script:Catalog[$k].Name }
         $script:GuiRetry[$k] = @{ Group = $group; Args = [string]$Job.Args; Label = $label }
     }
-    return $failed.ToArray()
+    return $failedList.ToArray()
 }
 
 function script:Invoke-GuiRetry {
@@ -2656,13 +2965,33 @@ function script:Show-GuiTileDetail {
         { $_ -eq 'ram' -or $_ -eq 'Memory slots' } {
             $h = Get-GuiHealth 'H.RAM';      if ($h) { & $add ('In use now: ' + $h.Text) }
             $h = Get-GuiHealth 'H.RamInfo';  if ($h) { & $add ('Type: ' + (($h.Text -split '\|')[1])) }
-            $h = Get-GuiHealth 'H.RamSlots'
-            if ($h) {
-                $bb = $h.Text -split '\|', 4
-                & $add ('Slots used: {0} of {1}   ({2} empty)' -f $h.Pct, $bb[0], ([int]$bb[0] - $h.Pct))
-                if ($bb[2]) { & $add ('The board supports up to ' + $bb[2]) }
-                foreach ($m in ($bb[3] -split ' ;; ')) { & $add ('   ' + $m) }
+            $rv = Get-GuiRamView
+            if ($rv) {
+                & $add $rv.Value
+                & $add $rv.Line1
+                if ($rv.Line2) { & $add $rv.Line2 }
+                if ($rv.Max) { & $add ('The board supports up to ' + $rv.Max) }
+                foreach ($m in @($rv.Detail)) { & $add ('   ' + $m) }
+                if ($rv.Note) { & $add $rv.Note }
             }
+        }
+        'Display' {
+            $h = Get-GuiHealth 'H.Display'
+            if ($h) {
+                $dp = $h.Text -split '\|'
+                & $add ('Now: {0} x {1} at {2} Hz' -f $dp[0], $dp[1], $h.Pct)
+                & $add ('Graphics: ' + $dp[2])
+            }
+            $h = Get-GuiHealth 'H.DisplayModes'
+            if ($h) {
+                $mp = $h.Text -split '\|'
+                if ($mp.Count -ge 4) {
+                    if ($mp[2]) { & $add ('Refresh rates at this resolution: ' + ($mp[2] -replace ',', ', ') + ' Hz') }
+                    if ($mp[3]) { & $add ('All rates, any resolution: ' + ($mp[3] -replace ',', ', ') + ' Hz') }
+                }
+            } else { & $add 'The list of refresh rates is still being read ...' }
+            & $add 'FPS: a screen shows at most as many frames per second as its refresh rate. A higher rate also needs a graphics card that can keep up.'
+            & $add 'Change it in Settings > System > Display > Advanced display.'
         }
         { $_ -eq 'disk' -or $_ -eq 'Storage' } {
             $h = Get-GuiHealth 'H.Disks'
@@ -2757,6 +3086,14 @@ function script:Get-GuiChecklistItems {
     return $items.ToArray()
 }
 
+function script:Start-GuiDisplayModes {
+    # Reads which refresh rates the screen offers (a small background helper; Home never waits for it).
+    for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if ($script:GuiJobs[$i].Key -eq 'DISPLAY') { return } }
+    $file = Join-Path $script:WorkDir 'display.txt'
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    Start-GuiAction 'DISPLAY' $file -Silent -JsonPath $file
+}
+
 function script:Start-GuiChecklist {
     # Starts (or restarts) the helper that reads the checklist items. It writes the file after every item.
     foreach ($k in @($script:GuiSysMap.Keys)) { if (([string]$k).StartsWith('C.')) { $script:GuiSysMap.Remove($k) } }
@@ -2779,6 +3116,7 @@ function script:Show-GuiChecklist {
     $script:GuiHome = $false
     Stop-GuiMonitor
     $script:GuiAppsOn = $false
+    $script:GuiLapOn = $false
     $script:GuiChecklistOn = $true
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]
     $script:GuiMenuKey = ''
@@ -2857,6 +3195,554 @@ function script:Show-GuiChecklist {
     }
 }
 
+function script:New-GuiToneWav {
+    # A short 440 Hz tone, in the left speaker, the right speaker, or both (a small stereo WAV made in memory).
+    param([string]$Channel)
+    $rate = 22050
+    $n = [int]($rate * 0.9)
+    $data = New-Object 'byte[]' ($n * 4)
+    for ($i = 0; $i -lt $n; $i++) {
+        $env = 1.0
+        if ($i -lt 1500) { $env = $i / 1500.0 } elseif ($i -gt ($n - 1500)) { $env = ($n - $i) / 1500.0 }
+        $s = [int](14000 * $env * [Math]::Sin(2 * [Math]::PI * 440 * $i / $rate))
+        $l = 0; $r = 0
+        if ($Channel -ne 'Right') { $l = $s }
+        if ($Channel -ne 'Left') { $r = $s }
+        $o = $i * 4
+        $data[$o] = $l -band 0xFF
+        $data[$o + 1] = ($l -shr 8) -band 0xFF
+        $data[$o + 2] = $r -band 0xFF
+        $data[$o + 3] = ($r -shr 8) -band 0xFF
+    }
+    $ms = New-Object IO.MemoryStream
+    $bw = New-Object IO.BinaryWriter $ms
+    $bw.Write([Text.Encoding]::ASCII.GetBytes('RIFF'))
+    $bw.Write([int](36 + $data.Length))
+    $bw.Write([Text.Encoding]::ASCII.GetBytes('WAVE'))
+    $bw.Write([Text.Encoding]::ASCII.GetBytes('fmt '))
+    $bw.Write([int]16)
+    $bw.Write([int16]1)
+    $bw.Write([int16]2)
+    $bw.Write([int]$rate)
+    $bw.Write([int]($rate * 4))
+    $bw.Write([int16]4)
+    $bw.Write([int16]16)
+    $bw.Write([Text.Encoding]::ASCII.GetBytes('data'))
+    $bw.Write([int]$data.Length)
+    $bw.Write($data)
+    $bw.Flush()
+    return $ms.ToArray()
+}
+
+function script:Start-GuiTone {
+    param([string]$Channel)
+    try {
+        if (-not $script:GuiToneCache.Contains($Channel)) { $script:GuiToneCache[$Channel] = New-GuiToneWav $Channel }
+        $stream = New-Object IO.MemoryStream -ArgumentList (, [byte[]]$script:GuiToneCache[$Channel])
+        $script:GuiPlayer = New-Object System.Media.SoundPlayer $stream
+        $script:GuiPlayer.Play()
+    } catch { Add-GuiLogLine 'Warn' ('Could not play the test tone: ' + $_.Exception.Message) }
+}
+
+function script:Set-GuiLapVerdict {
+    param([string]$Key, [string]$Verdict)
+    if ([string]$script:GuiLapVerdict[$Key] -eq $Verdict) { $script:GuiLapVerdict.Remove($Key) } else { $script:GuiLapVerdict[$Key] = $Verdict }
+    if ($script:GuiLapOn) { Show-GuiLaptop -Redraw }
+}
+
+function script:Show-GuiScreenTest {
+    # Full-screen colours to spot dead pixels, stuck pixels, patches and backlight bleed. Click / Space / arrows = next colour, Esc = close.
+    $win = New-Object Windows.Window
+    $win.WindowStyle = 'None'
+    $win.WindowState = 'Maximized'
+    $win.Topmost = $true
+    $win.ResizeMode = 'NoResize'
+    $colors = @('#000000', '#FFFFFF', '#FF0000', '#00FF00', '#0000FF', '#808080')
+    $state = @{ Index = 0 }
+    $win.Background = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color][Windows.Media.ColorConverter]::ConvertFromString($colors[0]))
+    $hint = New-Object Windows.Controls.TextBlock
+    $hint.Text = 'Click or Space = next colour    Esc = close'
+    $hint.FontSize = 16
+    $hint.Margin = New-Object Windows.Thickness 20
+    $hint.HorizontalAlignment = 'Left'
+    $hint.VerticalAlignment = 'Top'
+    $hint.Foreground = [Windows.Media.Brushes]::Gray
+    $win.Content = $hint
+    $next = {
+        $state.Index = ($state.Index + 1) % $colors.Count
+        $win.Background = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color][Windows.Media.ColorConverter]::ConvertFromString($colors[$state.Index]))
+        $hint.Visibility = 'Collapsed'
+    }.GetNewClosure()
+    $win.Add_MouseLeftButtonDown($next)
+    $win.Add_KeyDown({
+        param($s, $e)
+        if ($e.Key -eq 'Escape') { $s.Close() }
+        elseif ($e.Key -eq 'Space' -or $e.Key -eq 'Right' -or $e.Key -eq 'Down' -or $e.Key -eq 'Return') { & $next }
+    }.GetNewClosure())
+    [void]$win.ShowDialog()
+}
+
+function script:Show-GuiKeyboardTest {
+    # Every key pressed turns green. Shows how many were pressed and which were not.
+    $w = $script:GuiWindow
+    $win = New-Object Windows.Window
+    $win.Title = 'Keyboard test'
+    $win.Owner = $w
+    $win.WindowStartupLocation = 'CenterOwner'
+    $win.Width = 1010
+    $win.Height = 470
+    $win.ResizeMode = 'NoResize'
+    $win.Background = $w.FindResource('Bg')
+    $unit = 42
+    $layout = @(
+        @('Escape:Esc:1.3', 'F1:F1:1', 'F2:F2:1', 'F3:F3:1', 'F4:F4:1', 'F5:F5:1', 'F6:F6:1', 'F7:F7:1', 'F8:F8:1', 'F9:F9:1', 'F10:F10:1', 'F11:F11:1', 'F12:F12:1', 'Snapshot:PrtSc:1.2', 'Insert:Ins:1', 'Delete:Del:1', 'Home:Home:1', 'End:End:1', 'PageUp:PgUp:1', 'Next:PgDn:1'),
+        @('Oem3:`:1', 'D1:1:1', 'D2:2:1', 'D3:3:1', 'D4:4:1', 'D5:5:1', 'D6:6:1', 'D7:7:1', 'D8:8:1', 'D9:9:1', 'D0:0:1', 'OemMinus:-:1', 'OemPlus:=:1', 'Back:Bksp:2'),
+        @('Tab:Tab:1.5', 'Q:Q:1', 'W:W:1', 'E:E:1', 'R:R:1', 'T:T:1', 'Y:Y:1', 'U:U:1', 'I:I:1', 'O:O:1', 'P:P:1', 'OemOpenBrackets:[:1', 'Oem6:]:1', 'Oem5:\:1.5'),
+        @('Capital:Caps:1.8', 'A:A:1', 'S:S:1', 'D:D:1', 'F:F:1', 'G:G:1', 'H:H:1', 'J:J:1', 'K:K:1', 'L:L:1', 'Oem1:;:1', 'Oem7:'':1', 'Return:Enter:2.2'),
+        @('LeftShift:Shift:2.3', 'Z:Z:1', 'X:X:1', 'C:C:1', 'V:V:1', 'B:B:1', 'N:N:1', 'M:M:1', 'OemComma:,:1', 'OemPeriod:.:1', 'OemQuestion:/:1', 'RightShift:Shift:2.7'),
+        @('LeftCtrl:Ctrl:1.3', 'LWin:Win:1.1', 'LeftAlt:Alt:1.2', 'Space:Space:5.6', 'RightAlt:Alt:1.2', 'Apps:Menu:1.1', 'RightCtrl:Ctrl:1.3', 'Left:<:1', 'Up:^:1', 'Down:v:1', 'Right:>:1')
+    )
+    $numpad = @(
+        @('NumLock:Num:1', 'Divide:/:1', 'Multiply:*:1', 'Subtract:-:1'),
+        @('NumPad7:7:1', 'NumPad8:8:1', 'NumPad9:9:1', 'Add:+:1'),
+        @('NumPad4:4:1', 'NumPad5:5:1', 'NumPad6:6:1'),
+        @('NumPad1:1:1', 'NumPad2:2:1', 'NumPad3:3:1'),
+        @('NumPad0:0:2', 'Decimal:.:1')
+    )
+    $canvas = New-Object Windows.Controls.Canvas
+    $canvas.Width = 990
+    $canvas.Height = 290
+    $canvas.Margin = New-Object Windows.Thickness 8, 8, 0, 0
+    $tiles = @{}
+    $names = @{}
+    $dim = $w.FindResource('Card')
+    $textBrush = $w.FindResource('Text')
+    $addKey = {
+        param($Spec, $X, $Row)
+        $f = $Spec -split ':', 3
+        $keyName = $f[0]
+        $label = $f[1]
+        $wd = [double]$f[2]
+        $code = [int][Windows.Input.Key]$keyName
+        $b = New-Object Windows.Controls.Border
+        $b.Width = $wd * $unit - 4
+        $b.Height = $unit - 4
+        $b.CornerRadius = New-Object Windows.CornerRadius 6
+        $b.Background = $dim
+        $tb = New-Object Windows.Controls.TextBlock
+        $tb.Text = $label
+        $tb.FontSize = 12
+        $tb.HorizontalAlignment = 'Center'
+        $tb.VerticalAlignment = 'Center'
+        $tb.Foreground = $textBrush
+        $b.Child = $tb
+        [Windows.Controls.Canvas]::SetLeft($b, $X * $unit)
+        [Windows.Controls.Canvas]::SetTop($b, $Row * $unit)
+        [void]$canvas.Children.Add($b)
+        $tiles[$code] = $b
+        $names[$code] = $label
+        $X + $wd
+    }
+    for ($r = 0; $r -lt $layout.Count; $r++) {
+        $x = 0.0
+        $gap = 0.0
+        $rowTop = $r
+        if ($r -eq 0) { $rowTop = 0 } else { $rowTop = $r + 0.4 }
+        foreach ($spec in $layout[$r]) {
+            if ($r -eq 0 -and $spec -like 'Snapshot*') { $x += 0.3 }
+            if ($r -eq 5 -and $spec -like 'Left:*') { $x += 0.2 }
+            $x = & $addKey $spec $x $rowTop
+        }
+    }
+    for ($r = 0; $r -lt $numpad.Count; $r++) {
+        $x = 18.2
+        foreach ($spec in $numpad[$r]) { $x = & $addKey $spec $x ($r + 1.4) }
+    }
+    $state = @{ Done = 0; Total = $tiles.Count }
+    $green = $w.FindResource('Good')
+    $bgBrush = $w.FindResource('Bg')
+
+    $panel = New-Object Windows.Controls.DockPanel
+    $panel.Margin = New-Object Windows.Thickness 12, 0, 12, 12
+    $bar = New-Object Windows.Controls.StackPanel
+    $bar.Orientation = 'Horizontal'
+    $bar.HorizontalAlignment = 'Left'
+    $bar.Margin = New-Object Windows.Thickness 0, 6, 0, 0
+    [Windows.Controls.DockPanel]::SetDock($bar, 'Bottom')
+    $info = New-Object Windows.Controls.TextBlock
+    $info.FontSize = 13
+    $info.TextWrapping = 'Wrap'
+    $info.Foreground = $textBrush
+    $info.Margin = New-Object Windows.Thickness 0, 4, 0, 4
+    [Windows.Controls.DockPanel]::SetDock($info, 'Bottom')
+    $note = New-Object Windows.Controls.TextBlock
+    $note.FontSize = 11.5
+    $note.TextWrapping = 'Wrap'
+    $note.Foreground = $w.FindResource('Dim')
+    $note.Text = 'Press every key. The Fn key cannot be seen by Windows. The Windows key may open the Start menu - press Esc to close it and carry on. Numpad Enter counts as Enter.'
+    [Windows.Controls.DockPanel]::SetDock($note, 'Bottom')
+    $refresh = {
+        $missing = New-Object System.Collections.ArrayList
+        foreach ($k in @($tiles.Keys)) { if ($tiles[$k].Tag -ne 'x') { [void]$missing.Add([string]$names[$k]) } }
+        $shown = ($missing.ToArray() | Select-Object -First 30) -join '  '
+        if ($missing.Count -eq 0) { $info.Text = ('All {0} keys pressed.' -f $state.Total) }
+        else { $info.Text = ('{0} of {1} keys pressed.   Not pressed yet: {2}' -f $state.Done, $state.Total, $shown) }
+    }.GetNewClosure()
+    $mark = {
+        param($s, $e)
+        $k = $e.Key
+        if ($k -eq [Windows.Input.Key]::System) { $k = $e.SystemKey }
+        if ($k -eq [Windows.Input.Key]::ImeProcessed) { $k = $e.ImeProcessedKey }
+        $e.Handled = $true
+        $code = [int]$k
+        if ($tiles.ContainsKey($code)) {
+            $tile = $tiles[$code]
+            if ($tile.Tag -ne 'x') {
+                $tile.Tag = 'x'
+                $tile.Background = $green
+                $tile.Child.Foreground = $bgBrush
+                $state.Done++
+                & $refresh
+            }
+        }
+    }.GetNewClosure()
+    $win.Add_PreviewKeyDown($mark)
+    $win.Add_PreviewKeyUp($mark)                                          # Print Screen only reports on release
+
+    $mkBtn = {
+        param($text)
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $w.FindResource('NavBtn')
+        $b.Content = $text
+        $b.Padding = New-Object Windows.Thickness 14, 7, 14, 7
+        $b.Margin = New-Object Windows.Thickness 0, 0, 8, 0
+        $b.Focusable = $false                                              # keys must reach the test, not press this button
+        $b
+    }
+    $okBtn = & $mkBtn 'All keys work'
+    $badBtn = & $mkBtn 'Some keys fail'
+    $closeBtn = & $mkBtn 'Close'
+    $okBtn.Add_Click({
+        $script:GuiLapNote['keyboard'] = ('{0} of {1} keys pressed' -f $state.Done, $state.Total)
+        $script:GuiLapVerdict['keyboard'] = 'pass'
+        $win.Close()
+    }.GetNewClosure())
+    $badBtn.Add_Click({
+        $missing = New-Object System.Collections.ArrayList
+        foreach ($k in @($tiles.Keys)) { if ($tiles[$k].Tag -ne 'x') { [void]$missing.Add([string]$names[$k]) } }
+        $script:GuiLapNote['keyboard'] = ('{0} of {1} keys pressed. Not working: {2}' -f $state.Done, $state.Total, (($missing.ToArray() | Select-Object -First 25) -join ' '))
+        $script:GuiLapVerdict['keyboard'] = 'fail'
+        $win.Close()
+    }.GetNewClosure())
+    $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    foreach ($b in @($okBtn, $badBtn, $closeBtn)) { [void]$bar.Children.Add($b) }
+    [void]$panel.Children.Add($bar)
+    [void]$panel.Children.Add($info)
+    [void]$panel.Children.Add($note)
+    [void]$panel.Children.Add($canvas)
+    $win.Content = $panel
+    & $refresh
+    [void]$win.ShowDialog()
+    if ($script:GuiLapOn) { Show-GuiLaptop -Redraw }
+}
+
+function script:Start-GuiLaptopChecks {
+    foreach ($k in @($script:GuiSysMap.Keys)) { if (([string]$k).StartsWith('L.')) { $script:GuiSysMap.Remove($k) } }
+    for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if ($script:GuiJobs[$i].Key -eq 'LAPTEST') { return } }
+    $file = Join-Path $script:WorkDir 'laptop.txt'
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    Start-GuiAction 'LAPTEST' $file -Silent -JsonPath $file
+}
+
+function script:Get-GuiLaptopItems {
+    # The test list. State: 1 fine, 0 problem, 2 information, 3 still to check by eye or ear, -1 still reading.
+    $items = New-Object System.Collections.ArrayList
+    $rowOf = {
+        param($Label)
+        $h = Get-GuiHealth $Label
+        if ($h) { @([int]$h.Pct, [string]($h.Text -replace ' ;; ', "`n")) } else { @(-1, 'checking ...') }
+    }
+    $new = {
+        param($Key, $Name, $Auto, $Text, $Manual, $Actions)
+        $state = [int]$Auto
+        $v = [string]$script:GuiLapVerdict[$Key]
+        if ($Manual) {
+            if ($v -eq 'pass') { $state = 1 } elseif ($v -eq 'fail') { $state = 0 } elseif ($state -ne 0 -and $state -ne -1) { $state = 3 }
+        }
+        $txt = [string]$Text
+        if ($script:GuiLapNote.Contains($Key) -and $script:GuiLapNote[$Key]) { $txt += ("`n" + [string]$script:GuiLapNote[$Key]) }
+        [void]$items.Add(@{ Key = $Key; Name = $Name; State = $state; Text = $txt; Manual = [bool]$Manual; Actions = @($Actions); Verdict = $v })
+    }
+    $tool = {
+        param($Key, $Caption)
+        if ($script:Catalog.Contains($Key)) { @(@{ Text = $Caption; Do = [scriptblock]::Create("Invoke-GuiKey '" + $Key + "'") }) } else { @() }
+    }
+
+    $r = & $rowOf 'L.Model'
+    & $new 'model' 'This laptop' $r[0] $r[1] $false @()
+
+    $r = & $rowOf 'L.DiskCount'
+    & $new 'diskcount' 'Drives fitted' $r[0] $r[1] $false @()
+    $r = & $rowOf 'L.Disks'
+    & $new 'disks' 'Drive health' $r[0] $r[1] $false @()
+
+    $r = & $rowOf 'L.Ram'
+    & $new 'ram' 'Memory' $r[0] $r[1] $false (& $tool 'MEMTEST' 'Memory test (MemTest64)')
+    $r = & $rowOf 'L.Cpu'
+    & $new 'cpu' 'Processor / graphics' $r[0] $r[1] $false @()
+
+    $dtext = 'Look for dead pixels, patches, lines and flicker on the colour test.'
+    $h = Get-GuiHealth 'H.Display'
+    if ($h) { $dp = $h.Text -split '\|'; $dtext = ('{0} x {1} at {2} Hz.  ' -f $dp[0], $dp[1], $h.Pct) + $dtext }
+    $acts = New-Object System.Collections.ArrayList
+    [void]$acts.Add(@{ Text = 'Colour test'; Do = { Show-GuiScreenTest } })
+    foreach ($a in @(& $tool 'LCDTEST' 'LCDtest')) { [void]$acts.Add($a) }
+    & $new 'screen' 'Screen' 2 $dtext $true $acts.ToArray()
+
+    $acts = New-Object System.Collections.ArrayList
+    [void]$acts.Add(@{ Text = 'Keyboard test'; Do = { Show-GuiKeyboardTest } })
+    foreach ($a in @(& $tool 'AQUAKEY' 'AquaKeyTest')) { [void]$acts.Add($a) }
+    & $new 'keyboard' 'Keyboard' 2 'Press every key - each one turns green on the test.' $true $acts.ToArray()
+
+    & $new 'touchpad' 'Touchpad' 2 'Move, left and right click, two-finger scroll, tap to click.' $true @()
+
+    $r = & $rowOf 'L.Camera'
+    $acts = New-Object System.Collections.ArrayList
+    [void]$acts.Add(@{ Text = 'Open camera'; Do = { try { Start-Process 'microsoft.windows.camera:' } catch { Add-GuiLogLine 'Warn' 'The Windows Camera app could not be opened.' } } })
+    foreach ($a in @(& $tool 'CAMERA' 'Camera.exe')) { [void]$acts.Add($a) }
+    & $new 'camera' 'Camera' $r[0] $r[1] $true $acts.ToArray()
+
+    $r = & $rowOf 'L.Wifi'
+    & $new 'wifi' 'Wi-Fi' $r[0] $r[1] $false @(@{ Text = 'Wi-Fi settings'; Do = { Start-Process 'ms-settings:network-wifi' } })
+    $r = & $rowOf 'L.Bluetooth'
+    & $new 'bluetooth' 'Bluetooth' $r[0] $r[1] $false @(@{ Text = 'Bluetooth settings'; Do = { Start-Process 'ms-settings:bluetooth' } })
+
+    $r = & $rowOf 'L.Sound'
+    $acts = @(
+        @{ Text = 'Left'; Do = { Start-GuiTone 'Left' } },
+        @{ Text = 'Right'; Do = { Start-GuiTone 'Right' } },
+        @{ Text = 'Both'; Do = { Start-GuiTone 'Both' } }
+    )
+    & $new 'sound' 'Sound / speakers' $r[0] ($r[1] + "`nPlay the test tone: it must come only from the left speaker, then only from the right (headphones unplugged).") $true $acts
+
+    $hb = Get-GuiHealth 'H.Battery'
+    $auto = -1; $btxt = 'checking ...'
+    if ($hb) {
+        $hc = Get-GuiHealth 'H.BatCycles'
+        $bp = $hb.Text -split '\|', 2
+        if ($hb.Pct -eq -1) { $auto = 0; $btxt = 'No battery found' }
+        elseif ($hb.Pct -eq -2) { $auto = 2; $btxt = 'The battery does not report its capacity to Windows' }
+        else {
+            $btxt = ('{0}% of the original capacity' -f $hb.Pct)
+            if ($bp.Count -ge 1 -and $bp[0]) { $btxt += ('   -   ' + $bp[0]) }
+            if ($hc -and $hc.Pct -gt 0) { $btxt += ('   -   {0} charge cycles' -f $hc.Pct) }
+            if ($hb.Pct -ge 60) { $auto = 1 } else { $auto = 0; $btxt += '   -   worn' }
+        }
+    }
+    & $new 'battery' 'Battery' $auto $btxt $false (& $tool 'BATTERY' 'BatteryInfoView')
+
+    & $new 'ports' 'Ports and charger' 2 'USB ports, HDMI, headphone jack, card reader and the charger: plug something into each.' $true @()
+    return $items.ToArray()
+}
+
+function script:Get-GuiLaptopReport {
+    $items = @(Get-GuiLaptopItems)
+    $o = New-Object System.Collections.ArrayList
+    [void]$o.Add('LAPTOP PRE-DELIVERY TEST')
+    [void]$o.Add(('Date: ' + (Get-Date).ToString('yyyy-MM-dd HH:mm')))
+    [void]$o.Add('')
+    $pass = 0; $fail = 0; $todo = 0
+    foreach ($it in $items) {
+        $tag = 'INFO'
+        if ($it.State -eq 1) { $tag = 'PASS'; $pass++ } elseif ($it.State -eq 0) { $tag = 'FAIL'; $fail++ } elseif ($it.State -eq 3 -or $it.State -eq -1) { $tag = 'NOT CHECKED'; $todo++ }
+        $first = $true
+        foreach ($ln in @(([string]$it.Text) -split "`n")) {
+            if ($first) { [void]$o.Add(('{0,-12} {1,-22} {2}' -f $tag, $it.Name, $ln)); $first = $false }
+            else { [void]$o.Add(('{0,-12} {1,-22} {2}' -f '', '', $ln)) }
+        }
+    }
+    [void]$o.Add('')
+    if ($fail -gt 0) { [void]$o.Add(('RESULT: {0} problem(s) found, {1} passed, {2} not checked.' -f $fail, $pass, $todo)) }
+    elseif ($todo -gt 0) { [void]$o.Add(('RESULT: no problems so far, {0} passed, {1} not checked yet.' -f $pass, $todo)) }
+    else { [void]$o.Add(('RESULT: all {0} checks passed.' -f $pass)) }
+    return ($o.ToArray() -join "`r`n")
+}
+
+function script:Save-GuiLaptopReport {
+    try {
+        $dlg = New-Object Microsoft.Win32.SaveFileDialog
+        $dlg.Title = 'Save the test report'
+        $dlg.Filter = 'Text file (*.txt)|*.txt'
+        $dlg.FileName = ('Laptop-test-{0}-{1}.txt' -f $env:COMPUTERNAME, (Get-Date).ToString('yyyyMMdd-HHmm'))
+        $dlg.InitialDirectory = [Environment]::GetFolderPath('Desktop')
+        if ($dlg.ShowDialog($script:GuiWindow) -eq $true) {
+            [IO.File]::WriteAllText($dlg.FileName, (Get-GuiLaptopReport), (New-Object Text.UTF8Encoding($true)))
+            Add-GuiLogLine 'Good' ('Test report saved: ' + $dlg.FileName)
+        }
+    } catch { Add-GuiLogLine 'Bad' ('Could not save the report: ' + $_.Exception.Message) }
+}
+
+function script:Show-GuiLaptop {
+    # The laptop pre-delivery test: what Windows can read by itself, plus tests you do with eyes and ears. Mark each Pass or Fail; copy or save the report.
+    param([switch]$Redraw, [switch]$Fresh)
+    $w = $script:GuiWindow
+    $page = $w.FindName('Page')
+    if (-not $Redraw -and -not $script:GuiLapOn) { $script:GuiStack.Clear() }
+    if (-not $Redraw -or $Fresh -or -not $script:GuiLapTried) { $script:GuiLapTried = $true; Start-GuiLaptopChecks }
+    $script:GuiHome = $false
+    Stop-GuiMonitor
+    $script:GuiChecklistOn = $false
+    $script:GuiAppsOn = $false
+    $script:GuiLapOn = $true
+    $script:GuiPageKeys = New-Object Collections.Generic.List[string]
+    $script:GuiMenuKey = ''
+    $script:GuiApplyBtn = $null; $script:GuiBtnAll = $null; $script:GuiBtnDefaults = $null; $script:GuiBtnNone = $null
+    $page.Children.Clear()
+    $w.FindName('PageTitle').Text = 'Laptop test'
+    $w.FindName('BackBtn').Visibility = 'Collapsed'
+    foreach ($navKey in @($script:GuiNav.Keys)) {
+        $role = 'Card'
+        if ($navKey -eq '__LAPTOP') { $role = 'CardHover' }
+        $script:GuiNav[$navKey].SetResourceReference([Windows.Controls.Control]::BackgroundProperty, $role)
+    }
+
+    $items = @(Get-GuiLaptopItems)
+    $pass = 0; $fail = 0; $todo = 0
+    foreach ($it in $items) {
+        if ($it.State -eq 1) { $pass++ } elseif ($it.State -eq 0) { $fail++ } elseif ($it.State -eq 3 -or $it.State -eq -1) { $todo++ }
+    }
+    $hero = New-Object Windows.Controls.Border
+    $hero.CornerRadius = New-Object Windows.CornerRadius 12
+    $hero.Padding = New-Object Windows.Thickness 16, 12, 16, 12
+    $hero.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $hero.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $hs = New-Object Windows.Controls.StackPanel
+    $hl = New-Object Windows.Controls.TextBlock
+    $hl.Text = 'PRE-DELIVERY TEST'
+    $hl.FontSize = 10
+    $hl.FontWeight = [Windows.FontWeights]::SemiBold
+    $hl.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Group')
+    [void]$hs.Children.Add($hl)
+    $ht = New-Object Windows.Controls.TextBlock
+    $ht.FontSize = 15
+    $ht.FontWeight = [Windows.FontWeights]::SemiBold
+    $ht.TextWrapping = 'Wrap'
+    $role = 'Text'
+    if ($fail -gt 0) { $ht.Text = ('{0} problem(s) found   -   {1} passed   -   {2} still to check' -f $fail, $pass, $todo); $role = 'Warn' }
+    elseif ($todo -gt 0) { $ht.Text = ('{0} passed   -   {1} still to check' -f $pass, $todo) }
+    else { $ht.Text = ('All {0} checks passed - ready to hand over' -f $pass); $role = 'Good' }
+    $ht.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $role)
+    [void]$hs.Children.Add($ht)
+    $hi = New-Object Windows.Controls.TextBlock
+    $hi.Text = 'The list fills in by itself. For screen, keyboard, touchpad, camera, sound and ports use the buttons, then mark Pass or Fail.'
+    $hi.FontSize = 11.5
+    $hi.TextWrapping = 'Wrap'
+    $hi.Margin = New-Object Windows.Thickness 0, 3, 0, 0
+    $hi.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$hs.Children.Add($hi)
+    $hero.Child = $hs
+    [void]$page.Children.Add($hero)
+
+    $bar = New-Object Windows.Controls.WrapPanel
+    $bar.Margin = New-Object Windows.Thickness 0, 0, 0, 8
+    $newBtn = {
+        param($text)
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $script:GuiWindow.FindResource('NavBtn')
+        $b.Content = $text
+        $b.Padding = New-Object Windows.Thickness 14, 6, 14, 6
+        $b.Margin = New-Object Windows.Thickness 0, 0, 8, 6
+        $b
+    }
+    $again = & $newBtn 'Check again'
+    $again.Add_Click({ Show-GuiLaptop -Redraw -Fresh })
+    $cp = & $newBtn 'Copy report'
+    $cp.Add_Click({ param($sender, $e) if (Set-GuiClipboard (Get-GuiLaptopReport)) { Show-GuiCopied $sender 'Copy report' } })
+    $sv = & $newBtn 'Save report...'
+    $sv.Add_Click({ Save-GuiLaptopReport })
+    $rs = & $newBtn 'Clear my marks'
+    $rs.Add_Click({ $script:GuiLapVerdict.Clear(); $script:GuiLapNote.Clear(); Show-GuiLaptop -Redraw })
+    foreach ($b in @($again, $cp, $sv, $rs)) { [void]$bar.Children.Add($b) }
+    [void]$page.Children.Add($bar)
+
+    foreach ($it in $items) {
+        $state = [int]$it.State
+        $mark = '[ .. ]'; $mrole = 'Dim'; $trole = 'Text'
+        if ($state -eq 1) { $mark = '[ OK ]'; $mrole = 'Good' }
+        elseif ($state -eq 0) { $mark = '[FAIL]'; $mrole = 'Warn'; $trole = 'Warn' }
+        elseif ($state -eq 2) { $mark = '[ i ]'; $mrole = 'Dim' }
+        elseif ($state -eq 3) { $mark = '[ ? ]'; $mrole = 'Accent' }
+        $row = New-Object Windows.Controls.Border
+        $row.CornerRadius = New-Object Windows.CornerRadius 10
+        $row.Padding = New-Object Windows.Thickness 12, 9, 12, 9
+        $row.Margin = New-Object Windows.Thickness 0, 0, 0, 6
+        $row.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+        $dock = New-Object Windows.Controls.DockPanel
+        $m = New-Object Windows.Controls.TextBlock
+        $m.Text = $mark
+        $m.Width = 56
+        $m.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
+        $m.FontWeight = [Windows.FontWeights]::Bold
+        $m.VerticalAlignment = 'Top'
+        $m.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $mrole)
+        [Windows.Controls.DockPanel]::SetDock($m, 'Left')
+        [void]$dock.Children.Add($m)
+        $nm = New-Object Windows.Controls.TextBlock
+        $nm.Text = [string]$it.Name
+        $nm.Width = 150
+        $nm.FontWeight = [Windows.FontWeights]::SemiBold
+        $nm.VerticalAlignment = 'Top'
+        $nm.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+        [Windows.Controls.DockPanel]::SetDock($nm, 'Left')
+        [void]$dock.Children.Add($nm)
+
+        $right = New-Object Windows.Controls.WrapPanel
+        $right.MaxWidth = 330
+        $right.HorizontalAlignment = 'Right'
+        $right.Margin = New-Object Windows.Thickness 10, 0, 0, 0
+        foreach ($act in @($it.Actions)) {
+            if (-not $act -or -not $act.Text) { continue }
+            $ab = New-Object Windows.Controls.Button
+            $ab.Style = $w.FindResource('NavBtn')
+            $ab.Content = [string]$act.Text
+            $ab.Padding = New-Object Windows.Thickness 10, 3, 10, 3
+            $ab.FontSize = 11.5
+            $ab.Margin = New-Object Windows.Thickness 4, 0, 0, 4
+            $ab.Tag = $act.Do
+            $ab.Add_Click({ param($sender, $e) try { & $sender.Tag } catch { Add-GuiLogLine 'Warn' ('That could not be started: ' + $_.Exception.Message) } })
+            [void]$right.Children.Add($ab)
+        }
+        if ($it.Manual) {
+            foreach ($vv in @('pass', 'fail')) {
+                $vb = New-Object Windows.Controls.Button
+                $vb.Style = $w.FindResource('NavBtn')
+                if ($vv -eq 'pass') { $vb.Content = 'Pass' } else { $vb.Content = 'Fail' }
+                $vb.Padding = New-Object Windows.Thickness 10, 3, 10, 3
+                $vb.FontSize = 11.5
+                $vb.Margin = New-Object Windows.Thickness 4, 0, 0, 4
+                $vb.Tag = ($it.Key + ':' + $vv)
+                if ($it.Verdict -eq $vv) {
+                    if ($vv -eq 'pass') { $vb.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Good') } else { $vb.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Warn') }
+                    $vb.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg')
+                }
+                $vb.Add_Click({ param($sender, $e) $bits = ([string]$sender.Tag) -split ':'; Set-GuiLapVerdict $bits[0] $bits[1] })
+                [void]$right.Children.Add($vb)
+            }
+        }
+        [Windows.Controls.DockPanel]::SetDock($right, 'Right')
+        [void]$dock.Children.Add($right)
+
+        $tx = New-Object Windows.Controls.TextBlock
+        $tx.Text = [string]$it.Text
+        $tx.TextWrapping = 'Wrap'
+        $tx.VerticalAlignment = 'Top'
+        $tx.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $trole)
+        [void]$dock.Children.Add($tx)
+        $row.Child = $dock
+        [void]$page.Children.Add($row)
+    }
+}
+
 function script:Get-GuiReportText {
     # The handover report: this PC, its health, what ran in this session, and what still needs doing.
     $o = New-Object System.Collections.ArrayList
@@ -2879,13 +3765,19 @@ function script:Get-GuiReportText {
     }
     $h = Get-GuiHealth 'H.Disks'
     if ($h) { foreach ($d in ($h.Text -split ' ;; ')) { & $add ('      ' + $d) } }
-    $h = Get-GuiHealth 'H.RamSlots'
+    $rv = Get-GuiRamView
+    if ($rv) {
+        & $add ('  Memory          : {0}  -  {1}  -  {2}' -f $rv.Installed, $rv.Value, $rv.Line1)
+        if ($rv.Line2) { & $add ('                    ' + $rv.Line2) }
+        foreach ($m in @($rv.Detail)) { & $add ('      ' + $m) }
+    }
+    $h = Get-GuiHealth 'H.Display'
     if ($h) {
-        $bb = $h.Text -split '\|', 4
-        $line = ('  Memory          : {0} installed, {1} of {2} slots used ({3} empty)' -f $bb[1], $h.Pct, $bb[0], ([int]$bb[0] - $h.Pct))
-        if ($bb[2]) { $line += ('; board supports up to ' + $bb[2]) }
+        $dp = $h.Text -split '\|'
+        $line = ('  Display         : {0} x {1} at {2} Hz' -f $dp[0], $dp[1], $h.Pct)
+        $hm = Get-GuiHealth 'H.DisplayModes'
+        if ($hm) { $mp = $hm.Text -split '\|'; if ($mp.Count -ge 3 -and $mp[2]) { $line += ('  (can use ' + ($mp[2] -replace ',', ' / ') + ' Hz)') } }
         & $add $line
-        foreach ($m in ($bb[3] -split ' ;; ')) { & $add ('      ' + $m) }
     }
     $h = Get-GuiHealth 'H.Ports'
     if ($h) {
@@ -2955,6 +3847,7 @@ function script:Set-GuiCompact {
     try { $script:GuiWindow.FindName('MenuLayoutBtn').Content = $text } catch { }
     Build-GuiSidebar
     if ($script:GuiChecklistOn) { Show-GuiChecklist -Redraw }
+    elseif ($script:GuiLapOn) { Show-GuiLaptop -Redraw }
     elseif ($script:GuiAppsOn) { Show-GuiApps -Redraw }
     elseif ($script:GuiHome) { Show-GuiHome }
     elseif ($script:GuiApplyBtn -and $script:GuiApplyBtn.IsVisible) { }
@@ -3337,6 +4230,7 @@ function script:Show-GuiApps {
     Stop-GuiMonitor
     $script:GuiChecklistOn = $false
     $script:GuiAppsOn = $true
+    $script:GuiLapOn = $false
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]
     $script:GuiMenuKey = ''
     if (-not $Redraw) { $script:GuiStack.Clear() }
@@ -3661,6 +4555,17 @@ function script:Build-GuiSidebar {
     $appsBtn.Add_Click({ Show-GuiApps })
     $script:GuiNav['__APPS'] = $appsBtn
     [void]$side.Children.Add($appsBtn)
+    $lapBtn = New-Object Windows.Controls.Button
+    $lapBtn.Style = $script:GuiWindow.FindResource('NavBtn')
+    $lapBtn.Content = 'Laptop test'
+    $lapBtn.Tag = '__LAPTOP'
+    $lapBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
+    $lapBtn.HorizontalContentAlignment = 'Left'
+    $lapBtn.ToolTip = 'Pre-delivery test for customers: drives, memory, screen, keyboard, camera, Wi-Fi, Bluetooth, sound, battery (key L)'
+    if ($script:GuiCompact) { $lapBtn.Padding = New-Object Windows.Thickness 12, 6, 12, 6; $lapBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 5 }
+    $lapBtn.Add_Click({ Show-GuiLaptop -Fresh })
+    $script:GuiNav['__LAPTOP'] = $lapBtn
+    [void]$side.Children.Add($lapBtn)
     foreach ($key in $groupKeys) {                                   # the one-click buttons
         $b = & $newButton $key 'PrimaryBtn'
         $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad')
@@ -3838,6 +4743,7 @@ function script:Start-GuiSysInfo {
     $json = Join-Path $script:WorkDir 'sysinfo.json'
     foreach ($f in @($json, ($json + '.2'), ($json + '.3'))) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     $script:GuiSysMap = [ordered]@{}
+    $script:GuiDispTried = $false
     $script:GuiSysPending = $true
     Show-GuiInfoNote 'Reading this PC''s details...'
     Start-GuiAction 'SYSINFO' $json -Silent -JsonPath $json
@@ -4013,6 +4919,7 @@ function script:Show-GuiOptions {
     $script:GuiHome = $false
     $script:GuiChecklistOn = $false
     $script:GuiAppsOn = $false
+    $script:GuiLapOn = $false
     Stop-GuiMonitor
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]     # number keys do nothing here
     $script:GuiMenuKey = ''
@@ -4539,10 +5446,12 @@ function script:Show-GuiMenu {
     $script:GuiRetry       = [ordered]@{}                    # tool key -> what to run again (failed items)
     $script:GuiChecklistOn = $false
     $script:GuiAppsOn = $false
+    $script:GuiLapOn = $false
     $script:GuiCheckDirty  = $false
     $script:GuiAlertPending = $false
     $script:GuiTilePopup   = $null
     $script:GuiAppsOn      = $false
+    $script:GuiLapOn      = $false
     $script:GuiAppsDirty   = $false
     $script:GuiAppPins     = [ordered]@{}                    # winget id -> name (the pinned apps)
     $script:GuiAppResults  = @()
@@ -4550,6 +5459,11 @@ function script:Show-GuiMenu {
     $script:GuiAppStatus   = ''
     $script:GuiAppQuery    = ''
     $script:GuiAppList     = $null
+    $script:GuiLapVerdict  = @{}                             # laptop test: key -> pass / fail (marked by you)
+    $script:GuiLapNote     = @{}                             # laptop test: key -> a note (for example which keys did not work)
+    $script:GuiLapTried    = $false
+    $script:GuiDispTried   = $false
+    $script:GuiToneCache   = @{}
     $script:GuiAppTasks    = @{ List = $null; Fav = $null }
     $script:GuiAppFav      = @()                             # your favourites (my-apps.json)
     $script:GuiAppAuto     = @{}                             # favourites already pinned once (so unpinning one sticks)
