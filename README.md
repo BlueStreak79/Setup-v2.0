@@ -112,11 +112,16 @@ The whole window works without a mouse. Press F1 in the window for this list.
 | Ctrl+Enter | On a tick list: Start |
 | R | Retry the items that failed |
 | K | Open the post-setup checklist |
+| L | Open the laptop test |
 | C | Compact / comfortable layout |
 
 A bright ring shows which button has the keyboard focus. It only appears while you use the keyboard, not after a mouse click.
 
-The HARDWARE row on Home shows the total storage (SSD / HDD / NVMe), the memory slots (used and empty, with the largest size the board supports) and the drive slots. Windows can see every disk and every memory module, so those numbers are exact. It cannot see an empty SATA or M.2 socket; for those it shows what the BIOS lists, and says "not listed by this BIOS" when the BIOS lists nothing.
+The HARDWARE row on Home shows the total storage (SSD / HDD / NVMe), the memory, the display and the drive slots. Windows can see every disk and every memory module, so the storage numbers are exact. It cannot see an empty SATA or M.2 socket; for those it shows what the BIOS lists, and says "not listed by this BIOS" when the BIOS lists nothing.
+
+**Memory on laptops:** a laptop BIOS often lists more memory slots than the board really has (for example 4 on a laptop with one soldered module and one free slot), and soldered memory is not a slot at all. So on a laptop the tile no longer claims an "empty" count: it says how many modules are fitted, marks soldered ones, and tells you to check the memory cover for a free slot. Desktops still show "x of y slots used".
+
+**Display tile:** resolution, the refresh rate now (this is the most frames per second the screen can show, so it doubles as the FPS limit) and the other refresh rates the screen offers (60 / 144 Hz ...). The list of rates is read once in the background, only while nothing else is running, so it never slows a setup. Click the tile for the full list.
 
 ## Home dashboard
 
@@ -152,6 +157,19 @@ Home, Quick start: "Copy report" copies a report, "Save report..." saves it as a
 ### Alerts and compact layout
 
 When a job that ran 8 seconds or longer finishes, a sound plays and, if the window is in the background, the taskbar button turns green (all fine) or red (something failed) until you click the window. Switch it off with `"Alerts": "Off"` in config.json or in the 3-line menu. `"Compact": true` (or the C key, or the menu) gives smaller cards without descriptions and a tighter left list.
+
+### Laptop test (pre-delivery)
+
+The "Laptop test" button in the left list (or the L key, or Quick start on Home) is a checklist for showing a customer that a laptop is sound. Windows reads most of it by itself; the rest you do with eyes and ears and mark Pass or Fail.
+
+- **Read by itself:** model and serial, drives fitted (SSD / HDD / NVMe) with health, wear, hours and temperature where the drive reports them, memory, processor and graphics, Wi-Fi (adapter found, networks in range), Bluetooth, camera and sound devices detected, and the battery (health, cycles). A drive with a failing SMART status, high wear or read/write errors is marked FAIL.
+- **Tests you do:** Screen (full-screen colours to spot dead pixels, click for the next colour, Esc closes), Keyboard (an on-screen keyboard where every key you press turns green, with the list of keys not pressed yet), Touchpad, Camera (opens the Windows Camera app), Sound (a tone in the left speaker, the right speaker, or both) and Ports and charger.
+- **Your existing tools are linked, not copied:** if LCDtest, AquaKeyTest, Camera, MemTest64 or BatteryInfoView are in your menus, the matching row gets a button that starts them.
+- **Report:** "Copy report" and "Save report..." give a plain-text result (PASS / FAIL / NOT CHECKED per line and a final RESULT line) to show the customer or keep with the job.
+
+### Listed twice
+
+If two entries start the very same file with the same options (for example one in `tools.json` and one in `extra.json`), both stay in the menus. The Live activity log says which ones at start-up, and a one-click run starts that file only once.
 
 ### Apps (winget)
 
