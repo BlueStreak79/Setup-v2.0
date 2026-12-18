@@ -1,0 +1,4 @@
+{
+  "_help": "Your own favourite apps for the Apps (winget) tab. They are pinned every time the tab opens. Easiest way to fill it: pin apps in the tab, press Save list..., and upload the saved file here as my-apps.json.",
+  "Favourites": []
+}
