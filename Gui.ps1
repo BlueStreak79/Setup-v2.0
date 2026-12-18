@@ -699,6 +699,94 @@ try {
         # ExtraArgs = the file to write: the post-setup checklist rows (rewritten after every item)
         Save-ChecklistRows $ExtraArgs
     }
+    elseif ($Key -eq 'WINGETSEARCH') {
+        # ExtraArgs = "<result file>|<search text>". Writes one line per package: Id <TAB> Name|Version|Source   (or ERROR <TAB> message)
+        $parts = $ExtraArgs -split '\|', 2
+        $outFile = $parts[0]
+        $query = ''
+        if ($parts.Count -gt 1) { $query = $parts[1].Trim() }
+        $result = New-Object System.Collections.ArrayList
+        try {
+            $exe = ''
+            $found = Get-Command winget.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $exe = [string]$found.Source }
+            else { $alt = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'; if (Test-Path -LiteralPath $alt) { $exe = $alt } }
+            if (-not $exe) { [void]$result.Add("ERROR`twinget is not installed on this PC - use the Winget entry in the Setup tab first.") }
+            elseif (-not $query) { [void]$result.Add("ERROR`tType the name of an app to search for.") }
+            else {
+                [Console]::OutputEncoding = [Text.Encoding]::UTF8
+                $lines = @(& $exe search $query --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { ([string]$_) -replace '^.*\r', '' })
+                $sep = -1
+                for ($i = 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^-{5,}\s*$') { $sep = $i; break } }
+                if ($sep -lt 1) { [void]$result.Add("ERROR`tNothing found for '" + $query + "'.") }
+                else {
+                    $head = $lines[$sep - 1]
+                    $cols = @([regex]::Matches($head, '\S+'))
+                    if ($cols.Count -ge 3) {
+                        $c1 = $cols[1].Index
+                        $c2 = $cols[2].Index
+                        $c3 = $head.Length
+                        if ($cols.Count -ge 4) { $c3 = $cols[3].Index }
+                        $cs = $cols[$cols.Count - 1].Index
+                        for ($i = $sep + 1; $i -lt $lines.Count -and $result.Count -lt 30; $i++) {
+                            $ln = [string]$lines[$i]
+                            if (-not $ln.Trim()) { break }
+                            if ($ln.Length -le $c2) { continue }
+                            $name = $ln.Substring(0, $c1).Trim()
+                            $id = $ln.Substring($c1, $c2 - $c1).Trim()
+                            if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') { continue }
+                            $ver = ''
+                            $end = [Math]::Min($c3, $ln.Length)
+                            if ($end -gt $c2) { $ver = $ln.Substring($c2, $end - $c2).Trim() }
+                            $src = ''
+                            if ($cols.Count -ge 4 -and $ln.Length -gt $cs) { $src = $ln.Substring($cs).Trim() }
+                            [void]$result.Add((('{0}' + "`t" + '{1}|{2}|{3}') -f $id, ($name -replace '\|', ' '), $ver, $src))
+                        }
+                    }
+                    if ($result.Count -eq 0) { [void]$result.Add("ERROR`tNothing found for '" + $query + "'.") }
+                }
+            }
+        } catch { [void]$result.Add("ERROR`t" + $_.Exception.Message) }
+        [IO.File]::WriteAllLines($outFile + '.tmp', [string[]]$result.ToArray(), (New-Object Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath ($outFile + '.tmp') -Destination $outFile -Force
+    }
+    elseif ($Key -eq 'WINGETAPPS') {
+        # ExtraArgs = winget package ids, comma separated. Installed one after the other (winget does not install in parallel).
+        $ids = @($ExtraArgs -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $exe = ''
+        $found = Get-Command winget.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $exe = [string]$found.Source }
+        else { $alt = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'; if (Test-Path -LiteralPath $alt) { $exe = $alt } }
+        $hasMark = [bool](Get-Command Add-FailedKey -ErrorAction SilentlyContinue)
+        if (-not $exe) {
+            Write-Status 'winget is not installed on this PC - use the Winget entry in the Setup tab first.' 'Bad'
+            if ($hasMark) { foreach ($id in $ids) { Add-FailedKey ('WG:' + $id) } }
+        } else {
+            [Console]::OutputEncoding = [Text.Encoding]::UTF8
+            $n = 0
+            $bad = 0
+            foreach ($id in $ids) {
+                $n++
+                Write-Status ('[{0}/{1}] Installing {2} ...' -f $n, $ids.Count, $id) 'Info'
+                $code = -1
+                try {
+                    & $exe install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object {
+                        $s = (([string]$_) -replace '^.*\r', '').Trim()
+                        if ($s -and $s -notmatch '^[\-\\|/ ]+$' -and $s -notmatch '[\u2580-\u259F]' -and $s -notmatch '^\d+(\.\d+)?\s*(KB|MB|GB)\s*/') { Write-Status ('    ' + $s) 'Dim' }
+                    }
+                    $code = $LASTEXITCODE
+                } catch { Write-Status ('    ' + $_.Exception.Message) 'Warn' }
+                if ($code -eq 0 -or $code -eq 3010 -or $code -eq -1978335189 -or $code -eq -1978335135) { Write-Status ('{0}: done.' -f $id) 'Good' }
+                else {
+                    Write-Status ('{0}: failed (code {1}).' -f $id, $code) 'Warn'
+                    $bad++
+                    if ($hasMark) { Add-FailedKey ('WG:' + $id) }
+                }
+            }
+            if ($bad -eq 0) { Write-Status ('All {0} app(s) done.' -f $ids.Count) 'Good' }
+            else { Write-Status ('{0} of {1} app(s) failed - Retry failed runs only those again.' -f $bad, $ids.Count) 'Warn' }
+        }
+    }
     elseif ($Key -eq 'SELECTION') {
         # ExtraArgs = "<group key>|<ticked keys, comma separated>"
         $parts = $ExtraArgs -split '\|', 2
@@ -789,6 +877,7 @@ function script:Start-GuiAction {
     if (-not $script:GuiWorker) { $script:GuiWorker = New-GuiWorker }          # normally already made by the start-up steps
     $label = $Key
     if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
+    elseif ($Key -eq 'WINGETAPPS') { $label = 'winget apps' }
     elseif ($script:Catalog.Contains($Key)) { $label = [string]$script:Catalog[$Key].Name }
     if (-not $Silent) {                                                   # the same thing twice at once would only clash
         for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) {
@@ -979,6 +1068,11 @@ function script:Update-GuiActivity {
     if ($script:GuiHome -and $script:GuiLiveDue -and (Get-Date) -ge $script:GuiLiveDue) {
         try { Update-GuiHomeLive } catch { $script:GuiLiveDue = (Get-Date).AddSeconds(5); Write-Log ('Home live refresh: ' + $_.Exception.Message) 'WARN' }
     }
+    if ($script:GuiAppTask -and $script:GuiAppTask.IsCompleted -and $script:GuiJobs.Count -eq 0) {
+        $task = $script:GuiAppTask
+        $script:GuiAppTask = $null
+        try { if (-not $task.IsFaulted -and -not $task.IsCanceled) { Import-GuiAppList ([string]$task.Result); if ($script:GuiAppsOn) { Show-GuiApps -Redraw } } } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
+    }
     if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
     $batch = New-Object System.Collections.ArrayList
     $budget = 25
@@ -1025,13 +1119,14 @@ function script:Update-GuiActivity {
                     try {
                         $failFile = $job.File + '.failed'
                         if (Test-Path -LiteralPath $failFile) {
-                            $failedKeys = @([IO.File]::ReadAllLines($failFile) | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $_ } | Select-Object -Unique)
+                            $failedKeys = @([IO.File]::ReadAllLines($failFile) | ForEach-Object { $x = ([string]$_).Trim(); if ($x -notlike 'WG:*') { $x = $x.ToUpper() }; $x } | Where-Object { $_ } | Select-Object -Unique)
                             Remove-Item -LiteralPath $failFile -Force -ErrorAction SilentlyContinue
                         }
                     } catch { }
                 }
                 Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
                 if ($job.Key -eq 'CHECKLIST') { try { [void](Import-GuiSysInfoRows $job.Json) } catch { }; $script:GuiCheckDirty = $true }
+                if ($job.Key -eq 'WINGETSEARCH') { try { Import-GuiAppResults $job.Json } catch { $script:GuiAppSearching = $false; $script:GuiAppStatus = 'The search result could not be read.' }; $script:GuiAppsDirty = $true }
                 if (-not $job.Silent) {
                     $failedNow = @(Update-GuiRetry $job $code $failedKeys)
                     [void]$script:GuiHistory.Add(@{ Label = $job.Label; Code = $code; At = (Get-Date); Failed = $failedNow })
@@ -1056,6 +1151,15 @@ function script:Update-GuiActivity {
     }
     if ($batch.Count -gt 0) { Add-GuiLogLines $batch }
     if ($healthWanted -and $script:GuiHome) { try { Start-GuiHealth } catch { } }
+    if ($script:GuiAppTask -and $script:GuiAppTask.IsCompleted) {
+        $task = $script:GuiAppTask
+        $script:GuiAppTask = $null
+        try { if (-not $task.IsFaulted -and -not $task.IsCanceled) { Import-GuiAppList ([string]$task.Result); $script:GuiAppsDirty = $true } } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
+    }
+    if ($script:GuiAppsDirty) {
+        $script:GuiAppsDirty = $false
+        if ($script:GuiAppsOn) { try { Show-GuiApps -Redraw } catch { Write-Log ('Apps refresh: ' + $_.Exception.Message) 'WARN' } }
+    }
     if ($script:GuiCheckDirty) {
         $script:GuiCheckDirty = $false
         if ($script:GuiChecklistOn) { try { Show-GuiChecklist -Redraw } catch { Write-Log ('Checklist refresh: ' + $_.Exception.Message) 'WARN' } }
@@ -1157,6 +1261,7 @@ function script:Show-GuiPage {
     if ($MenuKey -eq '__HOME') { Show-GuiHome; return }
     $script:GuiHome = $false
     $script:GuiChecklistOn = $false
+    $script:GuiAppsOn = $false
     Stop-GuiMonitor
     $w = $script:GuiWindow
     $page = $w.FindName('Page')
@@ -1836,6 +1941,7 @@ function script:Show-GuiHome {
     $page.Children.Clear()
     $script:GuiHome = $true
     $script:GuiChecklistOn = $false
+    $script:GuiAppsOn = $false
     $script:GuiMenuKey = ''
     $script:GuiStack.Clear()
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]
@@ -2178,6 +2284,9 @@ function script:Show-GuiHome {
             $q.Margin = New-Object Windows.Thickness 0, 0, 8, 8
             $q
         }
+        $qApps = & $newQuick 'Apps (winget)' 'Search winget, pin apps and install them together (key W)'
+        $qApps.Add_Click({ Show-GuiApps })
+        [void]$quick.Children.Add($qApps)
         $qCheck = & $newQuick 'Post-setup checklist' 'Updates, drivers, licence, antivirus, BitLocker, power plan ... (key K)'
         $qCheck.Add_Click({ Show-GuiChecklist -Fresh })
         [void]$quick.Children.Add($qCheck)
@@ -2345,7 +2454,7 @@ function script:Show-GuiKeyHelp {
     Add-GuiLogLine 'Info' 'KEYBOARD  1-9 start the numbered cards (two digits for 10 and up).  Tab / Shift+Tab and the arrow keys move around, Enter or Space presses.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Ctrl+1..9 open the entries on the left (Ctrl+1 = Home).  F6 jumps between the left list and the page.  Esc or Backspace = back.  H = Home.  F5 = refresh checks.  M = menu.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Tick lists: Space or Enter ticks,  Ctrl+A all,  Ctrl+N none,  Ctrl+D defaults,  Ctrl+Enter starts.'
-    Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  C = compact / comfortable layout.'
+    Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  W = apps (winget),  C = compact / comfortable layout.'
 }
 
 function script:Invoke-GuiKeyDown {
@@ -2376,6 +2485,7 @@ function script:Invoke-GuiKeyDown {
     if (-not $ctrl -and -not $alt) {
         if ($name -eq 'R') { if ($script:GuiRetry.Count -gt 0) { Invoke-GuiRetry } else { Add-GuiLogLine 'Info' 'Nothing failed - nothing to retry.' }; return $true }
         if ($name -eq 'K') { Show-GuiChecklist -Fresh; return $true }
+        if ($name -eq 'W') { Show-GuiApps; return $true }
         if ($name -eq 'C') { Set-GuiCompact (-not $script:GuiCompact); return $true }
     }
     if ($name -eq 'F5') { if ($script:GuiHome -and -not (Test-GuiHealthRunning)) { Start-GuiHealth }; return $true }
@@ -2426,7 +2536,9 @@ function script:Update-GuiRetry {
     param($Job, [string]$Code, [string[]]$Failed)
     $tried = New-Object System.Collections.ArrayList
     $group = ''
-    if ($Job.Key -eq 'SELECTION') {
+    if ($Job.Key -eq 'WINGETAPPS') {
+        foreach ($id in (([string]$Job.Args) -split ',')) { if ($id.Trim()) { [void]$tried.Add('WG:' + $id.Trim()) } }
+    } elseif ($Job.Key -eq 'SELECTION') {
         $parts = ([string]$Job.Args) -split '\|', 2
         $group = $parts[0].Trim().ToUpper()
         if ($parts.Count -gt 1) { foreach ($k in ($parts[1] -split ',')) { if ($k.Trim()) { [void]$tried.Add($k.Trim().ToUpper()) } } }
@@ -2440,6 +2552,13 @@ function script:Update-GuiRetry {
     foreach ($k in $tried) { if ($failed -notcontains $k) { $script:GuiRetry.Remove($k) } }
     foreach ($k in $failed) {
         $label = $k
+        if ($k -like 'WG:*') {
+            $wid = $k.Substring(3)
+            $label = $wid
+            if ($script:GuiAppPins.Contains($wid)) { $label = [string]$script:GuiAppPins[$wid] }
+            $script:GuiRetry[$k] = @{ Group = ''; StartKey = 'WINGETAPPS'; Args = $wid; Label = $label }
+            continue
+        }
         if ($script:Catalog.Contains($k)) { $label = [string]$script:Catalog[$k].Name }
         $script:GuiRetry[$k] = @{ Group = $group; Args = [string]$Job.Args; Label = $label }
     }
@@ -2451,15 +2570,18 @@ function script:Invoke-GuiRetry {
     if ($script:GuiRetry.Count -eq 0) { Add-GuiLogLine 'Info' 'Nothing failed - nothing to retry.'; return }
     $byGroup = [ordered]@{}
     $singles = New-Object System.Collections.ArrayList
+    $wingetIds = New-Object System.Collections.ArrayList
     foreach ($k in @($script:GuiRetry.Keys)) {
         $e = $script:GuiRetry[$k]
-        if ($e.Group) {
+        if ($e.StartKey -eq 'WINGETAPPS') { [void]$wingetIds.Add([string]$e.Args) }
+        elseif ($e.Group) {
             if (-not $byGroup.Contains($e.Group)) { $byGroup[$e.Group] = New-Object System.Collections.ArrayList }
             [void]$byGroup[$e.Group].Add([string]$k)
         } else { [void]$singles.Add(@([string]$k, [string]$e.Args)) }
     }
     foreach ($g in @($byGroup.Keys)) { Start-GuiAction 'SELECTION' ('{0}|{1}' -f $g, ($byGroup[$g].ToArray() -join ',')) }
     foreach ($s in $singles) { Start-GuiAction ([string]$s[0]) ([string]$s[1]) }
+    if ($wingetIds.Count -gt 0) { Start-GuiAction 'WINGETAPPS' ($wingetIds.ToArray() -join ',') }
 }
 
 function script:Invoke-GuiHomeAction {
@@ -2656,6 +2778,7 @@ function script:Show-GuiChecklist {
     } elseif ($Fresh) { Start-GuiChecklist }
     $script:GuiHome = $false
     Stop-GuiMonitor
+    $script:GuiAppsOn = $false
     $script:GuiChecklistOn = $true
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]
     $script:GuiMenuKey = ''
@@ -2832,9 +2955,299 @@ function script:Set-GuiCompact {
     try { $script:GuiWindow.FindName('MenuLayoutBtn').Content = $text } catch { }
     Build-GuiSidebar
     if ($script:GuiChecklistOn) { Show-GuiChecklist -Redraw }
+    elseif ($script:GuiAppsOn) { Show-GuiApps -Redraw }
     elseif ($script:GuiHome) { Show-GuiHome }
     elseif ($script:GuiApplyBtn -and $script:GuiApplyBtn.IsVisible) { }
     else { Show-GuiPage $script:GuiMenuKey }
+}
+
+function script:Get-GuiAppDefaults {
+    # The built-in list of common apps (winget ids). Your own list in winget-apps.json replaces it when it can be loaded.
+    $d = [ordered]@{}
+    $d['Browsers'] = @(@('Google.Chrome', 'Google Chrome'), @('Mozilla.Firefox', 'Mozilla Firefox'), @('Brave.Brave', 'Brave'), @('Opera.Opera', 'Opera'))
+    $d['Everyday'] = @(@('7zip.7zip', '7-Zip'), @('RARLab.WinRAR', 'WinRAR'), @('VideoLAN.VLC', 'VLC media player'), @('Notepad++.Notepad++', 'Notepad++'), @('Adobe.Acrobat.Reader.64-bit', 'Adobe Acrobat Reader'), @('voidtools.Everything', 'Everything (file search)'), @('Zoom.Zoom', 'Zoom'), @('Telegram.TelegramDesktop', 'Telegram'), @('Spotify.Spotify', 'Spotify'))
+    $d['Remote and support'] = @(@('AnyDeskSoftwareGmbH.AnyDesk', 'AnyDesk'), @('TeamViewer.TeamViewer', 'TeamViewer'), @('RustDesk.RustDesk', 'RustDesk'), @('Microsoft.PowerToys', 'PowerToys'))
+    $d['Runtimes'] = @(@('Microsoft.VCRedist.2015+.x64', 'Visual C++ 2015-2022 (x64)'), @('Microsoft.VCRedist.2015+.x86', 'Visual C++ 2015-2022 (x86)'), @('Microsoft.DotNet.DesktopRuntime.8', '.NET Desktop Runtime 8'), @('Oracle.JavaRuntimeEnvironment', 'Java Runtime'))
+    $d['Hardware tools'] = @(@('CPUID.CPU-Z', 'CPU-Z'), @('REALiX.HWiNFO', 'HWiNFO'), @('CrystalDewWorld.CrystalDiskInfo', 'CrystalDiskInfo'), @('CrystalDewWorld.CrystalDiskMark', 'CrystalDiskMark'), @('TechPowerUp.GPU-Z', 'GPU-Z'))
+    $d['Developer and media'] = @(@('Microsoft.VisualStudioCode', 'Visual Studio Code'), @('Git.Git', 'Git'), @('Python.Python.3.12', 'Python 3.12'), @('OBSProject.OBSStudio', 'OBS Studio'))
+    return $d
+}
+
+function script:Import-GuiAppList {
+    # winget-apps.json:  { "Category": [ { "Id": "Vendor.App", "Name": "Shown name" }, ... ], ... }
+    param([string]$Json)
+    $obj = $Json.TrimStart([char]0xFEFF) | ConvertFrom-Json
+    $list = [ordered]@{}
+    foreach ($prop in $obj.PSObject.Properties) {
+        $items = New-Object System.Collections.ArrayList
+        foreach ($it in @($prop.Value)) {
+            $id = [string]$it.Id
+            if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') { continue }
+            $nm = [string]$it.Name
+            if (-not $nm) { $nm = $id }
+            [void]$items.Add(@($id, $nm))
+        }
+        if ($items.Count -gt 0) { $list[[string]$prop.Name] = $items.ToArray() }
+    }
+    if ($list.Count -gt 0) { $script:GuiAppList = $list }
+}
+
+function script:Start-GuiAppListFetch {
+    # Your own list, in the background (the page shows the built-in list until it arrives).
+    if ($script:GuiAppTask -or $script:GuiAppListTried) { return }
+    $script:GuiAppListTried = $true
+    try {
+        $url = [string](Get-Prop $script:Config 'AppList' '')
+        if (-not $url) { return }
+        $url = Add-CacheBuster (Expand-Vars $url)
+        $client = New-Object Net.WebClient
+        $client.Encoding = [Text.Encoding]::UTF8
+        $script:GuiAppTask = $client.DownloadStringTaskAsync([uri]$url)
+    } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
+}
+
+function script:Import-GuiAppResults {
+    param([string]$Path)
+    $script:GuiAppSearching = $false
+    $script:GuiAppResults = @()
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { $script:GuiAppStatus = 'No answer from winget.'; return }
+    $list = New-Object System.Collections.ArrayList
+    $status = ''
+    foreach ($line in [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)) {
+        $cut = $line.IndexOf("`t")
+        if ($cut -lt 1) { continue }
+        $id = $line.Substring(0, $cut)
+        $rest = $line.Substring($cut + 1)
+        if ($id -eq 'ERROR') { $status = $rest; continue }
+        $bits = $rest -split '\|', 3
+        $ver = ''; $src = ''
+        if ($bits.Count -gt 1) { $ver = $bits[1] }
+        if ($bits.Count -gt 2) { $src = $bits[2] }
+        [void]$list.Add(@($id, $bits[0], $ver, $src))
+    }
+    $script:GuiAppResults = $list.ToArray()
+    if ($list.Count -gt 0) { $script:GuiAppStatus = ('{0} result(s). Tick the ones you want to pin.' -f $list.Count) } else { $script:GuiAppStatus = $status }
+}
+
+function script:Start-GuiAppSearch {
+    $q = ([string]$script:GuiAppQuery).Trim()
+    if (-not $q) { $script:GuiAppStatus = 'Type the name of an app first.'; Show-GuiApps -Redraw; return }
+    if ($script:GuiAppSearching) { return }
+    $file = Join-Path $script:WorkDir 'appsearch.txt'
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    $script:GuiAppSearching = $true
+    $script:GuiAppResults = @()
+    $script:GuiAppStatus = ('Searching for "{0}" ...' -f $q)
+    Start-GuiAction 'WINGETSEARCH' ($file + '|' + $q) -Silent -JsonPath $file
+    Show-GuiApps -Redraw
+}
+
+function script:Update-GuiAppsBar {
+    # The "pinned" bar, updated in place when a tick changes.
+    $n = $script:GuiAppPins.Count
+    if (-not $script:GuiAppsBarText) { return }
+    if ($n -eq 0) { $script:GuiAppsBarText.Text = 'PINNED  none yet - tick the apps you want, then install them all together.' }
+    else {
+        $names = New-Object System.Collections.ArrayList
+        foreach ($k in @($script:GuiAppPins.Keys)) { [void]$names.Add([string]$script:GuiAppPins[$k]) }
+        $text = ($names.ToArray() -join ',  ')
+        if ($text.Length -gt 150) { $text = $text.Substring(0, 147) + '...' }
+        $script:GuiAppsBarText.Text = ('PINNED  {0}:  {1}' -f $n, $text)
+    }
+    $script:GuiAppsInstallBtn.Content = ('Install pinned ({0})' -f $n)
+    $script:GuiAppsInstallBtn.IsEnabled = ($n -gt 0)
+    $script:GuiAppsClearBtn.IsEnabled = ($n -gt 0)
+}
+
+function script:Invoke-GuiAppsInstall {
+    if ($script:GuiAppPins.Count -eq 0) { Add-GuiLogLine 'Warn' 'Nothing is pinned yet.'; return }
+    $ids = New-Object System.Collections.ArrayList
+    foreach ($k in @($script:GuiAppPins.Keys)) { [void]$ids.Add([string]$k) }
+    Start-GuiAction 'WINGETAPPS' ($ids.ToArray() -join ',')
+}
+
+function script:New-GuiAppRow {
+    # One app: a tick (pin), its name, and its id.
+    param([string]$Id, [string]$Name, [string]$Detail)
+    $card = New-Object Windows.Controls.Border
+    $card.CornerRadius = New-Object Windows.CornerRadius 10
+    $card.Padding = New-Object Windows.Thickness 14, 7, 14, 7
+    $card.Margin = New-Object Windows.Thickness 0, 0, 0, 5
+    if ($script:GuiCompact) { $card.Padding = New-Object Windows.Thickness 12, 3, 12, 3; $card.Margin = New-Object Windows.Thickness 0, 0, 0, 3 }
+    $card.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $box = New-Object Windows.Controls.CheckBox
+    $box.Style = $script:GuiWindow.FindResource('TickBox')
+    $box.IsChecked = $script:GuiAppPins.Contains($Id)
+    $box.Tag = ($Id + '|' + $Name)
+    $stack = New-Object Windows.Controls.StackPanel
+    $title = New-Object Windows.Controls.TextBlock
+    $title.Text = $Name
+    $title.FontWeight = [Windows.FontWeights]::SemiBold
+    $title.TextTrimming = 'CharacterEllipsis'
+    $title.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$stack.Children.Add($title)
+    $sub = New-Object Windows.Controls.TextBlock
+    $sub.Text = $Detail
+    $sub.FontSize = 11.5
+    $sub.TextTrimming = 'CharacterEllipsis'
+    $sub.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($sub)
+    $box.Content = $stack
+    $box.Add_Checked({
+        param($s, $e)
+        $cut = ([string]$s.Tag).IndexOf('|')
+        if ($cut -gt 0) { $script:GuiAppPins[([string]$s.Tag).Substring(0, $cut)] = ([string]$s.Tag).Substring($cut + 1) }
+        Update-GuiAppsBar
+    })
+    $box.Add_Unchecked({
+        param($s, $e)
+        $cut = ([string]$s.Tag).IndexOf('|')
+        if ($cut -gt 0) { $script:GuiAppPins.Remove(([string]$s.Tag).Substring(0, $cut)) }
+        Update-GuiAppsBar
+    })
+    $box.Add_GotKeyboardFocus({ param($s, $e) try { $s.Parent.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'CardHover') } catch { } })
+    $box.Add_LostKeyboardFocus({ param($s, $e) try { $s.Parent.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card') } catch { } })
+    $card.Child = $box
+    return $card
+}
+
+function script:Show-GuiApps {
+    # The Apps tab: search winget, pin apps (or take them from the common list), install the pinned ones together.
+    param([switch]$Redraw)
+    $w = $script:GuiWindow
+    $page = $w.FindName('Page')
+    $hadFocus = $false
+    if ($Redraw -and $script:GuiAppsBox) { try { $hadFocus = $script:GuiAppsBox.IsKeyboardFocusWithin } catch { } }
+    $script:GuiHome = $false
+    Stop-GuiMonitor
+    $script:GuiChecklistOn = $false
+    $script:GuiAppsOn = $true
+    $script:GuiPageKeys = New-Object Collections.Generic.List[string]
+    $script:GuiMenuKey = ''
+    if (-not $Redraw) { $script:GuiStack.Clear() }
+    Start-GuiAppListFetch
+    $page.Children.Clear()
+    $w.FindName('PageTitle').Text = 'Apps (winget)'
+    $w.FindName('BackBtn').Visibility = 'Collapsed'
+    foreach ($navKey in @($script:GuiNav.Keys)) {
+        $role = 'Card'
+        if ($navKey -eq '__APPS') { $role = 'CardHover' }
+        $script:GuiNav[$navKey].SetResourceReference([Windows.Controls.Control]::BackgroundProperty, $role)
+    }
+
+    $h = Get-GuiHealth 'H.Winget'
+    if ($h -and $h.Pct -ne 1) {
+        $row = New-Object Windows.Controls.DockPanel
+        $row.Margin = New-Object Windows.Thickness 0, 0, 0, 8
+        if ($script:Catalog.Contains('WINGET')) {
+            $fix = New-Object Windows.Controls.Button
+            $fix.Style = $w.FindResource('NavBtn')
+            $fix.Content = 'Install or repair winget'
+            $fix.Padding = New-Object Windows.Thickness 12, 4, 12, 4
+            $fix.FontSize = 12
+            $fix.Margin = New-Object Windows.Thickness 14, 0, 0, 0
+            $fix.Add_Click({ Open-GuiFromHome 'WINGET' })
+            [Windows.Controls.DockPanel]::SetDock($fix, 'Right')
+            [void]$row.Children.Add($fix)
+        }
+        $warn = New-Object Windows.Controls.TextBlock
+        $warn.Text = '!  winget is not ready on this PC - installs will fail until it is.'
+        $warn.VerticalAlignment = 'Center'
+        $warn.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn')
+        [void]$row.Children.Add($warn)
+        [void]$page.Children.Add($row)
+    }
+
+    # pinned bar
+    $bar = New-Object Windows.Controls.Border
+    $bar.CornerRadius = New-Object Windows.CornerRadius 10
+    $bar.Padding = New-Object Windows.Thickness 12, 8, 12, 8
+    $bar.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $bar.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $dock = New-Object Windows.Controls.DockPanel
+    $clear = New-Object Windows.Controls.Button
+    $clear.Style = $w.FindResource('NavBtn')
+    $clear.Content = 'Clear'
+    $clear.Padding = New-Object Windows.Thickness 12, 5, 12, 5
+    $clear.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    [Windows.Controls.DockPanel]::SetDock($clear, 'Right')
+    $install = New-Object Windows.Controls.Button
+    $install.Style = $w.FindResource('PrimaryBtn')
+    $install.FontSize = 13
+    $install.Padding = New-Object Windows.Thickness 16, 6, 16, 6
+    $install.Margin = New-Object Windows.Thickness 10, 0, 0, 0
+    [Windows.Controls.DockPanel]::SetDock($install, 'Right')
+    $barText = New-Object Windows.Controls.TextBlock
+    $barText.TextWrapping = 'Wrap'
+    $barText.VerticalAlignment = 'Center'
+    $barText.FontSize = 12.5
+    $barText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$dock.Children.Add($clear)
+    [void]$dock.Children.Add($install)
+    [void]$dock.Children.Add($barText)
+    $bar.Child = $dock
+    [void]$page.Children.Add($bar)
+    $script:GuiAppsBarText = $barText
+    $script:GuiAppsInstallBtn = $install
+    $script:GuiAppsClearBtn = $clear
+    $install.Add_Click({ Invoke-GuiAppsInstall })
+    $clear.Add_Click({ $script:GuiAppPins.Clear(); Show-GuiApps -Redraw })
+    $script:GuiApplyBtn = $install                       # Ctrl+Enter installs, Ctrl+N clears (the tick-list keys)
+    $script:GuiBtnAll = $null; $script:GuiBtnDefaults = $null; $script:GuiBtnNone = $clear
+    Update-GuiAppsBar
+
+    # search
+    $searchRow = New-Object Windows.Controls.DockPanel
+    $searchRow.Margin = New-Object Windows.Thickness 0, 0, 0, 6
+    $go = New-Object Windows.Controls.Button
+    $go.Style = $w.FindResource('NavBtn')
+    $go.Content = 'Search'
+    $go.Padding = New-Object Windows.Thickness 16, 7, 16, 7
+    $go.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    [Windows.Controls.DockPanel]::SetDock($go, 'Right')
+    [void]$searchRow.Children.Add($go)
+    $box = New-Object Windows.Controls.TextBox
+    $box.Text = [string]$script:GuiAppQuery
+    $box.FontSize = 13.5
+    $box.Padding = New-Object Windows.Thickness 10, 6, 10, 6
+    $box.BorderThickness = New-Object Windows.Thickness 1
+    $box.ToolTip = 'Search winget for any app, then press Enter'
+    $box.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Card')
+    $box.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Text')
+    $box.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty, 'CardHover')
+    $box.SetResourceReference([Windows.Controls.TextBox]::CaretBrushProperty, 'Accent')
+    [void]$searchRow.Children.Add($box)
+    [void]$page.Children.Add($searchRow)
+    $script:GuiAppsBox = $box
+    $box.Add_TextChanged({ param($s, $e) $script:GuiAppQuery = [string]$s.Text })
+    $box.Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Return') { $e.Handled = $true; Start-GuiAppSearch } })
+    $go.Add_Click({ Start-GuiAppSearch })
+
+    if ($script:GuiAppStatus) {
+        $st = New-Object Windows.Controls.TextBlock
+        $st.Text = [string]$script:GuiAppStatus
+        $st.FontSize = 12
+        $st.Margin = New-Object Windows.Thickness 2, 0, 0, 6
+        $st.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        [void]$page.Children.Add($st)
+    }
+    if (@($script:GuiAppResults).Count -gt 0) {
+        Add-GuiHomeHeading $page 'SEARCH RESULTS'
+        foreach ($r in @($script:GuiAppResults)) {
+            $detail = [string]$r[0]
+            if ($r[2]) { $detail += ('   v' + $r[2]) }
+            if ($r[3]) { $detail += ('   ' + $r[3]) }
+            [void]$page.Children.Add((New-GuiAppRow ([string]$r[0]) ([string]$r[1]) $detail))
+        }
+    }
+
+    $catalog = $script:GuiAppList
+    if (-not $catalog) { $catalog = Get-GuiAppDefaults }
+    foreach ($cat in @($catalog.Keys)) {
+        Add-GuiHomeHeading $page ([string]$cat).ToUpper()
+        foreach ($it in @($catalog[$cat])) { [void]$page.Children.Add((New-GuiAppRow ([string]$it[0]) ([string]$it[1]) ([string]$it[0]))) }
+    }
+    if ($hadFocus) { try { [void]$box.Focus(); $box.CaretIndex = $box.Text.Length } catch { } }
 }
 
 function script:Build-GuiSidebar {
@@ -2886,6 +3299,17 @@ function script:Build-GuiSidebar {
     })
     $script:GuiNav['__HOME'] = $homeBtn
     [void]$side.Children.Add($homeBtn)
+    $appsBtn = New-Object Windows.Controls.Button
+    $appsBtn.Style = $script:GuiWindow.FindResource('NavBtn')
+    $appsBtn.Content = 'Apps (winget)'
+    $appsBtn.Tag = '__APPS'
+    $appsBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
+    $appsBtn.HorizontalContentAlignment = 'Left'
+    $appsBtn.ToolTip = 'Search winget, pin apps, install them together (key W)'
+    if ($script:GuiCompact) { $appsBtn.Padding = New-Object Windows.Thickness 12, 6, 12, 6; $appsBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 5 }
+    $appsBtn.Add_Click({ Show-GuiApps })
+    $script:GuiNav['__APPS'] = $appsBtn
+    [void]$side.Children.Add($appsBtn)
     foreach ($key in $groupKeys) {                                   # the one-click buttons
         $b = & $newButton $key 'PrimaryBtn'
         $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad')
@@ -3237,6 +3661,7 @@ function script:Show-GuiOptions {
     $page.Children.Clear()
     $script:GuiHome = $false
     $script:GuiChecklistOn = $false
+    $script:GuiAppsOn = $false
     Stop-GuiMonitor
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]     # number keys do nothing here
     $script:GuiMenuKey = ''
@@ -3762,9 +4187,21 @@ function script:Show-GuiMenu {
     $script:GuiRingOn      = $false
     $script:GuiRetry       = [ordered]@{}                    # tool key -> what to run again (failed items)
     $script:GuiChecklistOn = $false
+    $script:GuiAppsOn = $false
     $script:GuiCheckDirty  = $false
     $script:GuiAlertPending = $false
     $script:GuiTilePopup   = $null
+    $script:GuiAppsOn      = $false
+    $script:GuiAppsDirty   = $false
+    $script:GuiAppPins     = [ordered]@{}                    # winget id -> name (the pinned apps)
+    $script:GuiAppResults  = @()
+    $script:GuiAppSearching = $false
+    $script:GuiAppStatus   = ''
+    $script:GuiAppQuery    = ''
+    $script:GuiAppList     = $null
+    $script:GuiAppTask     = $null
+    $script:GuiAppListTried = $false
+    $script:GuiAppsBox     = $null
     $script:GuiCompact     = [bool](Get-Prop $script:Config 'Compact' $false)
     $script:GuiAlerts      = ([string](Get-Prop $script:Config 'Alerts' 'On') -ne 'Off')
     $script:GuiFocusMenu   = $false
