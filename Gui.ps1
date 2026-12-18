@@ -1131,7 +1131,7 @@ function script:Start-GuiAction {
     $label = $Key
     if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
     elseif ($Key -eq 'WINGETAPPS') { $label = 'winget apps' }
-    elseif ($Key -eq 'LAPTEST') { $label = 'laptop test' }
+    elseif ($Key -eq 'LAPTEST') { $label = 'system check' }
     elseif ($script:Catalog.Contains($Key)) { $label = [string]$script:Catalog[$Key].Name }
     if (-not $Silent) {                                                   # the same thing twice at once would only clash
         for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) {
@@ -1452,7 +1452,7 @@ function script:Update-GuiActivity {
     if ($script:GuiCheckDirty) {
         $script:GuiCheckDirty = $false
         if ($script:GuiChecklistOn) { try { Show-GuiChecklist -Redraw } catch { Write-Log ('Checklist refresh: ' + $_.Exception.Message) 'WARN' } }
-        elseif ($script:GuiLapOn) { try { Show-GuiLaptop -Redraw } catch { Write-Log ('Laptop test refresh: ' + $_.Exception.Message) 'WARN' } }
+        elseif ($script:GuiLapOn) { try { Show-GuiLaptop -Redraw } catch { Write-Log ('System check refresh: ' + $_.Exception.Message) 'WARN' } }
     }
     if ($homeDirty -and $script:GuiHome) { try { Show-GuiHome } catch { Write-Log ('Home refresh: ' + $_.Exception.Message) 'WARN' } }
     if ($liveSeen -or $clearLive) {
@@ -2665,7 +2665,7 @@ function script:Show-GuiHome {
         $qApps = & $newQuick 'Apps (winget)' 'Search winget, pin apps and install them together (key W)'
         $qApps.Add_Click({ Show-GuiApps })
         [void]$quick.Children.Add($qApps)
-        $qLap = & $newQuick 'Laptop test' 'Pre-delivery test for customers: drives, screen, keyboard, camera, Wi-Fi, Bluetooth, sound, battery (key L)'
+        $qLap = & $newQuick 'System Check' 'Check a PC or laptop step by step: drives, screen, keyboard, camera, Wi-Fi, Bluetooth, sound, battery (key L)'
         $qLap.Add_Click({ Show-GuiLaptop })
         [void]$quick.Children.Add($qLap)
         $qCheck = & $newQuick 'Post-setup checklist' 'Updates, drivers, licence, antivirus, BitLocker, power plan ... (key K)'
@@ -2836,7 +2836,7 @@ function script:Show-GuiKeyHelp {
     Add-GuiLogLine 'Info' 'KEYBOARD  Ctrl+1..9 open the entries on the left (Ctrl+1 = Home).  F6 jumps between the left list and the page.  Esc or Backspace = back.  H = Home.  F5 = refresh checks.  M = menu.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Tick lists: Space or Enter ticks,  Ctrl+A all,  Ctrl+N none,  Ctrl+D defaults,  Ctrl+Enter starts.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Apps tab: / or Ctrl+F opens the search, Space or Enter pins an app, Ctrl+Enter installs the pinned apps, Esc closes the search.'
-    Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  L = laptop test,  W = apps (winget),  C = compact / comfortable layout.'
+    Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  L = system check,  W = apps (winget),  C = compact / comfortable layout.'
 }
 
 function script:Invoke-GuiKeyDown {
@@ -3656,7 +3656,7 @@ function script:Get-GuiLaptopItems {
         $state = [int]$Auto
         $v = [string]$script:GuiLapVerdict[$Key]
         if ($Manual) {
-            if ($v -eq 'pass') { $state = 1 } elseif ($v -eq 'fail') { $state = 0 } elseif ($state -ne 0 -and $state -ne -1) { $state = 3 }
+            if ($v -eq 'skip') { $state = 4 } elseif ($v -eq 'pass') { $state = 1 } elseif ($v -eq 'fail') { $state = 0 } elseif ($state -ne 0 -and $state -ne -1) { $state = 3 }
         }
         $txt = [string]$Text
         if ($script:GuiLapNote.Contains($Key) -and $script:GuiLapNote[$Key]) { $txt += ("`n" + [string]$script:GuiLapNote[$Key]) }
@@ -3737,13 +3737,13 @@ function script:Get-GuiLaptopItems {
 function script:Get-GuiLaptopReport {
     $items = @(Get-GuiLaptopItems)
     $o = New-Object System.Collections.ArrayList
-    [void]$o.Add('LAPTOP PRE-DELIVERY TEST')
+    [void]$o.Add('SYSTEM CHECK REPORT')
     [void]$o.Add(('Date: ' + (Get-Date).ToString('yyyy-MM-dd HH:mm')))
     [void]$o.Add('')
-    $pass = 0; $fail = 0; $todo = 0
+    $pass = 0; $fail = 0; $todo = 0; $skip = 0
     foreach ($it in $items) {
         $tag = 'INFO'
-        if ($it.State -eq 1) { $tag = 'PASS'; $pass++ } elseif ($it.State -eq 0) { $tag = 'FAIL'; $fail++ } elseif ($it.State -eq 3 -or $it.State -eq -1) { $tag = 'NOT CHECKED'; $todo++ }
+        if ($it.State -eq 1) { $tag = 'PASS'; $pass++ } elseif ($it.State -eq 0) { $tag = 'FAIL'; $fail++ } elseif ($it.State -eq 4) { $tag = 'SKIPPED'; $skip++ } elseif ($it.State -eq 3 -or $it.State -eq -1) { $tag = 'NOT CHECKED'; $todo++ }
         $first = $true
         foreach ($ln in @(([string]$it.Text) -split "`n")) {
             if ($first) { [void]$o.Add(('{0,-12} {1,-22} {2}' -f $tag, $it.Name, $ln)); $first = $false }
@@ -3751,8 +3751,9 @@ function script:Get-GuiLaptopReport {
         }
     }
     [void]$o.Add('')
-    if ($fail -gt 0) { [void]$o.Add(('RESULT: {0} problem(s) found, {1} passed, {2} not checked.' -f $fail, $pass, $todo)) }
-    elseif ($todo -gt 0) { [void]$o.Add(('RESULT: no problems so far, {0} passed, {1} not checked yet.' -f $pass, $todo)) }
+    if ($fail -gt 0) { [void]$o.Add(('RESULT: {0} problem(s) found, {1} passed, {2} skipped, {3} not checked.' -f $fail, $pass, $skip, $todo)) }
+    elseif ($todo -gt 0) { [void]$o.Add(('RESULT: no problems so far, {0} passed, {1} skipped, {2} not checked yet.' -f $pass, $skip, $todo)) }
+    elseif ($skip -gt 0) { [void]$o.Add(('RESULT: no problems found, {0} passed, {1} skipped.' -f $pass, $skip)) }
     else { [void]$o.Add(('RESULT: all {0} checks passed.' -f $pass)) }
     return ($o.ToArray() -join "`r`n")
 }
@@ -3762,7 +3763,7 @@ function script:Save-GuiLaptopReport {
         $dlg = New-Object Microsoft.Win32.SaveFileDialog
         $dlg.Title = 'Save the test report'
         $dlg.Filter = 'Text file (*.txt)|*.txt'
-        $dlg.FileName = ('Laptop-test-{0}-{1}.txt' -f $env:COMPUTERNAME, (Get-Date).ToString('yyyyMMdd-HHmm'))
+        $dlg.FileName = ('System-check-{0}-{1}.txt' -f $env:COMPUTERNAME, (Get-Date).ToString('yyyyMMdd-HHmm'))
         $dlg.InitialDirectory = [Environment]::GetFolderPath('Desktop')
         if ($dlg.ShowDialog($script:GuiWindow) -eq $true) {
             [IO.File]::WriteAllText($dlg.FileName, (Get-GuiLaptopReport), (New-Object Text.UTF8Encoding($true)))
@@ -3805,7 +3806,7 @@ function script:Get-GuiLapSteps {
 }
 
 function script:Get-GuiLapStepState {
-    # 1 fine, 0 problem, 3 not done yet, -1 still reading, 2 neutral
+    # 1 fine, 0 problem, 3 not done yet, 4 skipped, -1 still reading, 2 neutral
     param($Step, $Items)
     if ($Step.Id -eq 'auto') {
         if (-not $script:GuiSysMap.Contains('L.Done')) { return -1 }
@@ -3816,6 +3817,7 @@ function script:Get-GuiLapStepState {
     $v = [string]$script:GuiLapVerdict[$Step.Key]
     if ($v -eq 'pass') { return 1 }
     if ($v -eq 'fail') { return 0 }
+    if ($v -eq 'skip') { return 4 }
     return 3
 }
 
@@ -3844,7 +3846,7 @@ function script:Show-GuiLaptop {
     $script:GuiMenuKey = ''
     $script:GuiApplyBtn = $null; $script:GuiBtnAll = $null; $script:GuiBtnDefaults = $null; $script:GuiBtnNone = $null
     $page.Children.Clear()
-    $w.FindName('PageTitle').Text = 'Laptop test'
+    $w.FindName('PageTitle').Text = 'System Check'
     $w.FindName('BackBtn').Visibility = 'Collapsed'
     foreach ($navKey in @($script:GuiNav.Keys)) {
         $role = 'Card'
@@ -3881,58 +3883,162 @@ function script:Show-GuiLaptopWizard {
         $b.Style = $script:GuiWindow.FindResource($Style)
         $b.Content = $Text
         $b.FontSize = $Size
-        $b.Padding = New-Object Windows.Thickness 20, 10, 20, 10
+        $b.Padding = New-Object Windows.Thickness 18, 10, 18, 10
         $b.Margin = New-Object Windows.Thickness 0, 0, 10, 10
         $b
     }
 
-    # ---- progress: numbered circles, one per step ----
-    $dots = New-Object Windows.Controls.WrapPanel
-    $dots.Margin = New-Object Windows.Thickness 0, 0, 0, 10
-    for ($i = 0; $i -lt $steps.Count; $i++) {
-        $st = Get-GuiLapStepState $steps[$i] $items
-        $d = New-Object Windows.Controls.Button
-        $d.Style = $w.FindResource('NavBtn')
-        if ($i -eq $lastIdx) { $d.Content = 'Result' } else { $d.Content = [string]($i + 1) }
-        $d.Padding = New-Object Windows.Thickness 0, 0, 0, 0
-        $d.MinWidth = 36; $d.Height = 36
-        if ($i -eq $lastIdx) { $d.Padding = New-Object Windows.Thickness 12, 0, 12, 0 }
-        $d.FontWeight = [Windows.FontWeights]::Bold
-        $d.Margin = New-Object Windows.Thickness 0, 0, 6, 6
-        $d.ToolTip = [string]$steps[$i].Short
-        $d.Tag = $i
-        if ($i -eq $idx) { $d.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad'); $d.Foreground = [Windows.Media.Brushes]::White }
-        elseif ($st -eq 1 -and $i -ne $lastIdx) { $d.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Good'); $d.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg') }
-        elseif ($st -eq 0) { $d.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Warn'); $d.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg') }
-        $d.Add_Click({ param($sender, $e) Set-GuiLapStep ([int]$sender.Tag) })
-        [void]$dots.Children.Add($d)
+    # ---- counts for the progress line ----
+    $stateOf = @{}
+    $done = 0; $nFail = 0; $nSkip = 0
+    for ($i = 0; $i -lt $lastIdx; $i++) {
+        $s = Get-GuiLapStepState $steps[$i] $items
+        $stateOf[$i] = $s
+        if ($s -eq 1 -or $s -eq 0 -or $s -eq 4) { $done++ }
+        if ($s -eq 0) { $nFail++ }
+        if ($s -eq 4) { $nSkip++ }
     }
-    [void]$page.Children.Add($dots)
 
+    # ---- top: one clear progress bar ----
+    $top = New-Object Windows.Controls.Border
+    $top.CornerRadius = New-Object Windows.CornerRadius 14
+    $top.Padding = New-Object Windows.Thickness 18, 12, 18, 12
+    $top.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $top.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $topS = New-Object Windows.Controls.StackPanel
+    $line = ('{0} of {1} steps done' -f $done, $lastIdx)
+    if ($nFail -gt 0) { $line += ('   -   {0} problem(s)' -f $nFail) }
+    if ($nSkip -gt 0) { $line += ('   -   {0} skipped' -f $nSkip) }
+    $topT = & $newText $line 13 'Text' $true
+    $topT.Margin = New-Object Windows.Thickness 0, 0, 0, 7
+    [void]$topS.Children.Add($topT)
+    $bar = New-Object Windows.Controls.ProgressBar
+    $bar.Minimum = 0
+    $bar.Maximum = [double]$lastIdx
+    $bar.Value = [double]$done
+    $bar.Height = 6
+    $bar.BorderThickness = New-Object Windows.Thickness 0
+    $bar.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Accent')
+    $bar.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'CardHover')
+    [void]$topS.Children.Add($bar)
+    $top.Child = $topS
+    [void]$page.Children.Add($top)
+
+    # ---- two columns: the steps on the left, the current step on the right ----
+    $grid = New-Object Windows.Controls.Grid
+    $c1 = New-Object Windows.Controls.ColumnDefinition
+    $c1.Width = New-Object Windows.GridLength 224
+    $c2 = New-Object Windows.Controls.ColumnDefinition
+    $c2.Width = New-Object Windows.GridLength 1, ([Windows.GridUnitType]::Star)
+    [void]$grid.ColumnDefinitions.Add($c1)
+    [void]$grid.ColumnDefinitions.Add($c2)
+
+    $side = New-Object Windows.Controls.Border
+    $side.CornerRadius = New-Object Windows.CornerRadius 14
+    $side.Padding = New-Object Windows.Thickness 8
+    $side.VerticalAlignment = 'Top'
+    $side.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $sideS = New-Object Windows.Controls.StackPanel
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+        $st = 2
+        if ($i -lt $lastIdx) { $st = [int]$stateOf[$i] }
+        $isCur = ($i -eq $idx)
+        $word = ''
+        $brole = 'CardHover'; $frole = 'Text'
+        if ($st -eq 1) { $word = 'Works'; $brole = 'Good'; $frole = 'Bg' }
+        elseif ($st -eq 0) { $word = 'Problem'; $brole = 'Warn'; $frole = 'Bg' }
+        elseif ($st -eq 4) { $word = 'Skipped' }
+        elseif ($st -eq 3) { $word = 'To do' }
+        elseif ($st -eq -1) { $word = 'Reading' }
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $w.FindResource('NavBtn')
+        $b.HorizontalContentAlignment = 'Stretch'
+        $b.Padding = New-Object Windows.Thickness 8, 7, 10, 7
+        $b.Margin = New-Object Windows.Thickness 0, 0, 0, 3
+        $b.Tag = $i
+        $b.ToolTip = [string]$steps[$i].Title
+        $dock = New-Object Windows.Controls.DockPanel
+        $badge = New-Object Windows.Controls.Border
+        $badge.Width = 26; $badge.Height = 26
+        $badge.CornerRadius = New-Object Windows.CornerRadius 13
+        $badge.Margin = New-Object Windows.Thickness 0, 0, 10, 0
+        $badge.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, $brole)
+        $bt = New-Object Windows.Controls.TextBlock
+        $bt.Text = [string]($i + 1)
+        $bt.FontWeight = [Windows.FontWeights]::Bold
+        $bt.FontSize = 12
+        $bt.HorizontalAlignment = 'Center'
+        $bt.VerticalAlignment = 'Center'
+        $bt.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $frole)
+        $badge.Child = $bt
+        [Windows.Controls.DockPanel]::SetDock($badge, 'Left')
+        [void]$dock.Children.Add($badge)
+        $sw = & $newText $word 11 'Dim' $false
+        $sw.VerticalAlignment = 'Center'
+        [Windows.Controls.DockPanel]::SetDock($sw, 'Right')
+        [void]$dock.Children.Add($sw)
+        $sn = & $newText ([string]$steps[$i].Short) 13.5 'Text' $isCur
+        $sn.VerticalAlignment = 'Center'
+        $sn.TextTrimming = 'CharacterEllipsis'
+        [void]$dock.Children.Add($sn)
+        if ($isCur) {
+            $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad')
+            $bt.Foreground = [Windows.Media.Brushes]::White
+            $sn.Foreground = [Windows.Media.Brushes]::White
+            $sw.Foreground = [Windows.Media.Brushes]::White
+            $badge.Background = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromArgb(70, 255, 255, 255))
+        }
+        $b.Content = $dock
+        $b.Add_Click({ param($sender, $e) Set-GuiLapStep ([int]$sender.Tag) })
+        [void]$sideS.Children.Add($b)
+    }
+    $side.Child = $sideS
+    [Windows.Controls.Grid]::SetColumn($side, 0)
+    [void]$grid.Children.Add($side)
+
+    # ---- the current step ----
     $card = New-Object Windows.Controls.Border
     $card.CornerRadius = New-Object Windows.CornerRadius 14
-    $card.Padding = New-Object Windows.Thickness 24, 20, 24, 16
-    $card.MaxWidth = 780
+    $card.Padding = New-Object Windows.Thickness 26, 22, 26, 18
+    $card.Margin = New-Object Windows.Thickness 12, 0, 0, 0
+    $card.MaxWidth = 760
     $card.HorizontalAlignment = 'Left'
     $card.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
     $stack = New-Object Windows.Controls.StackPanel
     $card.Child = $stack
+    [Windows.Controls.Grid]::SetColumn($card, 1)
 
-    if ($step.Id -ne 'result') {
-        [void]$stack.Children.Add((& $newText ('STEP {0} OF {1}' -f ($idx + 1), $lastIdx) 11 'Group' $true))
-    } else {
-        [void]$stack.Children.Add((& $newText 'ALL DONE' 11 'Group' $true))
-    }
-    $title = & $newText ([string]$step.Title) 24 'Text' $true
-    $title.Margin = New-Object Windows.Thickness 0, 2, 0, 8
+    if ($step.Id -eq 'result') { [void]$stack.Children.Add((& $newText 'ALL DONE' 11 'Group' $true)) }
+    else { [void]$stack.Children.Add((& $newText ('STEP {0} OF {1}' -f ($idx + 1), $lastIdx) 11 'Group' $true)) }
+    $title = & $newText ([string]$step.Title) 26 'Text' $true
+    $title.Margin = New-Object Windows.Thickness 0, 2, 0, 10
     [void]$stack.Children.Add($title)
 
+    $addRow = {
+        param($Parent, $Mark, $MarkRole, $Name, $Text, $TextRole)
+        $row = New-Object Windows.Controls.DockPanel
+        $row.Margin = New-Object Windows.Thickness 0, 0, 0, 7
+        $m = & $newText $Mark 13 $MarkRole $true
+        $m.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
+        $m.Width = 58
+        $m.VerticalAlignment = 'Top'
+        [Windows.Controls.DockPanel]::SetDock($m, 'Left')
+        [void]$row.Children.Add($m)
+        $n = & $newText $Name 13 'Text' $true
+        $n.Width = 170
+        $n.VerticalAlignment = 'Top'
+        [Windows.Controls.DockPanel]::SetDock($n, 'Left')
+        [void]$row.Children.Add($n)
+        [void]$row.Children.Add((& $newText $Text 13 $TextRole $false))
+        [void]$Parent.Children.Add($row)
+    }
+
     if ($step.Id -eq 'auto') {
-        $done = $script:GuiSysMap.Contains('L.Done')
-        $txt = & $newText ([string]$step.Text) 14 'Text' $false
-        $txt.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+        $isDone = $script:GuiSysMap.Contains('L.Done')
+        $txt = & $newText ([string]$step.Text) 14.5 'Text' $false
+        $txt.Margin = New-Object Windows.Thickness 0, 0, 0, 12
         [void]$stack.Children.Add($txt)
-        if (-not $done) {
+        if (-not $isDone) {
             $pb = New-Object Windows.Controls.ProgressBar
             $pb.IsIndeterminate = $true
             $pb.Height = 4
@@ -3946,36 +4052,45 @@ function script:Show-GuiLaptopWizard {
             if ($it.Manual) { continue }
             $mark = '[ .. ]'; $mrole = 'Dim'; $trole = 'Text'
             if ($it.State -eq 1) { $mark = '[ OK ]'; $mrole = 'Good' } elseif ($it.State -eq 0) { $mark = '[FAIL]'; $mrole = 'Warn'; $trole = 'Warn' } elseif ($it.State -eq 2) { $mark = '[ i ]' }
-            $row = New-Object Windows.Controls.DockPanel
-            $row.Margin = New-Object Windows.Thickness 0, 0, 0, 7
-            $m = & $newText $mark 13 $mrole $true
-            $m.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
-            $m.Width = 56
-            $m.VerticalAlignment = 'Top'
-            [Windows.Controls.DockPanel]::SetDock($m, 'Left')
-            [void]$row.Children.Add($m)
-            $n = & $newText ([string]$it.Name) 13 'Text' $true
-            $n.Width = 170
-            $n.VerticalAlignment = 'Top'
-            [Windows.Controls.DockPanel]::SetDock($n, 'Left')
-            [void]$row.Children.Add($n)
-            [void]$row.Children.Add((& $newText ([string]$it.Text) 13 $trole $false))
-            [void]$stack.Children.Add($row)
+            & $addRow $stack $mark $mrole ([string]$it.Name) ([string]$it.Text) $trole
         }
     }
     elseif ($step.Id -eq 'result') {
-        $pass = 0; $fail = 0; $todo = 0
-        foreach ($it in $items) { if ($it.State -eq 1) { $pass++ } elseif ($it.State -eq 0) { $fail++ } elseif ($it.State -eq 3 -or $it.State -eq -1) { $todo++ } }
+        $pass = 0; $fail = 0; $todo = 0; $skip = 0
+        foreach ($it in $items) {
+            if ($it.State -eq 1) { $pass++ } elseif ($it.State -eq 0) { $fail++ } elseif ($it.State -eq 4) { $skip++ } elseif ($it.State -eq 3 -or $it.State -eq -1) { $todo++ }
+        }
         $role = 'Text'
         if ($fail -gt 0) { $head = ('{0} problem(s) found' -f $fail); $role = 'Warn' }
         elseif ($todo -gt 0) { $head = ('No problems so far - {0} test(s) not done yet' -f $todo) }
+        elseif ($skip -gt 0) { $head = ('No problems found - {0} test(s) skipped' -f $skip); $role = 'Good' }
         else { $head = 'All checks passed - ready to hand over'; $role = 'Good' }
-        $hd = & $newText $head 18 $role $true
-        $hd.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+        $hd = & $newText $head 19 $role $true
+        $hd.Margin = New-Object Windows.Thickness 0, 0, 0, 12
         [void]$stack.Children.Add($hd)
+
+        # four small count boxes
+        $chips = New-Object Windows.Controls.UniformGrid
+        $chips.Columns = 4
+        $chips.Margin = New-Object Windows.Thickness 0, 0, 0, 8
+        foreach ($cd in @(@('Passed', $pass, 'Good'), @('Problems', $fail, 'Warn'), @('Skipped', $skip, 'Dim'), @('Not done', $todo, 'Accent'))) {
+            $cb = New-Object Windows.Controls.Border
+            $cb.CornerRadius = New-Object Windows.CornerRadius 10
+            $cb.Padding = New-Object Windows.Thickness 10, 8, 10, 8
+            $cb.Margin = New-Object Windows.Thickness 0, 0, 8, 0
+            $cb.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'CardHover')
+            $cs = New-Object Windows.Controls.StackPanel
+            [void]$cs.Children.Add((& $newText ([string]$cd[1]) 24 $cd[2] $true))
+            [void]$cs.Children.Add((& $newText ([string]$cd[0]) 11.5 'Dim' $false))
+            $cb.Child = $cs
+            [void]$chips.Children.Add($cb)
+        }
+        [void]$stack.Children.Add($chips)
+
         $groups = @(
             @{ Label = 'PROBLEMS'; Test = { param($s) $s -eq 0 }; Mark = '[FAIL]'; Role = 'Warn' },
             @{ Label = 'NOT DONE YET'; Test = { param($s) $s -eq 3 -or $s -eq -1 }; Mark = '[ ? ]'; Role = 'Accent' },
+            @{ Label = 'SKIPPED'; Test = { param($s) $s -eq 4 }; Mark = '[skip]'; Role = 'Dim' },
             @{ Label = 'PASSED'; Test = { param($s) $s -eq 1 }; Mark = '[ OK ]'; Role = 'Good' }
         )
         foreach ($g in $groups) {
@@ -3984,23 +4099,7 @@ function script:Show-GuiLaptopWizard {
             $gl = & $newText $g.Label 11 'Dim' $true
             $gl.Margin = New-Object Windows.Thickness 0, 8, 0, 4
             [void]$stack.Children.Add($gl)
-            foreach ($it in $sel) {
-                $row = New-Object Windows.Controls.DockPanel
-                $row.Margin = New-Object Windows.Thickness 0, 0, 0, 5
-                $m = & $newText $g.Mark 13 $g.Role $true
-                $m.FontFamily = New-Object Windows.Media.FontFamily 'Consolas'
-                $m.Width = 56
-                $m.VerticalAlignment = 'Top'
-                [Windows.Controls.DockPanel]::SetDock($m, 'Left')
-                [void]$row.Children.Add($m)
-                $n = & $newText ([string]$it.Name) 13 'Text' $true
-                $n.Width = 170
-                $n.VerticalAlignment = 'Top'
-                [Windows.Controls.DockPanel]::SetDock($n, 'Left')
-                [void]$row.Children.Add($n)
-                [void]$row.Children.Add((& $newText ([string]$it.Text) 13 'Text' $false))
-                [void]$stack.Children.Add($row)
-            }
+            foreach ($it in $sel) { & $addRow $stack $g.Mark $g.Role ([string]$it.Name) ([string]$it.Text) 'Text' }
         }
         $acts = New-Object Windows.Controls.WrapPanel
         $acts.Margin = New-Object Windows.Thickness 0, 14, 0, 0
@@ -4015,15 +4114,27 @@ function script:Show-GuiLaptopWizard {
     }
     else {
         $txt = & $newText ([string]$step.Text) 14.5 'Text' $false
-        $txt.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+        $txt.Margin = New-Object Windows.Thickness 0, 0, 0, 12
         [void]$stack.Children.Add($txt)
         if ($step.Good) {
-            $g1 = & $newText ('Fine if: ' + [string]$step.Good) 12.5 'Good' $false
-            $g1.Margin = New-Object Windows.Thickness 0, 0, 0, 2
-            [void]$stack.Children.Add($g1)
-            $g2 = & $newText ('A problem if: ' + [string]$step.Bad) 12.5 'Warn' $false
-            $g2.Margin = New-Object Windows.Thickness 0, 0, 0, 10
-            [void]$stack.Children.Add($g2)
+            $two = New-Object Windows.Controls.UniformGrid
+            $two.Columns = 2
+            $two.Margin = New-Object Windows.Thickness 0, 0, 0, 12
+            foreach ($bx in @(@('FINE IF', [string]$step.Good, 'Good'), @('PROBLEM IF', [string]$step.Bad, 'Warn'))) {
+                $bb = New-Object Windows.Controls.Border
+                $bb.CornerRadius = New-Object Windows.CornerRadius 10
+                $bb.Padding = New-Object Windows.Thickness 12, 9, 12, 10
+                $bb.Margin = New-Object Windows.Thickness 0, 0, 8, 0
+                $bb.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'CardHover')
+                $bs = New-Object Windows.Controls.StackPanel
+                [void]$bs.Children.Add((& $newText $bx[0] 10.5 $bx[2] $true))
+                $bbt = & $newText $bx[1] 12.5 'Text' $false
+                $bbt.Margin = New-Object Windows.Thickness 0, 3, 0, 0
+                [void]$bs.Children.Add($bbt)
+                $bb.Child = $bs
+                [void]$two.Children.Add($bb)
+            }
+            [void]$stack.Children.Add($two)
         }
         # what Windows found by itself for this part (camera, sound)
         foreach ($it in $items) {
@@ -4045,45 +4156,67 @@ function script:Show-GuiLaptopWizard {
             $acts = New-Object Windows.Controls.WrapPanel
             $acts.Margin = New-Object Windows.Thickness 0, 2, 0, 6
             foreach ($act in @($step.Actions)) {
-                $ab = & $newBtn ([string]$act.Text) 'PrimaryBtn' 14
+                $ab = & $newBtn ([string]$act.Text) 'PrimaryBtn' 14.5
                 $ab.Tag = $act.Do
                 $ab.Add_Click({ param($sender, $e) try { & $sender.Tag } catch { Add-GuiLogLine 'Warn' ('That could not be started: ' + $_.Exception.Message) } })
                 [void]$acts.Children.Add($ab)
             }
             [void]$stack.Children.Add($acts)
         }
+
+        # ---- the answer: works / problem / skip ----
+        $sep = New-Object Windows.Controls.Border
+        $sep.Height = 1
+        $sep.Margin = New-Object Windows.Thickness 0, 8, 0, 12
+        $sep.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'CardHover')
+        [void]$stack.Children.Add($sep)
         $q = & $newText 'How did it go?' 12 'Dim' $true
-        $q.Margin = New-Object Windows.Thickness 0, 8, 0, 6
+        $q.Margin = New-Object Windows.Thickness 0, 0, 0, 6
         [void]$stack.Children.Add($q)
         $verdicts = New-Object Windows.Controls.WrapPanel
         $cur = [string]$script:GuiLapVerdict[$step.Key]
-        $okB = & $newBtn 'It works - next' 'NavBtn' 14
+        $okB = & $newBtn 'It works' 'NavBtn' 14
         $okB.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Good')
         $okB.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg')
         $okB.FontWeight = [Windows.FontWeights]::Bold
         $okB.Tag = ($step.Key + ':pass')
-        $badB = & $newBtn 'There is a problem - next' 'NavBtn' 14
+        $badB = & $newBtn 'There is a problem' 'NavBtn' 14
         $badB.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Warn')
         $badB.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg')
         $badB.FontWeight = [Windows.FontWeights]::Bold
         $badB.Tag = ($step.Key + ':fail')
-        if ($cur -eq 'pass') { $badB.Opacity = 0.45 } elseif ($cur -eq 'fail') { $okB.Opacity = 0.45 }
+        $skB = & $newBtn 'Skip this test' 'NavBtn' 14
+        $skB.Tag = ($step.Key + ':skip')
+        $skB.ToolTip = 'Not needed, or the customer does not want it tested. It is listed as skipped in the report.'
+        if ($cur) {
+            if ($cur -ne 'pass') { $okB.Opacity = 0.4 }
+            if ($cur -ne 'fail') { $badB.Opacity = 0.4 }
+            if ($cur -ne 'skip') { $skB.Opacity = 0.55 }
+        }
         $pick = { param($sender, $e) $bits = ([string]$sender.Tag) -split ':'; $script:GuiLapVerdict[$bits[0]] = $bits[1]; Set-GuiLapStep ([int]$script:GuiLapStep + 1) }
         $okB.Add_Click($pick)
         $badB.Add_Click($pick)
+        $skB.Add_Click($pick)
         [void]$verdicts.Children.Add($okB)
         [void]$verdicts.Children.Add($badB)
+        [void]$verdicts.Children.Add($skB)
         [void]$stack.Children.Add($verdicts)
         if ($cur) {
-            $nt = & $newText ('You marked this as: ' + $(if ($cur -eq 'pass') { 'works' } else { 'a problem' })) 12 'Dim' $false
-            [void]$stack.Children.Add($nt)
+            $said = 'a problem'
+            if ($cur -eq 'pass') { $said = 'works' } elseif ($cur -eq 'skip') { $said = 'skipped' }
+            [void]$stack.Children.Add((& $newText ('You marked this as: ' + $said) 12 'Dim' $false))
             if ($script:GuiLapNote.Contains($step.Key) -and $script:GuiLapNote[$step.Key]) { [void]$stack.Children.Add((& $newText ([string]$script:GuiLapNote[$step.Key]) 12 'Dim' $false)) }
+        }
+        else {
+            [void]$stack.Children.Add((& $newText 'Not sure, or not needed? Just skip it - nothing is lost, and you can come back to it any time.' 12 'Dim' $false))
         }
     }
 
     # ---- back / next ----
     $nav = New-Object Windows.Controls.DockPanel
-    $nav.Margin = New-Object Windows.Thickness 0, 12, 0, 0
+    $nav.Margin = New-Object Windows.Thickness 12, 12, 0, 0
+    $nav.MaxWidth = 760
+    $nav.HorizontalAlignment = 'Left'
     $detail = & $newBtn 'Technical details' 'NavBtn' 12
     $detail.Margin = New-Object Windows.Thickness 0, 0, 0, 0
     $detail.Add_Click({ $script:GuiLapView = 'list'; Show-GuiLaptop -Redraw })
@@ -4098,19 +4231,39 @@ function script:Show-GuiLaptopWizard {
     }
     if ($idx -lt $lastIdx) {
         $nextText = 'Next'
-        if ($step.Id -eq 'auto') { $nextText = 'Continue' } elseif (-not [string]$script:GuiLapVerdict[$step.Key]) { $nextText = 'Skip this test' }
+        if ($step.Id -eq 'auto') { $nextText = 'Continue' }
         $next = & $newBtn $nextText 'NavBtn' 13
         $next.Margin = New-Object Windows.Thickness 0, 0, 8, 0
         $next.Add_Click({ Set-GuiLapStep ([int]$script:GuiLapStep + 1) })
         [Windows.Controls.DockPanel]::SetDock($next, 'Left')
         [void]$nav.Children.Add($next)
+        if ($step.Id -ne 'auto') {
+            $rest = & $newBtn 'Skip all the rest' 'NavBtn' 12
+            $rest.Margin = New-Object Windows.Thickness 0, 0, 8, 0
+            $rest.ToolTip = 'Marks every test you have not answered yet as skipped and shows the result.'
+            $rest.Add_Click({
+                foreach ($sp in @(Get-GuiLapSteps)) {
+                    if ($sp.Key -and -not [string]$script:GuiLapVerdict[$sp.Key]) { $script:GuiLapVerdict[$sp.Key] = 'skip' }
+                }
+                Set-GuiLapStep 99
+            })
+            [Windows.Controls.DockPanel]::SetDock($rest, 'Left')
+            [void]$nav.Children.Add($rest)
+        }
     }
     $holder = New-Object Windows.Controls.StackPanel
-    $holder.MaxWidth = 780
-    $holder.HorizontalAlignment = 'Left'
-    [void]$page.Children.Add($card)
     [void]$holder.Children.Add($nav)
-    [void]$page.Children.Add($holder)
+    [Windows.Controls.Grid]::SetColumn($holder, 1)
+    [Windows.Controls.Grid]::SetRow($holder, 1)
+    $rd = New-Object Windows.Controls.RowDefinition
+    $rd.Height = [Windows.GridLength]::Auto
+    $rd2 = New-Object Windows.Controls.RowDefinition
+    $rd2.Height = [Windows.GridLength]::Auto
+    [void]$grid.RowDefinitions.Add($rd)
+    [void]$grid.RowDefinitions.Add($rd2)
+    [void]$grid.Children.Add($card)
+    [void]$grid.Children.Add($holder)
+    [void]$page.Children.Add($grid)
     Start-GuiFadeIn $card 0
 }
 
@@ -4129,7 +4282,7 @@ function script:Show-GuiLaptopList {
     $hero.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
     $hs = New-Object Windows.Controls.StackPanel
     $hl = New-Object Windows.Controls.TextBlock
-    $hl.Text = 'PRE-DELIVERY TEST'
+    $hl.Text = 'SYSTEM CHECK - ALL DETAILS'
     $hl.FontSize = 10
     $hl.FontWeight = [Windows.FontWeights]::SemiBold
     $hl.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Group')
@@ -4185,6 +4338,7 @@ function script:Show-GuiLaptopList {
         elseif ($state -eq 0) { $mark = '[FAIL]'; $mrole = 'Warn'; $trole = 'Warn' }
         elseif ($state -eq 2) { $mark = '[ i ]'; $mrole = 'Dim' }
         elseif ($state -eq 3) { $mark = '[ ? ]'; $mrole = 'Accent' }
+        elseif ($state -eq 4) { $mark = '[skip]'; $mrole = 'Dim' }
         $row = New-Object Windows.Controls.Border
         $row.CornerRadius = New-Object Windows.CornerRadius 10
         $row.Padding = New-Object Windows.Thickness 12, 9, 12, 9
@@ -4226,16 +4380,16 @@ function script:Show-GuiLaptopList {
             [void]$right.Children.Add($ab)
         }
         if ($it.Manual) {
-            foreach ($vv in @('pass', 'fail')) {
+            foreach ($vv in @('pass', 'fail', 'skip')) {
                 $vb = New-Object Windows.Controls.Button
                 $vb.Style = $w.FindResource('NavBtn')
-                if ($vv -eq 'pass') { $vb.Content = 'Pass' } else { $vb.Content = 'Fail' }
+                if ($vv -eq 'pass') { $vb.Content = 'Pass' } elseif ($vv -eq 'fail') { $vb.Content = 'Fail' } else { $vb.Content = 'Skip' }
                 $vb.Padding = New-Object Windows.Thickness 10, 3, 10, 3
                 $vb.FontSize = 11.5
                 $vb.Margin = New-Object Windows.Thickness 4, 0, 0, 4
                 $vb.Tag = ($it.Key + ':' + $vv)
                 if ($it.Verdict -eq $vv) {
-                    if ($vv -eq 'pass') { $vb.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Good') } else { $vb.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Warn') }
+                    if ($vv -eq 'pass') { $vb.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Good') } elseif ($vv -eq 'fail') { $vb.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Warn') } else { $vb.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Accent') }
                     $vb.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Bg')
                 }
                 $vb.Add_Click({ param($sender, $e) $bits = ([string]$sender.Tag) -split ':'; Set-GuiLapVerdict $bits[0] $bits[1] })
@@ -5070,11 +5224,11 @@ function script:Build-GuiSidebar {
     [void]$side.Children.Add($appsBtn)
     $lapBtn = New-Object Windows.Controls.Button
     $lapBtn.Style = $script:GuiWindow.FindResource('NavBtn')
-    $lapBtn.Content = 'Laptop test'
+    $lapBtn.Content = 'System Check'
     $lapBtn.Tag = '__LAPTOP'
     $lapBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
     $lapBtn.HorizontalContentAlignment = 'Left'
-    $lapBtn.ToolTip = 'Pre-delivery test for customers: drives, memory, screen, keyboard, camera, Wi-Fi, Bluetooth, sound, battery (key L)'
+    $lapBtn.ToolTip = 'Check a PC or laptop step by step: drives, memory, screen, keyboard, camera, Wi-Fi, Bluetooth, sound, battery (key L)'
     if ($script:GuiCompact) { $lapBtn.Padding = New-Object Windows.Thickness 12, 6, 12, 6; $lapBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 5 }
     $lapBtn.Add_Click({ Show-GuiLaptop })
     $script:GuiNav['__LAPTOP'] = $lapBtn
@@ -6125,7 +6279,7 @@ function script:Show-GuiMenu {
     $script:GuiAppStatus   = ''
     $script:GuiAppQuery    = ''
     $script:GuiAppList     = $null
-    $script:GuiLapVerdict  = @{}                             # laptop test: key -> pass / fail (marked by you)
+    $script:GuiLapVerdict  = @{}                             # laptop test: key -> pass / fail / skip (marked by you)
     $script:GuiLapNote     = @{}                             # laptop test: key -> a note (for example which keys did not work)
     $script:GuiLapTried    = $false
     $script:GuiLapStep     = 0
