@@ -157,11 +157,11 @@ When a job that ran 8 seconds or longer finishes, a sound plays and, if the wind
 
 The "Apps (winget)" button in the left list (or the W key) is a small app store for missing programs.
 
-- **Search:** type a name, press Enter. winget finds it and lists up to 30 results.
-- **Pin:** tick any app, in the results or in the common list below, to pin it. The bar at the top shows what is pinned.
-- **Install together:** "Install pinned" (or Ctrl+Enter) installs everything pinned, one after the other, with progress in the Live activity panel. An app that fails is remembered, and "Retry failed" (R) runs only those again. An app that is already installed counts as done.
-- **Your own common list:** the apps shown under the search are the file `winget-apps.json` in your repository (Category, then Id and Name for each app). Edit it on GitHub and the tab shows the change; the built-in list is used if the file cannot be loaded. `AppList` in `config.json` points to it. Find an app's Id by searching for it here.
-- Pins last only while the window is open. Nothing is saved on the PC.
+- **Tiles:** every app is a tile with a coloured letter, its name and its id. Click a tile (or press Space or Enter) to pin it; a pinned tile shows a filled star. While installing, each tile shows Waiting, Installing, Installed or Failed, and the bar at the top shows the progress.
+- **Search is behind the magnifier:** press the Search button (or / or Ctrl+F) and the search panel slides in; Esc or the x closes it. Type a name and press Enter; winget lists up to 30 results as tiles. Know the exact id (for example Google.Chrome)? Type it and press "Pin id" to pin it without searching.
+- **Install together:** "Install pinned" (or Ctrl+Enter) installs everything pinned, one after the other, with progress in the Live activity panel. An app that is already installed counts as done. A failed app is remembered and "Retry failed" (R) runs only those again.
+- **Your usual apps, every time:** pins last only while the window is open (nothing is saved on the PC). To keep your set, pin the apps, press "Save list...", and upload the saved file to your repository as `my-apps.json`. From then on those apps are pinned automatically each time the tab opens (you can still unpin any of them); they show under "My favourites". "Load list..." pins the apps of a saved list from a USB stick, and "Copy list" copies the list so you can paste it into the file on GitHub. The window cannot write to your repository itself, because that would need a sign-in.
+- **The common list:** the categories under the tiles come from `winget-apps.json` in your repository (Category, then Id and Name for each app). Edit it on GitHub and the tab shows the change; the built-in list is used if the file cannot be loaded. `AppList` and `FavouritesList` in `config.json` point to the two files.
 
 ## Licence
 
