@@ -153,6 +153,16 @@ Home, Quick start: "Copy report" copies a report, "Save report..." saves it as a
 
 When a job that ran 8 seconds or longer finishes, a sound plays and, if the window is in the background, the taskbar button turns green (all fine) or red (something failed) until you click the window. Switch it off with `"Alerts": "Off"` in config.json or in the 3-line menu. `"Compact": true` (or the C key, or the menu) gives smaller cards without descriptions and a tighter left list.
 
+### Apps (winget)
+
+The "Apps (winget)" button in the left list (or the W key) is a small app store for missing programs.
+
+- **Search:** type a name, press Enter. winget finds it and lists up to 30 results.
+- **Pin:** tick any app, in the results or in the common list below, to pin it. The bar at the top shows what is pinned.
+- **Install together:** "Install pinned" (or Ctrl+Enter) installs everything pinned, one after the other, with progress in the Live activity panel. An app that fails is remembered, and "Retry failed" (R) runs only those again. An app that is already installed counts as done.
+- **Your own common list:** the apps shown under the search are the file `winget-apps.json` in your repository (Category, then Id and Name for each app). Edit it on GitHub and the tab shows the change; the built-in list is used if the file cannot be loaded. `AppList` in `config.json` points to it. Find an app's Id by searching for it here.
+- Pins last only while the window is open. Nothing is saved on the PC.
+
 ## Licence
 
 Copyright (c) 2026 Mustafa Merchant. All rights reserved. The scripts, JSON files and documentation in this repository may be used as published, but may not be copied, modified, merged or published separately without written permission (see `LICENSE`). Programs made by other people (Ninite, winget, Ookla, Office, the tools in `Apps/` and so on) keep their owners' own terms; see `THIRD-PARTY-NOTICES.md`.
