@@ -1068,11 +1068,7 @@ function script:Update-GuiActivity {
     if ($script:GuiHome -and $script:GuiLiveDue -and (Get-Date) -ge $script:GuiLiveDue) {
         try { Update-GuiHomeLive } catch { $script:GuiLiveDue = (Get-Date).AddSeconds(5); Write-Log ('Home live refresh: ' + $_.Exception.Message) 'WARN' }
     }
-    if ($script:GuiAppTask -and $script:GuiAppTask.IsCompleted -and $script:GuiJobs.Count -eq 0) {
-        $task = $script:GuiAppTask
-        $script:GuiAppTask = $null
-        try { if (-not $task.IsFaulted -and -not $task.IsCanceled) { Import-GuiAppList ([string]$task.Result); if ($script:GuiAppsOn) { Show-GuiApps -Redraw } } } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
-    }
+    if ($script:GuiAppsOn) { Update-GuiAppTasks }
     if ($script:GuiJobs.Count -eq 0 -and -not $script:GuiReloadPending) { return }   # idle: nothing to do
     $batch = New-Object System.Collections.ArrayList
     $budget = 25
@@ -1096,6 +1092,7 @@ function script:Update-GuiActivity {
                 try { Write-Log ('{0} | {1}' -f $job.Label, $line) 'OUT' } catch { }          # what a tool prints also goes to the log file
                 if ($split -lt 1) { [void]$batch.Add(@{ Kind = 'Out'; Message = $line }) }
                 else { [void]$batch.Add(@{ Kind = $line.Substring(0, $split); Message = $line.Substring($split + 1) }) }
+                if ($job.Key -eq 'WINGETAPPS') { try { Update-GuiAppState $line } catch { } }
             }
 
             if ($job.Key -eq 'SYSINFO') { Update-GuiSysInfoFiles $job }
@@ -1126,6 +1123,11 @@ function script:Update-GuiActivity {
                 }
                 Remove-Item -LiteralPath $job.File -Force -ErrorAction SilentlyContinue
                 if ($job.Key -eq 'CHECKLIST') { try { [void](Import-GuiSysInfoRows $job.Json) } catch { }; $script:GuiCheckDirty = $true }
+                if ($job.Key -eq 'WINGETAPPS') {
+                    $script:GuiAppProgress = ''
+                    foreach ($sk in @($script:GuiAppState.Keys)) { if ($script:GuiAppState[$sk] -eq 'queued' -or $script:GuiAppState[$sk] -eq 'installing') { Set-GuiAppState $sk 'failed' } }
+                    $script:GuiAppsDirty = $true
+                }
                 if ($job.Key -eq 'WINGETSEARCH') { try { Import-GuiAppResults $job.Json } catch { $script:GuiAppSearching = $false; $script:GuiAppStatus = 'The search result could not be read.' }; $script:GuiAppsDirty = $true }
                 if (-not $job.Silent) {
                     $failedNow = @(Update-GuiRetry $job $code $failedKeys)
@@ -1151,11 +1153,6 @@ function script:Update-GuiActivity {
     }
     if ($batch.Count -gt 0) { Add-GuiLogLines $batch }
     if ($healthWanted -and $script:GuiHome) { try { Start-GuiHealth } catch { } }
-    if ($script:GuiAppTask -and $script:GuiAppTask.IsCompleted) {
-        $task = $script:GuiAppTask
-        $script:GuiAppTask = $null
-        try { if (-not $task.IsFaulted -and -not $task.IsCanceled) { Import-GuiAppList ([string]$task.Result); $script:GuiAppsDirty = $true } } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
-    }
     if ($script:GuiAppsDirty) {
         $script:GuiAppsDirty = $false
         if ($script:GuiAppsOn) { try { Show-GuiApps -Redraw } catch { Write-Log ('Apps refresh: ' + $_.Exception.Message) 'WARN' } }
@@ -2454,6 +2451,7 @@ function script:Show-GuiKeyHelp {
     Add-GuiLogLine 'Info' 'KEYBOARD  1-9 start the numbered cards (two digits for 10 and up).  Tab / Shift+Tab and the arrow keys move around, Enter or Space presses.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Ctrl+1..9 open the entries on the left (Ctrl+1 = Home).  F6 jumps between the left list and the page.  Esc or Backspace = back.  H = Home.  F5 = refresh checks.  M = menu.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Tick lists: Space or Enter ticks,  Ctrl+A all,  Ctrl+N none,  Ctrl+D defaults,  Ctrl+Enter starts.'
+    Add-GuiLogLine 'Info' 'KEYBOARD  Apps tab: / or Ctrl+F opens the search, Space or Enter pins an app, Ctrl+Enter installs the pinned apps, Esc closes the search.'
     Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  W = apps (winget),  C = compact / comfortable layout.'
 }
 
@@ -2482,6 +2480,7 @@ function script:Invoke-GuiKeyDown {
         return (Add-GuiNumberKey ([int]$Matches[2]))
     }
     if ($name -eq 'F1') { Show-GuiKeyHelp; return $true }
+    if ($script:GuiAppsOn -and (($name -eq 'F' -and $ctrl) -or ($name -eq 'OemQuestion' -and -not $ctrl -and -not $alt))) { Set-GuiAppSearchOpen $true; return $true }
     if (-not $ctrl -and -not $alt) {
         if ($name -eq 'R') { if ($script:GuiRetry.Count -gt 0) { Invoke-GuiRetry } else { Add-GuiLogLine 'Info' 'Nothing failed - nothing to retry.' }; return $true }
         if ($name -eq 'K') { Show-GuiChecklist -Fresh; return $true }
@@ -2497,6 +2496,7 @@ function script:Invoke-GuiKeyDown {
         $script:GuiNumBuf = ''; $script:GuiNumDue = $null
         $dp = $w.FindName('DetailPopup')
         if ($dp -and $dp.IsOpen) { $dp.IsOpen = $false; return $true }
+        if ($script:GuiAppsOn -and $script:GuiAppSearchOpen) { Set-GuiAppSearchOpen $false; return $true }
         if ($w.FindName('BackBtn').Visibility -eq 'Visible') { Invoke-GuiBack; return $true }
         return $false
     }
@@ -2993,17 +2993,54 @@ function script:Import-GuiAppList {
 }
 
 function script:Start-GuiAppListFetch {
-    # Your own list, in the background (the page shows the built-in list until it arrives).
-    if ($script:GuiAppTask -or $script:GuiAppListTried) { return }
+    # Your own lists, in the background: the common apps (AppList) and your favourites (FavouritesList). The page shows the built-in list until they arrive.
+    if ($script:GuiAppListTried) { return }
     $script:GuiAppListTried = $true
-    try {
-        $url = [string](Get-Prop $script:Config 'AppList' '')
-        if (-not $url) { return }
-        $url = Add-CacheBuster (Expand-Vars $url)
-        $client = New-Object Net.WebClient
-        $client.Encoding = [Text.Encoding]::UTF8
-        $script:GuiAppTask = $client.DownloadStringTaskAsync([uri]$url)
-    } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
+    foreach ($pair in @(@('List', 'AppList'), @('Fav', 'FavouritesList'))) {
+        try {
+            $url = [string](Get-Prop $script:Config $pair[1] '')
+            if (-not $url) { continue }
+            $url = Add-CacheBuster (Expand-Vars $url)
+            $client = New-Object Net.WebClient
+            $client.Encoding = [Text.Encoding]::UTF8
+            $script:GuiAppTasks[$pair[0]] = $client.DownloadStringTaskAsync([uri]$url)
+        } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
+    }
+}
+
+function script:Import-GuiAppFavourites {
+    # { "Favourites": [ { "Id": "Vendor.App", "Name": "Shown name" }, ... ] }  -  these are pinned when the tab opens (once per window).
+    param([string]$Json, [bool]$PinAll = $false)
+    $obj = $Json.TrimStart([char]0xFEFF) | ConvertFrom-Json
+    $items = New-Object System.Collections.ArrayList
+    foreach ($prop in $obj.PSObject.Properties) {
+        foreach ($it in @($prop.Value)) {
+            $id = [string]$it.Id
+            if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') { continue }
+            $nm = [string]$it.Name
+            if (-not $nm) { $nm = $id }
+            [void]$items.Add(@($id, $nm))
+            if ($PinAll -or -not $script:GuiAppAuto.Contains($id)) { $script:GuiAppAuto[$id] = $true; $script:GuiAppPins[$id] = $nm }
+        }
+    }
+    $script:GuiAppFav = $items.ToArray()
+}
+
+function script:Update-GuiAppTasks {
+    # Called from the window timer: picks up a finished download of the lists.
+    $changed = $false
+    foreach ($name in @('List', 'Fav')) {
+        $task = $script:GuiAppTasks[$name]
+        if (-not $task -or -not $task.IsCompleted) { continue }
+        $script:GuiAppTasks[$name] = $null
+        try {
+            if (-not $task.IsFaulted -and -not $task.IsCanceled) {
+                if ($name -eq 'List') { Import-GuiAppList ([string]$task.Result) } else { Import-GuiAppFavourites ([string]$task.Result) }
+                $changed = $true
+            }
+        } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
+    }
+    if ($changed -and $script:GuiAppsOn) { try { Show-GuiApps -Redraw } catch { Write-Log ('Apps refresh: ' + $_.Exception.Message) 'WARN' } }
 }
 
 function script:Import-GuiAppResults {
@@ -3042,77 +3079,255 @@ function script:Start-GuiAppSearch {
     Show-GuiApps -Redraw
 }
 
+function script:Start-GuiFadeIn {
+    # A short fade-in (used when the Apps tab opens and when the search panel appears).
+    param($Element, [int]$DelayMs = 0)
+    try {
+        $a = New-Object Windows.Media.Animation.DoubleAnimation
+        $a.From = 0.0
+        $a.To = 1.0
+        $a.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(240))
+        $a.BeginTime = [TimeSpan]::FromMilliseconds($DelayMs)
+        $Element.BeginAnimation([Windows.UIElement]::OpacityProperty, $a)
+    } catch { }
+}
+
+function script:Test-GuiAppsRunning {
+    for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { if ($script:GuiJobs[$i].Key -eq 'WINGETAPPS') { return $true } }
+    return $false
+}
+
 function script:Update-GuiAppsBar {
-    # The "pinned" bar, updated in place when a tick changes.
+    # The pinned bar at the top, updated in place (a tick, install progress).
+    if (-not $script:GuiAppsBarText -or -not $script:GuiAppsInstallBtn) { return }
     $n = $script:GuiAppPins.Count
-    if (-not $script:GuiAppsBarText) { return }
-    if ($n -eq 0) { $script:GuiAppsBarText.Text = 'PINNED  none yet - tick the apps you want, then install them all together.' }
+    $running = Test-GuiAppsRunning
+    if ($running) {
+        $text = 'Installing ...'
+        if ($script:GuiAppProgress) { $text = ('Installing  ' + $script:GuiAppProgress) }
+        $script:GuiAppsBarText.Text = $text
+        $script:GuiAppsInstallBtn.Content = 'Installing ...'
+        $script:GuiAppsInstallBtn.IsEnabled = $false
+        $script:GuiAppsClearBtn.IsEnabled = $false
+        if ($script:GuiAppsProg) { $script:GuiAppsProg.Visibility = 'Visible' }
+        return
+    }
+    if ($script:GuiAppsProg) { $script:GuiAppsProg.Visibility = 'Collapsed' }
+    if ($n -eq 0) { $script:GuiAppsBarText.Text = 'Nothing pinned yet. Pin the apps you want (click a tile), then install them all together.' }
     else {
         $names = New-Object System.Collections.ArrayList
         foreach ($k in @($script:GuiAppPins.Keys)) { [void]$names.Add([string]$script:GuiAppPins[$k]) }
         $text = ($names.ToArray() -join ',  ')
-        if ($text.Length -gt 150) { $text = $text.Substring(0, 147) + '...' }
-        $script:GuiAppsBarText.Text = ('PINNED  {0}:  {1}' -f $n, $text)
+        if ($text.Length -gt 170) { $text = $text.Substring(0, 167) + '...' }
+        $script:GuiAppsBarText.Text = ('{0} pinned:  {1}' -f $n, $text)
     }
     $script:GuiAppsInstallBtn.Content = ('Install pinned ({0})' -f $n)
     $script:GuiAppsInstallBtn.IsEnabled = ($n -gt 0)
     $script:GuiAppsClearBtn.IsEnabled = ($n -gt 0)
+    if ($script:GuiAppsCopyBtn) { $script:GuiAppsCopyBtn.IsEnabled = ($n -gt 0); $script:GuiAppsSaveBtn.IsEnabled = ($n -gt 0) }
 }
 
 function script:Invoke-GuiAppsInstall {
     if ($script:GuiAppPins.Count -eq 0) { Add-GuiLogLine 'Warn' 'Nothing is pinned yet.'; return }
+    if (Test-GuiAppsRunning) { Add-GuiLogLine 'Warn' 'An install is already running - wait for it to finish.'; return }
     $ids = New-Object System.Collections.ArrayList
     foreach ($k in @($script:GuiAppPins.Keys)) { [void]$ids.Add([string]$k) }
+    $script:GuiAppState = @{}
+    $script:GuiAppProgress = ''
+    foreach ($id in $ids) { Set-GuiAppState $id 'queued' }
     Start-GuiAction 'WINGETAPPS' ($ids.ToArray() -join ',')
+    Update-GuiAppsBar
 }
 
-function script:New-GuiAppRow {
-    # One app: a tick (pin), its name, and its id.
-    param([string]$Id, [string]$Name, [string]$Detail)
-    $card = New-Object Windows.Controls.Border
-    $card.CornerRadius = New-Object Windows.CornerRadius 10
-    $card.Padding = New-Object Windows.Thickness 14, 7, 14, 7
-    $card.Margin = New-Object Windows.Thickness 0, 0, 0, 5
-    if ($script:GuiCompact) { $card.Padding = New-Object Windows.Thickness 12, 3, 12, 3; $card.Margin = New-Object Windows.Thickness 0, 0, 0, 3 }
-    $card.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
-    $box = New-Object Windows.Controls.CheckBox
-    $box.Style = $script:GuiWindow.FindResource('TickBox')
-    $box.IsChecked = $script:GuiAppPins.Contains($Id)
-    $box.Tag = ($Id + '|' + $Name)
+function script:Set-GuiAppTileLook {
+    param($Btn, [bool]$Pinned)
+    $info = $Btn.Tag
+    if ($Pinned) {
+        $info.Star.Text = [string][char]0x2605
+        $info.Star.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Accent')
+        $Btn.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'CardHover')
+        $Btn.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty, 'Accent')
+    } else {
+        $info.Star.Text = [string][char]0x2606
+        $info.Star.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        $Btn.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Card')
+        $Btn.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty, 'CardHover')
+    }
+}
+
+function script:Set-GuiAppState {
+    # queued / installing / done / failed - shown on every tile of that app.
+    param([string]$Id, [string]$State)
+    $script:GuiAppState[$Id] = $State
+    if (-not $script:GuiAppTiles.Contains($Id)) { return }
+    foreach ($b in @($script:GuiAppTiles[$Id])) {
+        $tb = $b.Tag.State
+        $role = 'Dim'
+        if ($State -eq 'queued') { $tb.Text = 'Waiting ...' }
+        elseif ($State -eq 'installing') { $tb.Text = 'Installing ...'; $role = 'Accent' }
+        elseif ($State -eq 'done') { $tb.Text = 'Installed'; $role = 'Good' }
+        else { $tb.Text = 'Failed - see Live activity'; $role = 'Warn' }
+        $tb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $role)
+        $tb.Visibility = 'Visible'
+    }
+}
+
+function script:Update-GuiAppState {
+    # Reads the helper's progress lines ("[2/5] Installing X ...", "X: done.", "X: failed (code N).").
+    param([string]$Line)
+    $m = [regex]::Match($Line, '\[(\d+)/(\d+)\] Installing (\S+) \.\.\.')
+    if ($m.Success) {
+        $id = $m.Groups[3].Value
+        $name = $id
+        if ($script:GuiAppPins.Contains($id)) { $name = [string]$script:GuiAppPins[$id] }
+        $script:GuiAppProgress = ('{0} of {1}  -  {2}' -f $m.Groups[1].Value, $m.Groups[2].Value, $name)
+        Set-GuiAppState $id 'installing'
+        Update-GuiAppsBar
+        return
+    }
+    $m = [regex]::Match($Line, '(?:^|\|)(\S+): done\.')
+    if ($m.Success) { Set-GuiAppState $m.Groups[1].Value 'done'; return }
+    $m = [regex]::Match($Line, '(?:^|\|)(\S+): failed \(code')
+    if ($m.Success) { Set-GuiAppState $m.Groups[1].Value 'failed' }
+}
+
+function script:Switch-GuiAppPin {
+    param($Btn)
+    $info = $Btn.Tag
+    $pin = (-not $script:GuiAppPins.Contains($info.Id))
+    if ($pin) { $script:GuiAppPins[$info.Id] = $info.Name } else { $script:GuiAppPins.Remove($info.Id) }
+    foreach ($b in @($script:GuiAppTiles[$info.Id])) { Set-GuiAppTileLook $b $pin }
+    Update-GuiAppsBar
+}
+
+function script:New-GuiAppTile {
+    # One app as a tile: coloured letter, name, id and a star. Click (or Space / Enter) pins or unpins it.
+    param([string]$Id, [string]$Name, [string]$Sub)
+    $btn = New-Object Windows.Controls.Button
+    $btn.Style = $script:GuiWindow.FindResource('CardBtn')
+    $btn.Width = 262
+    $btn.Margin = New-Object Windows.Thickness 0, 0, 10, 10
+    $btn.Padding = New-Object Windows.Thickness 10, 8, 10, 8
+    if ($script:GuiCompact) { $btn.Width = 214; $btn.Margin = New-Object Windows.Thickness 0, 0, 8, 8; $btn.Padding = New-Object Windows.Thickness 8, 5, 8, 5 }
+    $btn.HorizontalContentAlignment = 'Stretch'
+    $dock = New-Object Windows.Controls.DockPanel
+
+    $palette = @('#8B5CF6', '#22D3EE', '#34D399', '#FBBF24', '#F87171', '#60A5FA', '#F472B6', '#A3E635')
+    $sum = 0
+    foreach ($ch in $Id.ToCharArray()) { $sum += [int]$ch }
+    $color = [Windows.Media.Color][Windows.Media.ColorConverter]::ConvertFromString($palette[$sum % $palette.Count])
+    $badge = New-Object Windows.Controls.Border
+    $badge.Width = 38; $badge.Height = 38
+    $badge.CornerRadius = New-Object Windows.CornerRadius 10
+    $badge.Margin = New-Object Windows.Thickness 0, 0, 10, 0
+    $badge.VerticalAlignment = 'Center'
+    $badge.Background = New-Object Windows.Media.SolidColorBrush $color
+    $letter = New-Object Windows.Controls.TextBlock
+    $first = '?'
+    foreach ($ch in $Name.ToCharArray()) { if ([char]::IsLetterOrDigit($ch)) { $first = [string]$ch; break } }
+    $letter.Text = $first.ToUpper()
+    $letter.FontSize = 17
+    $letter.FontWeight = [Windows.FontWeights]::Bold
+    $letter.HorizontalAlignment = 'Center'
+    $letter.VerticalAlignment = 'Center'
+    $letter.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Bg')
+    $badge.Child = $letter
+    [Windows.Controls.DockPanel]::SetDock($badge, 'Left')
+    [void]$dock.Children.Add($badge)
+
+    $star = New-Object Windows.Controls.TextBlock
+    $star.FontSize = 19
+    $star.VerticalAlignment = 'Center'
+    $star.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    [Windows.Controls.DockPanel]::SetDock($star, 'Right')
+    [void]$dock.Children.Add($star)
+
     $stack = New-Object Windows.Controls.StackPanel
-    $title = New-Object Windows.Controls.TextBlock
-    $title.Text = $Name
-    $title.FontWeight = [Windows.FontWeights]::SemiBold
-    $title.TextTrimming = 'CharacterEllipsis'
-    $title.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
-    [void]$stack.Children.Add($title)
-    $sub = New-Object Windows.Controls.TextBlock
-    $sub.Text = $Detail
-    $sub.FontSize = 11.5
-    $sub.TextTrimming = 'CharacterEllipsis'
-    $sub.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
-    [void]$stack.Children.Add($sub)
-    $box.Content = $stack
-    $box.Add_Checked({
-        param($s, $e)
-        $cut = ([string]$s.Tag).IndexOf('|')
-        if ($cut -gt 0) { $script:GuiAppPins[([string]$s.Tag).Substring(0, $cut)] = ([string]$s.Tag).Substring($cut + 1) }
-        Update-GuiAppsBar
-    })
-    $box.Add_Unchecked({
-        param($s, $e)
-        $cut = ([string]$s.Tag).IndexOf('|')
-        if ($cut -gt 0) { $script:GuiAppPins.Remove(([string]$s.Tag).Substring(0, $cut)) }
-        Update-GuiAppsBar
-    })
-    $box.Add_GotKeyboardFocus({ param($s, $e) try { $s.Parent.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'CardHover') } catch { } })
-    $box.Add_LostKeyboardFocus({ param($s, $e) try { $s.Parent.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card') } catch { } })
-    $card.Child = $box
-    return $card
+    $stack.VerticalAlignment = 'Center'
+    $nameTb = New-Object Windows.Controls.TextBlock
+    $nameTb.Text = $Name
+    $nameTb.FontWeight = [Windows.FontWeights]::SemiBold
+    $nameTb.TextTrimming = 'CharacterEllipsis'
+    $nameTb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$stack.Children.Add($nameTb)
+    $subTb = New-Object Windows.Controls.TextBlock
+    $subTb.Text = $Sub
+    $subTb.FontSize = 11
+    $subTb.TextTrimming = 'CharacterEllipsis'
+    $subTb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($subTb)
+    $stateTb = New-Object Windows.Controls.TextBlock
+    $stateTb.FontSize = 11
+    $stateTb.FontWeight = [Windows.FontWeights]::SemiBold
+    $stateTb.Visibility = 'Collapsed'
+    [void]$stack.Children.Add($stateTb)
+    [void]$dock.Children.Add($stack)
+    $btn.Content = $dock
+    $btn.ToolTip = ($Id + '   -   click to pin / unpin')
+    $btn.Tag = @{ Id = $Id; Name = $Name; Star = $star; State = $stateTb }
+    if (-not $script:GuiAppTiles.Contains($Id)) { $script:GuiAppTiles[$Id] = New-Object System.Collections.ArrayList }
+    [void]$script:GuiAppTiles[$Id].Add($btn)
+    Set-GuiAppTileLook $btn ($script:GuiAppPins.Contains($Id))
+    if ($script:GuiAppState.Contains($Id)) { Set-GuiAppState $Id ([string]$script:GuiAppState[$Id]) }
+    $btn.Add_Click({ param($s, $e) Switch-GuiAppPin $s })
+    return $btn
+}
+
+function script:Set-GuiAppSearchOpen {
+    param([bool]$On)
+    $script:GuiAppSearchOpen = $On
+    $p = $script:GuiAppSearchPanel
+    if (-not $p) { return }
+    try {
+        if ($On) {
+            $p.Visibility = 'Visible'
+            Start-GuiFadeIn $p 0
+            $p.UpdateLayout()
+            [void]$script:GuiAppsBox.Focus()
+        } else {
+            $p.Visibility = 'Collapsed'
+            if ($script:GuiAppsSearchBtn) { [void]$script:GuiAppsSearchBtn.Focus() }
+        }
+    } catch { }
+}
+
+function script:Get-GuiAppsJson {
+    # The pinned apps as a small list file (the format of my-apps.json).
+    $items = New-Object System.Collections.ArrayList
+    foreach ($k in @($script:GuiAppPins.Keys)) { [void]$items.Add([ordered]@{ Id = [string]$k; Name = [string]$script:GuiAppPins[$k] }) }
+    $obj = [ordered]@{ _help = 'My favourite apps for the Apps (winget) tab. Upload this file to your repository as my-apps.json and these apps are pinned every time the tab opens.'; Favourites = $items.ToArray() }
+    return ($obj | ConvertTo-Json -Depth 5)
+}
+
+function script:Save-GuiAppsFile {
+    try {
+        $dlg = New-Object Microsoft.Win32.SaveFileDialog
+        $dlg.Title = 'Save the pinned apps'
+        $dlg.Filter = 'App list (*.json)|*.json'
+        $dlg.FileName = 'my-apps.json'
+        $dlg.InitialDirectory = [Environment]::GetFolderPath('Desktop')
+        if ($dlg.ShowDialog($script:GuiWindow) -eq $true) {
+            [IO.File]::WriteAllText($dlg.FileName, (Get-GuiAppsJson), (New-Object Text.UTF8Encoding($false)))
+            Add-GuiLogLine 'Good' ('Saved: {0}  -  upload it to your repository as my-apps.json to pin these apps every time (or use Load list... from a USB stick).' -f $dlg.FileName)
+        }
+    } catch { Add-GuiLogLine 'Bad' ('Could not save the list: ' + $_.Exception.Message) }
+}
+
+function script:Import-GuiAppsFile {
+    try {
+        $dlg = New-Object Microsoft.Win32.OpenFileDialog
+        $dlg.Title = 'Load an app list'
+        $dlg.Filter = 'App list (*.json)|*.json|All files (*.*)|*.*'
+        if ($dlg.ShowDialog($script:GuiWindow) -eq $true) {
+            Import-GuiAppFavourites ([IO.File]::ReadAllText($dlg.FileName)) $true
+            Add-GuiLogLine 'Good' ('Loaded {0} app(s) from {1} and pinned them.' -f @($script:GuiAppFav).Count, $dlg.FileName)
+            if ($script:GuiAppsOn) { Show-GuiApps -Redraw }
+        }
+    } catch { Add-GuiLogLine 'Bad' ('Could not load the list: ' + $_.Exception.Message) }
 }
 
 function script:Show-GuiApps {
-    # The Apps tab: search winget, pin apps (or take them from the common list), install the pinned ones together.
+    # The Apps tab: search winget (behind the magnifier), pin apps as tiles, install the pinned ones together.
     param([switch]$Redraw)
     $w = $script:GuiWindow
     $page = $w.FindName('Page')
@@ -3125,7 +3340,9 @@ function script:Show-GuiApps {
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]
     $script:GuiMenuKey = ''
     if (-not $Redraw) { $script:GuiStack.Clear() }
+    $script:GuiAppTiles = @{}
     Start-GuiAppListFetch
+    $animate = (-not $Redraw)
     $page.Children.Clear()
     $w.FindName('PageTitle').Text = 'Apps (winget)'
     $w.FindName('BackBtn').Visibility = 'Collapsed'
@@ -3158,95 +3375,229 @@ function script:Show-GuiApps {
         [void]$page.Children.Add($row)
     }
 
-    # pinned bar
-    $bar = New-Object Windows.Controls.Border
-    $bar.CornerRadius = New-Object Windows.CornerRadius 10
-    $bar.Padding = New-Object Windows.Thickness 12, 8, 12, 8
-    $bar.Margin = New-Object Windows.Thickness 0, 0, 0, 10
-    $bar.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    # ---- the pinned bar ----
+    $hero = New-Object Windows.Controls.Border
+    $hero.CornerRadius = New-Object Windows.CornerRadius 12
+    $hero.Padding = New-Object Windows.Thickness 16, 12, 16, 12
+    $hero.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $hero.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
     $dock = New-Object Windows.Controls.DockPanel
     $clear = New-Object Windows.Controls.Button
     $clear.Style = $w.FindResource('NavBtn')
     $clear.Content = 'Clear'
     $clear.Padding = New-Object Windows.Thickness 12, 5, 12, 5
     $clear.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    $clear.VerticalAlignment = 'Center'
     [Windows.Controls.DockPanel]::SetDock($clear, 'Right')
     $install = New-Object Windows.Controls.Button
     $install.Style = $w.FindResource('PrimaryBtn')
-    $install.FontSize = 13
-    $install.Padding = New-Object Windows.Thickness 16, 6, 16, 6
-    $install.Margin = New-Object Windows.Thickness 10, 0, 0, 0
+    $install.FontSize = 13.5
+    $install.Padding = New-Object Windows.Thickness 18, 8, 18, 8
+    $install.Margin = New-Object Windows.Thickness 12, 0, 0, 0
+    $install.VerticalAlignment = 'Center'
     [Windows.Controls.DockPanel]::SetDock($install, 'Right')
-    $barText = New-Object Windows.Controls.TextBlock
-    $barText.TextWrapping = 'Wrap'
-    $barText.VerticalAlignment = 'Center'
-    $barText.FontSize = 12.5
-    $barText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
     [void]$dock.Children.Add($clear)
     [void]$dock.Children.Add($install)
-    [void]$dock.Children.Add($barText)
-    $bar.Child = $dock
-    [void]$page.Children.Add($bar)
+    $heroText = New-Object Windows.Controls.StackPanel
+    $heroText.VerticalAlignment = 'Center'
+    $heroLabel = New-Object Windows.Controls.TextBlock
+    $heroLabel.Text = 'READY TO INSTALL'
+    $heroLabel.FontSize = 10
+    $heroLabel.FontWeight = [Windows.FontWeights]::SemiBold
+    $heroLabel.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Group')
+    [void]$heroText.Children.Add($heroLabel)
+    $barText = New-Object Windows.Controls.TextBlock
+    $barText.TextWrapping = 'Wrap'
+    $barText.FontSize = 13.5
+    $barText.Margin = New-Object Windows.Thickness 0, 2, 0, 0
+    $barText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$heroText.Children.Add($barText)
+    $prog = New-Object Windows.Controls.ProgressBar
+    $prog.IsIndeterminate = $true
+    $prog.Height = 3
+    $prog.BorderThickness = New-Object Windows.Thickness 0
+    $prog.Margin = New-Object Windows.Thickness 0, 8, 0, 0
+    $prog.Visibility = 'Collapsed'
+    $prog.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Accent')
+    $prog.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'CardHover')
+    [void]$heroText.Children.Add($prog)
+    [void]$dock.Children.Add($heroText)
+    $hero.Child = $dock
+    [void]$page.Children.Add($hero)
     $script:GuiAppsBarText = $barText
     $script:GuiAppsInstallBtn = $install
     $script:GuiAppsClearBtn = $clear
+    $script:GuiAppsProg = $prog
     $install.Add_Click({ Invoke-GuiAppsInstall })
     $clear.Add_Click({ $script:GuiAppPins.Clear(); Show-GuiApps -Redraw })
     $script:GuiApplyBtn = $install                       # Ctrl+Enter installs, Ctrl+N clears (the tick-list keys)
     $script:GuiBtnAll = $null; $script:GuiBtnDefaults = $null; $script:GuiBtnNone = $clear
+
+    # ---- toolbar: the magnifier opens the search; the lists can be saved, loaded or copied ----
+    $tools = New-Object Windows.Controls.WrapPanel
+    $tools.Margin = New-Object Windows.Thickness 0, 0, 0, 8
+    $newTool = {
+        param($text, $tip)
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $script:GuiWindow.FindResource('NavBtn')
+        $b.Content = $text
+        $b.ToolTip = $tip
+        $b.Padding = New-Object Windows.Thickness 14, 6, 14, 6
+        $b.Margin = New-Object Windows.Thickness 0, 0, 8, 6
+        $b
+    }
+    $searchBtn = & $newTool 'Search' 'Search winget for any app (key / or Ctrl+F)'
+    $icon = New-Object Windows.Controls.Canvas
+    $icon.Width = 18; $icon.Height = 18
+    $ring = New-Object Windows.Shapes.Ellipse
+    $ring.Width = 11; $ring.Height = 11
+    $ring.StrokeThickness = 2
+    $ring.SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Accent')
+    [Windows.Controls.Canvas]::SetLeft($ring, 1); [Windows.Controls.Canvas]::SetTop($ring, 1)
+    [void]$icon.Children.Add($ring)
+    $handle = New-Object Windows.Shapes.Line
+    $handle.X1 = 10; $handle.Y1 = 10; $handle.X2 = 16; $handle.Y2 = 16
+    $handle.StrokeThickness = 2.4
+    $handle.StrokeStartLineCap = 'Round'; $handle.StrokeEndLineCap = 'Round'
+    $handle.SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Accent')
+    [void]$icon.Children.Add($handle)
+    $sc = New-Object Windows.Controls.StackPanel
+    $sc.Orientation = 'Horizontal'
+    [void]$sc.Children.Add($icon)
+    $st0 = New-Object Windows.Controls.TextBlock
+    $st0.Text = 'Search'
+    $st0.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    $st0.VerticalAlignment = 'Center'
+    [void]$sc.Children.Add($st0)
+    $searchBtn.Content = $sc
+    $searchBtn.Add_Click({ Set-GuiAppSearchOpen (-not $script:GuiAppSearchOpen) })
+    $saveBtn = & $newTool 'Save list...' 'Save the pinned apps as my-apps.json (upload it to your repository to pin them every time, or keep it on a USB stick)'
+    $saveBtn.Add_Click({ Save-GuiAppsFile })
+    $loadBtn = & $newTool 'Load list...' 'Load a saved list (for example from a USB stick) and pin its apps'
+    $loadBtn.Add_Click({ Import-GuiAppsFile })
+    $copyBtn = & $newTool 'Copy list' 'Copy the pinned apps as a list you can paste into your repository'
+    $copyBtn.Add_Click({ param($sender, $e) if (Set-GuiClipboard (Get-GuiAppsJson)) { Show-GuiCopied $sender 'Copy list' } })
+    foreach ($b in @($searchBtn, $saveBtn, $loadBtn, $copyBtn)) { [void]$tools.Children.Add($b) }
+    [void]$page.Children.Add($tools)
+    $script:GuiAppsSearchBtn = $searchBtn
+    $script:GuiAppsSaveBtn = $saveBtn
+    $script:GuiAppsCopyBtn = $copyBtn
     Update-GuiAppsBar
 
-    # search
+    # ---- the search panel (hidden until the magnifier is used) ----
+    $panel = New-Object Windows.Controls.Border
+    $panel.CornerRadius = New-Object Windows.CornerRadius 12
+    $panel.Padding = New-Object Windows.Thickness 12, 10, 12, 10
+    $panel.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $panel.BorderThickness = New-Object Windows.Thickness 1
+    $panel.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $panel.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, 'Accent')
+    if ($script:GuiAppSearchOpen) { $panel.Visibility = 'Visible' } else { $panel.Visibility = 'Collapsed' }
+    $pstack = New-Object Windows.Controls.StackPanel
     $searchRow = New-Object Windows.Controls.DockPanel
-    $searchRow.Margin = New-Object Windows.Thickness 0, 0, 0, 6
+    $closeBtn = New-Object Windows.Controls.Button
+    $closeBtn.Style = $w.FindResource('NavBtn')
+    $closeBtn.Content = [string][char]0x00D7
+    $closeBtn.FontSize = 16
+    $closeBtn.Padding = New-Object Windows.Thickness 10, 2, 10, 2
+    $closeBtn.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    $closeBtn.ToolTip = 'Close the search (Esc)'
+    [Windows.Controls.DockPanel]::SetDock($closeBtn, 'Right')
+    $pinId = New-Object Windows.Controls.Button
+    $pinId.Style = $w.FindResource('NavBtn')
+    $pinId.Content = 'Pin id'
+    $pinId.Padding = New-Object Windows.Thickness 14, 7, 14, 7
+    $pinId.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    $pinId.ToolTip = 'You know the exact winget id (for example Google.Chrome)? Type it here and pin it without searching'
+    [Windows.Controls.DockPanel]::SetDock($pinId, 'Right')
     $go = New-Object Windows.Controls.Button
-    $go.Style = $w.FindResource('NavBtn')
+    $go.Style = $w.FindResource('PrimaryBtn')
+    $go.FontSize = 13
     $go.Content = 'Search'
-    $go.Padding = New-Object Windows.Thickness 16, 7, 16, 7
+    $go.Padding = New-Object Windows.Thickness 18, 7, 18, 7
     $go.Margin = New-Object Windows.Thickness 8, 0, 0, 0
     [Windows.Controls.DockPanel]::SetDock($go, 'Right')
+    [void]$searchRow.Children.Add($closeBtn)
+    [void]$searchRow.Children.Add($pinId)
     [void]$searchRow.Children.Add($go)
     $box = New-Object Windows.Controls.TextBox
     $box.Text = [string]$script:GuiAppQuery
-    $box.FontSize = 13.5
-    $box.Padding = New-Object Windows.Thickness 10, 6, 10, 6
+    $box.FontSize = 14
+    $box.Padding = New-Object Windows.Thickness 10, 7, 10, 7
     $box.BorderThickness = New-Object Windows.Thickness 1
-    $box.ToolTip = 'Search winget for any app, then press Enter'
-    $box.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Card')
+    $box.ToolTip = 'Search winget by name, then press Enter'
+    $box.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Bg')
     $box.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Text')
     $box.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty, 'CardHover')
-    $box.SetResourceReference([Windows.Controls.TextBox]::CaretBrushProperty, 'Accent')
+    $box.SetResourceReference([Windows.Controls.Primitives.TextBoxBase]::CaretBrushProperty, 'Accent')
     [void]$searchRow.Children.Add($box)
-    [void]$page.Children.Add($searchRow)
+    [void]$pstack.Children.Add($searchRow)
+    $hint = New-Object Windows.Controls.TextBlock
+    $hint.Text = 'Enter searches winget. Pin results by clicking them. Know the exact id (Vendor.App)? Type it and press Pin id.'
+    $hint.FontSize = 11.5
+    $hint.Margin = New-Object Windows.Thickness 2, 6, 0, 0
+    $hint.TextWrapping = 'Wrap'
+    $hint.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$pstack.Children.Add($hint)
+    if ($script:GuiAppStatus) {
+        $stt = New-Object Windows.Controls.TextBlock
+        $stt.Text = [string]$script:GuiAppStatus
+        $stt.FontSize = 12
+        $stt.Margin = New-Object Windows.Thickness 2, 4, 0, 0
+        $stt.TextWrapping = 'Wrap'
+        $stt.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Accent')
+        [void]$pstack.Children.Add($stt)
+    }
+    $panel.Child = $pstack
+    [void]$page.Children.Add($panel)
+    $script:GuiAppSearchPanel = $panel
     $script:GuiAppsBox = $box
     $box.Add_TextChanged({ param($s, $e) $script:GuiAppQuery = [string]$s.Text })
-    $box.Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Return') { $e.Handled = $true; Start-GuiAppSearch } })
+    $box.Add_KeyDown({
+        param($s, $e)
+        if ($e.Key -eq 'Return') { $e.Handled = $true; Start-GuiAppSearch }
+        elseif ($e.Key -eq 'Escape') { $e.Handled = $true; Set-GuiAppSearchOpen $false }
+    })
     $go.Add_Click({ Start-GuiAppSearch })
+    $closeBtn.Add_Click({ Set-GuiAppSearchOpen $false })
+    $pinId.Add_Click({
+        $q = ([string]$script:GuiAppQuery).Trim()
+        if ($q -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*\.[A-Za-z0-9._+\-]+$') { $script:GuiAppStatus = 'That does not look like a winget id (it looks like Vendor.App). Use Search instead.'; Show-GuiApps -Redraw; return }
+        $known = $false
+        foreach ($x in @($script:GuiAppExtra)) { if ([string]$x[0] -eq $q) { $known = $true } }
+        if (-not $known) { [void]$script:GuiAppExtra.Add(@($q, $q)) }
+        $script:GuiAppPins[$q] = $q
+        $script:GuiAppStatus = ('Pinned {0}. It is checked when it installs - a wrong id shows up as failed.' -f $q)
+        Show-GuiApps -Redraw
+    })
 
-    if ($script:GuiAppStatus) {
-        $st = New-Object Windows.Controls.TextBlock
-        $st.Text = [string]$script:GuiAppStatus
-        $st.FontSize = 12
-        $st.Margin = New-Object Windows.Thickness 2, 0, 0, 6
-        $st.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
-        [void]$page.Children.Add($st)
-    }
-    if (@($script:GuiAppResults).Count -gt 0) {
-        Add-GuiHomeHeading $page 'SEARCH RESULTS'
-        foreach ($r in @($script:GuiAppResults)) {
-            $detail = [string]$r[0]
-            if ($r[2]) { $detail += ('   v' + $r[2]) }
-            if ($r[3]) { $detail += ('   ' + $r[3]) }
-            [void]$page.Children.Add((New-GuiAppRow ([string]$r[0]) ([string]$r[1]) $detail))
+    # ---- the tiles ----
+    $tileIndex = 0
+    $addGrid = {
+        param($Title, $Items, $WithSub)
+        if (@($Items).Count -eq 0) { return }
+        Add-GuiHomeHeading $page $Title
+        $wrap = New-Object Windows.Controls.WrapPanel
+        foreach ($it in @($Items)) {
+            $sub = [string]$it[0]
+            if ($WithSub -and $it.Count -gt 2 -and $it[2]) { $sub += ('   v' + $it[2]) }
+            if ($WithSub -and $it.Count -gt 3 -and $it[3]) { $sub += ('   ' + $it[3]) }
+            $tile = New-GuiAppTile ([string]$it[0]) ([string]$it[1]) $sub
+            if ($animate) { $tile.Opacity = 0.0; Start-GuiFadeIn $tile ([Math]::Min($script:GuiAppTileN * 14, 420)); $script:GuiAppTileN++ }
+            [void]$wrap.Children.Add($tile)
         }
+        [void]$page.Children.Add($wrap)
     }
-
+    $script:GuiAppTileN = 0
+    if (@($script:GuiAppResults).Count -gt 0) {
+        & $addGrid 'SEARCH RESULTS' $script:GuiAppResults $true
+    }
+    if ($script:GuiAppExtra.Count -gt 0) { & $addGrid 'ADDED BY ID' $script:GuiAppExtra.ToArray() $false }
+    if (@($script:GuiAppFav).Count -gt 0) { & $addGrid 'MY FAVOURITES' $script:GuiAppFav $false }
     $catalog = $script:GuiAppList
     if (-not $catalog) { $catalog = Get-GuiAppDefaults }
-    foreach ($cat in @($catalog.Keys)) {
-        Add-GuiHomeHeading $page ([string]$cat).ToUpper()
-        foreach ($it in @($catalog[$cat])) { [void]$page.Children.Add((New-GuiAppRow ([string]$it[0]) ([string]$it[1]) ([string]$it[0]))) }
-    }
+    foreach ($cat in @($catalog.Keys)) { & $addGrid ([string]$cat).ToUpper() $catalog[$cat] $false }
+    if ($animate) { Start-GuiFadeIn $hero 0; Start-GuiFadeIn $tools 60 }
     if ($hadFocus) { try { [void]$box.Focus(); $box.CaretIndex = $box.Text.Length } catch { } }
 }
 
@@ -4199,7 +4550,14 @@ function script:Show-GuiMenu {
     $script:GuiAppStatus   = ''
     $script:GuiAppQuery    = ''
     $script:GuiAppList     = $null
-    $script:GuiAppTask     = $null
+    $script:GuiAppTasks    = @{ List = $null; Fav = $null }
+    $script:GuiAppFav      = @()                             # your favourites (my-apps.json)
+    $script:GuiAppAuto     = @{}                             # favourites already pinned once (so unpinning one sticks)
+    $script:GuiAppExtra    = New-Object System.Collections.ArrayList     # ids pinned by hand
+    $script:GuiAppState    = @{}                             # id -> queued / installing / done / failed
+    $script:GuiAppTiles    = @{}                             # id -> the tiles showing it
+    $script:GuiAppProgress = ''
+    $script:GuiAppSearchOpen = $false
     $script:GuiAppListTried = $false
     $script:GuiAppsBox     = $null
     $script:GuiCompact     = [bool](Get-Prop $script:Config 'Compact' $false)
