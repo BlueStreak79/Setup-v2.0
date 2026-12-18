@@ -1,0 +1,134 @@
+{
+  "Browsers": [
+    {
+      "Id": "Google.Chrome",
+      "Name": "Google Chrome"
+    },
+    {
+      "Id": "Mozilla.Firefox",
+      "Name": "Mozilla Firefox"
+    },
+    {
+      "Id": "Brave.Brave",
+      "Name": "Brave"
+    },
+    {
+      "Id": "Opera.Opera",
+      "Name": "Opera"
+    }
+  ],
+  "Everyday": [
+    {
+      "Id": "7zip.7zip",
+      "Name": "7-Zip"
+    },
+    {
+      "Id": "RARLab.WinRAR",
+      "Name": "WinRAR"
+    },
+    {
+      "Id": "VideoLAN.VLC",
+      "Name": "VLC media player"
+    },
+    {
+      "Id": "Notepad++.Notepad++",
+      "Name": "Notepad++"
+    },
+    {
+      "Id": "Adobe.Acrobat.Reader.64-bit",
+      "Name": "Adobe Acrobat Reader"
+    },
+    {
+      "Id": "voidtools.Everything",
+      "Name": "Everything (file search)"
+    },
+    {
+      "Id": "Zoom.Zoom",
+      "Name": "Zoom"
+    },
+    {
+      "Id": "Telegram.TelegramDesktop",
+      "Name": "Telegram"
+    },
+    {
+      "Id": "Spotify.Spotify",
+      "Name": "Spotify"
+    }
+  ],
+  "Remote and support": [
+    {
+      "Id": "AnyDeskSoftwareGmbH.AnyDesk",
+      "Name": "AnyDesk"
+    },
+    {
+      "Id": "TeamViewer.TeamViewer",
+      "Name": "TeamViewer"
+    },
+    {
+      "Id": "RustDesk.RustDesk",
+      "Name": "RustDesk"
+    },
+    {
+      "Id": "Microsoft.PowerToys",
+      "Name": "PowerToys"
+    }
+  ],
+  "Runtimes": [
+    {
+      "Id": "Microsoft.VCRedist.2015+.x64",
+      "Name": "Visual C++ 2015-2022 (x64)"
+    },
+    {
+      "Id": "Microsoft.VCRedist.2015+.x86",
+      "Name": "Visual C++ 2015-2022 (x86)"
+    },
+    {
+      "Id": "Microsoft.DotNet.DesktopRuntime.8",
+      "Name": ".NET Desktop Runtime 8"
+    },
+    {
+      "Id": "Oracle.JavaRuntimeEnvironment",
+      "Name": "Java Runtime"
+    }
+  ],
+  "Hardware tools": [
+    {
+      "Id": "CPUID.CPU-Z",
+      "Name": "CPU-Z"
+    },
+    {
+      "Id": "REALiX.HWiNFO",
+      "Name": "HWiNFO"
+    },
+    {
+      "Id": "CrystalDewWorld.CrystalDiskInfo",
+      "Name": "CrystalDiskInfo"
+    },
+    {
+      "Id": "CrystalDewWorld.CrystalDiskMark",
+      "Name": "CrystalDiskMark"
+    },
+    {
+      "Id": "TechPowerUp.GPU-Z",
+      "Name": "GPU-Z"
+    }
+  ],
+  "Developer and media": [
+    {
+      "Id": "Microsoft.VisualStudioCode",
+      "Name": "Visual Studio Code"
+    },
+    {
+      "Id": "Git.Git",
+      "Name": "Git"
+    },
+    {
+      "Id": "Python.Python.3.12",
+      "Name": "Python 3.12"
+    },
+    {
+      "Id": "OBSProject.OBSStudio",
+      "Name": "OBS Studio"
+    }
+  ]
+}
