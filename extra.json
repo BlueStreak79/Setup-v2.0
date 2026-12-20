@@ -64,6 +64,7 @@
           "Desc": "Activate Office using MassGrave(OHook)",
           "Type": "ps1",
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Off.ps1",
+          "Icon": "key",
           "OneClick": false,
           "Enabled": true,
           "Sha256": "c281daf4aa977862b6d05f9b1f618c69771b9b375101d549ee6bbb9df1c436b1"
