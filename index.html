@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="aurora">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blue's Setup - set up a fresh Windows PC in minutes</title>
+<meta name="description" content="Blue's Setup is a one-line PowerShell toolkit that sets up a freshly installed Windows 10 or 11 PC: one-click setup, live dashboard, winget apps, System Check and more. Nothing stays on the PC.">
+<meta property="og:title" content="Blue's Setup">
+<meta property="og:description" content="Set up a fresh Windows PC with one line of PowerShell.">
+<meta name="theme-color" content="#0A0513">
+<style>
+:root{--bg:#0A0513;--panel:#0E071B;--card:#170C2B;--hover:#241540;--text:#F3EEFF;--dim:#9A8DB8;--accent:#A78BFA;--border:#3A2670;--g1:#7C3AED;--g2:#06B6D4;--good:#34D399;--warn:#FBBF24;--bad:#FB7185;--onGrad:#fff}
+[data-theme=ocean]{--bg:#EEF8FF;--panel:#DBEFFF;--card:#FFFFFF;--hover:#C4E4FF;--text:#0B2A44;--dim:#5B7C99;--accent:#0891B2;--border:#9FD0F5;--g1:#06B6D4;--g2:#6366F1;--good:#047857;--warn:#B45309;--bad:#DC2626}
+[data-theme=oceandark]{--bg:#07182B;--panel:#0B2340;--card:#0F2E52;--hover:#174071;--text:#E6F4FF;--dim:#7FA3C4;--accent:#22D3EE;--border:#1E5A94;--g1:#06B6D4;--g2:#6366F1;--good:#34D399;--warn:#FBBF24;--bad:#FB7185}
+[data-theme=candy]{--bg:#FFF3FA;--panel:#FFE4F3;--card:#FFFFFF;--hover:#FFD3EA;--text:#3B1D4A;--dim:#8A6AA0;--accent:#E11D8F;--border:#F0A6D2;--g1:#FF4D9D;--g2:#7C5CFF;--good:#059669;--warn:#D97706;--bad:#DC2626}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;transition:background .3s,color .3s}
+a{color:var(--accent)}
+.i{fill:currentColor;vertical-align:middle;flex:none}
+.wrap{max-width:1080px;margin:0 auto;padding:0 22px}
+header.top{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(10px);border-bottom:2px solid transparent;border-image:linear-gradient(90deg,var(--g1),var(--g2)) 1}
+header.top .wrap{display:flex;align-items:center;gap:18px;height:58px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:19px;color:var(--text);text-decoration:none}
+.brand .i{color:#3B82F6}
+nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+nav a{color:var(--dim);text-decoration:none;padding:6px 11px;border-radius:9px;font-size:14px}
+nav a:hover{background:var(--hover);color:var(--text)}
+.themes{display:flex;gap:6px;margin-left:8px}
+.themes button{width:22px;height:22px;border-radius:50%;border:2px solid var(--border);cursor:pointer;padding:0}
+.themes button[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:2px}
+.hero{padding:76px 0 54px;text-align:center}
+.grad{background:linear-gradient(90deg,var(--g1),var(--g2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero h1{font-size:clamp(38px,7vw,68px);line-height:1.08;margin:0 0 16px;display:flex;gap:14px;justify-content:center;align-items:center;flex-wrap:wrap}
+.hero h1 .i{color:#3B82F6;width:1em;height:1em}
+.hero p.lead{max-width:680px;margin:0 auto 30px;font-size:19px;color:var(--dim)}
+.cmd{display:flex;align-items:center;gap:10px;max-width:560px;margin:0 auto;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:10px 10px 10px 18px;font-family:Consolas,"Cascadia Mono",monospace;font-size:18px;text-align:left}
+.cmd code{flex:1;overflow-x:auto;white-space:nowrap}
+.cmd .p{color:var(--accent)}
+button.btn{font:inherit;font-weight:600;border:0;border-radius:10px;padding:9px 16px;cursor:pointer;color:var(--onGrad);background:linear-gradient(90deg,var(--g1),var(--g2));display:inline-flex;gap:7px;align-items:center}
+button.btn:hover{filter:brightness(1.1)}
+.note{color:var(--dim);font-size:14px;margin-top:14px}
+section{padding:54px 0}
+section h2{font-size:clamp(26px,4vw,36px);margin:0 0 6px}
+section .sub{color:var(--dim);margin:0 0 28px;max-width:720px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;transition:transform .15s,background .15s}
+.card:hover{background:var(--hover);transform:translateY(-3px)}
+.card h3{margin:12px 0 6px;font-size:18px}.card p{margin:0;color:var(--dim);font-size:15px}
+.ico{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,var(--g1),var(--g2))}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;counter-reset:s}
+.step{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px 20px 20px 66px;position:relative}
+.step:before{counter-increment:s;content:counter(s);position:absolute;left:18px;top:18px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;background:linear-gradient(135deg,var(--g1),var(--g2))}
+.step h3{margin:0 0 4px}.step p{margin:0;color:var(--dim);font-size:15px}
+/* window mock */
+.mock{background:var(--bg);border:1px solid var(--border);border-radius:14px;overflow:hidden;box-shadow:0 22px 60px rgba(0,0,0,.35)}
+.mock .bar{background:var(--panel);padding:12px 16px;border-bottom:2px solid transparent;border-image:linear-gradient(90deg,var(--g1),var(--g2)) 1;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.mock .bar b{font-size:22px;display:flex;gap:8px;align-items:center}
+.mock .bar b .i{color:#3B82F6}
+.chip{background:var(--card);border:1px solid var(--border);border-radius:9px;padding:3px 10px;font-size:12px;color:var(--dim);display:inline-flex;gap:6px;align-items:center}
+.mock .body{display:grid;grid-template-columns:190px 1fr;min-height:330px}
+.mock .side{background:var(--panel);padding:12px;display:flex;flex-direction:column;gap:4px}
+.mock .side div{padding:8px 10px;border-radius:9px;font-size:14px;display:flex;gap:9px;align-items:center;color:var(--text)}
+.mock .side div.on{background:linear-gradient(90deg,var(--g1),var(--g2));color:#fff}
+.mock .main{padding:16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.tile{background:var(--card);border:1px solid var(--border);border-radius:13px;padding:12px}
+.tile small{color:var(--dim);display:flex;gap:6px;align-items:center}
+.tile strong{font-size:24px;display:block;margin:2px 0 6px}
+.meter{height:6px;border-radius:4px;background:var(--hover);overflow:hidden}.meter i{display:block;height:100%;background:linear-gradient(90deg,var(--g1),var(--g2));border-radius:4px}
+.toggles{display:flex;gap:18px;flex-wrap:wrap;margin-top:18px;color:var(--dim);font-size:13px;align-items:center}
+.sw{display:inline-block;width:44px;height:22px;border-radius:11px;background:linear-gradient(90deg,var(--g1),var(--g2));position:relative;vertical-align:middle;margin-left:8px}
+.sw:after{content:"";position:absolute;top:3px;left:25px;width:16px;height:16px;border-radius:50%;background:#fff}
+.sw.off{background:var(--dim)}.sw.off:after{left:3px}.sw.three{width:64px}.sw.three:after{left:24px}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.key{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 14px}
+kbd{font:600 13px Consolas,monospace;min-width:34px;text-align:center;background:var(--hover);border:1px solid var(--border);border-bottom-width:3px;border-radius:7px;padding:2px 8px;white-space:nowrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:760px){.two{grid-template-columns:1fr}.mock .body{grid-template-columns:1fr}.mock .side{display:none}nav{display:none}}
+pre{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px;overflow-x:auto;font:14px/1.5 Consolas,"Cascadia Mono",monospace;margin:10px 0}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:22px}
+.panel h3{margin-top:0}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border)}th{color:var(--dim);font-weight:600}
+details{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin-bottom:10px}
+summary{cursor:pointer;font-weight:600}details p{color:var(--dim);margin:8px 0 0}
+footer{border-top:1px solid var(--border);padding:34px 0 50px;color:var(--dim);font-size:14px;background:var(--panel)}
+footer .wrap{display:flex;gap:24px;flex-wrap:wrap;justify-content:space-between}
+.ok{color:var(--good)}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="#top"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z"/></svg> Blue's Setup</a>
+<nav><a href="#features">Features</a><a href="#how">How it works</a><a href="#tour">Tour</a><a href="#safety">Safety</a><a href="#custom">Customise</a><a href="#keys">Keys</a><a href="#faq">FAQ</a></nav>
+<div class="themes" role="group" aria-label="Page theme">
+<button title="Aurora (dark)" data-t="aurora" style="background:linear-gradient(135deg,#7C3AED,#06B6D4)" aria-pressed="true"></button>
+<button title="Colourful Ocean" data-t="ocean" style="background:linear-gradient(135deg,#06B6D4,#6366F1)" aria-pressed="false"></button>
+<button title="Colourful Ocean Dark" data-t="oceandark" style="background:linear-gradient(135deg,#0F2E52,#22D3EE)" aria-pressed="false"></button>
+<button title="Colourful Candy" data-t="candy" style="background:linear-gradient(135deg,#FF4D9D,#7C5CFF)" aria-pressed="false"></button>
+</div></div></header>
+
+<main id="top">
+<div class="hero"><div class="wrap">
+<h1><svg class="i" width="64" height="64" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z"/></svg><span class="grad">Blue's Setup</span></h1>
+<p class="lead">Set up a freshly installed Windows 10 or 11 PC with one line of PowerShell. Nothing stays on the PC: every file goes to a temp folder and is deleted when you close it.</p>
+<div class="cmd"><code><span class="p">PS&gt;</span> irm bit.ly/bluset2 | iex</code><button class="btn" id="copy"><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z"/></svg><span>Copy</span></button></div>
+<p class="note">Open PowerShell on the new PC, paste, press Enter. Windows 10 (1809 or newer) and Windows 11, PowerShell 5.1 or later.</p>
+</div></div>
+
+<section id="features"><div class="wrap">
+<h2>Everything a fresh PC needs</h2>
+<p class="sub">Built by a technician who sets up PCs all day, so every part is fast, forgiving and works without touching the keyboard much.</p>
+<div class="grid"><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.13 22.19L11.5 18.36C13.07 17.78 14.54 17 15.9 16.09L13.13 22.19M5.64 12.5L1.81 10.87L7.91 8.1C7 9.46 6.22 10.93 5.64 12.5M21.61 2.39C21.61 2.39 16.66 .269 11 5.93C8.81 8.12 7.5 10.53 6.65 12.64C6.37 13.39 6.56 14.21 7.11 14.77L9.24 16.89C9.79 17.45 10.61 17.63 11.36 17.35C13.5 16.53 15.88 15.19 18.07 13C23.73 7.34 21.61 2.39 21.61 2.39M14.54 9.46C13.76 8.68 13.76 7.41 14.54 6.63S16.59 5.85 17.37 6.63C18.14 7.41 18.15 8.68 17.37 9.46C16.59 10.24 15.32 10.24 14.54 9.46M8.88 16.53L7.47 15.12L8.88 16.53M6.24 22L9.88 18.36C9.54 18.27 9.21 18.12 8.91 17.91L4.83 22H6.24M2 22H3.41L8.18 17.24L6.76 15.83L2 20.59V22M2 19.17L6.09 15.09C5.88 14.79 5.73 14.47 5.64 14.12L2 17.76V19.17Z"/></svg></div><h3>One-click setup</h3><p>A tick-list of every tool, grouped by menu, with your defaults pre-ticked. Untick, tick extras, press Start. Windows settings can be chosen one by one.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z"/></svg></div><h3>Live Home dashboard</h3><p>CPU, memory, disk and network tiles update every second with a 60-second graph. Click any tile for details: disk health, memory modules, battery cycles, missing drivers.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3Z"/></svg></div><h3>Post-setup checklist</h3><p>Licence status, updates waiting, restart, drivers, antivirus, BitLocker, internet, free space, battery health, power plan, time zone and default browser, in one view.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M21,16.5C21,16.88 20.79,17.21 20.47,17.38L12.57,21.82C12.41,21.94 12.21,22 12,22C11.79,22 11.59,21.94 11.43,21.82L3.53,17.38C3.21,17.21 3,16.88 3,16.5V7.5C3,7.12 3.21,6.79 3.53,6.62L11.43,2.18C11.59,2.06 11.79,2 12,2C12.21,2 12.41,2.06 12.57,2.18L20.47,6.62C20.79,6.79 21,7.12 21,7.5V16.5M12,4.15L10.11,5.22L16,8.61L17.96,7.5L12,4.15M6.04,7.5L12,10.85L13.96,9.75L8.08,6.35L6.04,7.5M5,15.91L11,19.29V12.58L5,9.21V15.91M19,15.91V9.21L13,12.58V19.29L19,15.91Z"/></svg></div><h3>Apps (winget)</h3><p>A small app store: pin common apps or search winget, install them together, retry only the ones that failed. Your usual set can be saved and pinned automatically.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z"/></svg></div><h3>System Check</h3><p>A guided pre-delivery test: automatic hardware check, screen dead-pixel colours, keyboard, touchpad, camera, speakers, ports and charger. Any step can be skipped.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z"/></svg></div><h3>NetDoctor</h3><p>Fix a broken connection with ready cards: report, auto-fix, quick or full repair, speed test, DNS, SFC and DISM.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M17,9H7V7H17M17,13H7V11H17M14,17H7V15H14M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3Z"/></svg></div><h3>Handover report</h3><p>Copy or save a plain-text report with the PC details, storage, memory, battery, checklist, what ran and what failed.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z"/></svg></div><h3>Retry failed items</h3><p>If a tool fails, only the failed ones run again. No need to start the whole list over.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M20,19V7H4V19H20M20,3A2,2 0 0,1 22,5V19A2,2 0 0,1 20,21H4A2,2 0 0,1 2,19V5C2,3.89 2.9,3 4,3H20M13,17V15H18V17H13M9.58,13L5.57,9H8.4L11.7,12.3C12.09,12.69 12.09,13.33 11.7,13.72L8.42,17H5.59L9.58,13Z"/></svg></div><h3>Text menu too</h3><p>Prefer the keyboard? The same menus and numbering run in a plain text menu. It also starts by itself if the window cannot open.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5,12A1.5,1.5 0 0,1 16,10.5A1.5,1.5 0 0,1 17.5,9A1.5,1.5 0 0,1 19,10.5A1.5,1.5 0 0,1 17.5,12M14.5,8A1.5,1.5 0 0,1 13,6.5A1.5,1.5 0 0,1 14.5,5A1.5,1.5 0 0,1 16,6.5A1.5,1.5 0 0,1 14.5,8M9.5,8A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 9.5,5A1.5,1.5 0 0,1 11,6.5A1.5,1.5 0 0,1 9.5,8M6.5,12A1.5,1.5 0 0,1 5,10.5A1.5,1.5 0 0,1 6.5,9A1.5,1.5 0 0,1 8,10.5A1.5,1.5 0 0,1 6.5,12M12,3A9,9 0 0,0 3,12A9,9 0 0,0 12,21A1.5,1.5 0 0,0 13.5,19.5C13.5,19.11 13.35,18.76 13.11,18.5C12.88,18.23 12.73,17.88 12.73,17.5A1.5,1.5 0 0,1 14.23,16H16A5,5 0 0,0 21,11C21,6.58 16.97,3 12,3Z"/></svg></div><h3>30 themes</h3><p>Dark, colourful and light themes, from Aurora to Colourful Ocean and its dark twin. Pick one from the menu or set a default in config.json.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M22.7,19L13.6,9.9C14.5,7.6 14,4.9 12.1,3C10.1,1 7.1,0.6 4.7,1.7L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1C4.8,14 7.5,14.5 9.8,13.6L18.9,22.7C19.3,23.1 19.9,23.1 20.3,22.7L22.6,20.4C23.1,20 23.1,19.3 22.7,19Z"/></svg></div><h3>Your own tools</h3><p>Add your tools through extra.json or tools.local.json. They appear in the menus with a picture of your choice.</p></article><article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1Z"/></svg></div><h3>Safe by design</h3><p>Everything runs from GitHub into a temp folder and is deleted afterwards. Tool files are checked with SHA-256 before they run.</p></article></div>
+</div></section>
+
+<section id="how"><div class="wrap">
+<h2>How it works</h2>
+<p class="sub">Nothing to download first and nothing to uninstall afterwards.</p>
+<div class="steps">
+<div class="step"><h3>Paste one line</h3><p>The short link points to the launcher on GitHub, so it never changes when the tools are updated.</p></div>
+<div class="step"><h3>A window opens</h3><p>A Home dashboard, menus of tools, one-click setup, apps and System Check. A text menu starts instead if the window cannot.</p></div>
+<div class="step"><h3>Pick, run, hand over</h3><p>Tick what you want and press Start. Watch the Live activity panel, then copy or save the handover report.</p></div>
+<div class="step"><h3>Close it</h3><p>Everything downloaded is removed from the temp folder. The PC is left clean.</p></div>
+</div>
+<p class="note">Prefer the full address? <code>irm https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/Run.ps1 | iex</code></p>
+</div></section>
+
+<section id="tour"><div class="wrap">
+<h2>A look inside</h2>
+<p class="sub">A themed window with a live dashboard. The preview below is drawn with the page's own theme: use the coloured dots at the top to try them.</p>
+<div class="mock" role="img" aria-label="Illustration of the Blue's Setup window">
+<div class="bar"><b><svg class="i" width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z"/></svg><span class="grad">Blue's Setup</span></b>
+<span class="chip"><svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z"/></svg> Model: Example laptop</span><span class="chip"><svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M2,6H4V18H2V6M5,6H6V18H5V6M7,6H10V18H7V6M11,6H12V18H11V6M14,6H16V18H14V6M17,6H20V18H17V6M21,6H22V18H21V6Z"/></svg> Serial number</span><span class="chip"><svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M17,17H7V7H17M21,11V9H19V7C19,5.89 18.1,5 17,5H15V3H13V5H11V3H9V5H7C5.89,5 5,5.89 5,7V9H3V11H5V13H3V15H5V17A2,2 0 0,0 7,19H9V21H11V19H13V21H15V19H17A2,2 0 0,0 19,17V15H21V13H19V11M13,13H11V11H13M15,9H9V15H15V9Z"/></svg> 16 GB</span><span class="chip"><svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3,12V6.75L9,5.43V11.91L3,12M20,3V11.75L10,11.9V5.21L20,3M3,13L9,13.09V19.9L3,18.75V13M20,13.25V22L10,20.09V13.1L20,13.25Z"/></svg> Windows 11</span>
+<span class="chip" style="margin-left:auto"><svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1Z"/></svg> Administrator</span></div>
+<div class="body"><div class="side">
+<div class="on"><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z"/></svg> Home</div><div><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.13 22.19L11.5 18.36C13.07 17.78 14.54 17 15.9 16.09L13.13 22.19M5.64 12.5L1.81 10.87L7.91 8.1C7 9.46 6.22 10.93 5.64 12.5M21.61 2.39C21.61 2.39 16.66 .269 11 5.93C8.81 8.12 7.5 10.53 6.65 12.64C6.37 13.39 6.56 14.21 7.11 14.77L9.24 16.89C9.79 17.45 10.61 17.63 11.36 17.35C13.5 16.53 15.88 15.19 18.07 13C23.73 7.34 21.61 2.39 21.61 2.39M14.54 9.46C13.76 8.68 13.76 7.41 14.54 6.63S16.59 5.85 17.37 6.63C18.14 7.41 18.15 8.68 17.37 9.46C16.59 10.24 15.32 10.24 14.54 9.46M8.88 16.53L7.47 15.12L8.88 16.53M6.24 22L9.88 18.36C9.54 18.27 9.21 18.12 8.91 17.91L4.83 22H6.24M2 22H3.41L8.18 17.24L6.76 15.83L2 20.59V22M2 19.17L6.09 15.09C5.88 14.79 5.73 14.47 5.64 14.12L2 17.76V19.17Z"/></svg> One-click setup</div><div><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M21,16.5C21,16.88 20.79,17.21 20.47,17.38L12.57,21.82C12.41,21.94 12.21,22 12,22C11.79,22 11.59,21.94 11.43,21.82L3.53,17.38C3.21,17.21 3,16.88 3,16.5V7.5C3,7.12 3.21,6.79 3.53,6.62L11.43,2.18C11.59,2.06 11.79,2 12,2C12.21,2 12.41,2.06 12.57,2.18L20.47,6.62C20.79,6.79 21,7.12 21,7.5V16.5M12,4.15L10.11,5.22L16,8.61L17.96,7.5L12,4.15M6.04,7.5L12,10.85L13.96,9.75L8.08,6.35L6.04,7.5M5,15.91L11,19.29V12.58L5,9.21V15.91M19,15.91V9.21L13,12.58V19.29L19,15.91Z"/></svg> Apps (winget)</div><div><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z"/></svg> System Check</div><div><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M22.7,19L13.6,9.9C14.5,7.6 14,4.9 12.1,3C10.1,1 7.1,0.6 4.7,1.7L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1C4.8,14 7.5,14.5 9.8,13.6L18.9,22.7C19.3,23.1 19.9,23.1 20.3,22.7L22.6,20.4C23.1,20 23.1,19.3 22.7,19Z"/></svg> Tweaks</div><div><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z"/></svg> Network</div><div><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3Z"/></svg> Checklist</div></div>
+<div class="main"><div class="tiles">
+<div class="tile"><small><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M6,4H18V5H21V7H18V9H21V11H18V13H21V15H18V17H21V19H18V20H6V19H3V17H6V15H3V13H6V11H3V9H6V7H3V5H6V4M11,15V18H12V15H11M13,15V18H14V15H13M15,15V18H16V15H15Z"/></svg> CPU</small><strong>18%</strong><div class="meter"><i style="width:18%"></i></div></div>
+<div class="tile"><small><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M17,17H7V7H17M21,11V9H19V7C19,5.89 18.1,5 17,5H15V3H13V5H11V3H9V5H7C5.89,5 5,5.89 5,7V9H3V11H5V13H3V15H5V17A2,2 0 0,0 7,19H9V21H11V19H13V21H15V19H17A2,2 0 0,0 19,17V15H21V13H19V11M13,13H11V11H13M15,9H9V15H15V9Z"/></svg> Memory</small><strong>6.1 GB</strong><div class="meter"><i style="width:38%"></i></div></div>
+<div class="tile"><small><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M6,2H18A2,2 0 0,1 20,4V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V4A2,2 0 0,1 6,2M12,4A6,6 0 0,0 6,10C6,13.31 8.69,16 12.1,16L11.22,13.77C10.95,13.29 11.11,12.68 11.59,12.4L12.45,11.9C12.93,11.63 13.54,11.79 13.82,12.27L15.74,14.69C17.12,13.59 18,11.9 18,10A6,6 0 0,0 12,4M12,9A1,1 0 0,1 13,10A1,1 0 0,1 12,11A1,1 0 0,1 11,10A1,1 0 0,1 12,9M7,18A1,1 0 0,0 6,19A1,1 0 0,0 7,20A1,1 0 0,0 8,19A1,1 0 0,0 7,18M12.09,13.27L14.58,19.58L17.17,18.08L12.95,12.77L12.09,13.27Z"/></svg> Disk</small><strong>3%</strong><div class="meter"><i style="width:3%"></i></div></div>
+<div class="tile"><small><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z"/></svg> Network</small><strong>42 Mb/s</strong><div class="meter"><i style="width:55%"></i></div></div>
+<div class="tile"><small><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z"/></svg> Battery</small><strong>94%</strong><div class="meter"><i style="width:94%"></i></div></div>
+</div>
+<div class="toggles"><span>Details <span class="sw three"></span></span><span>Layout: Comfortable <span class="sw off"></span></span><span>Alerts <span class="sw"></span></span></div>
+</div></div></div></div></section>
+
+<section id="system"><div class="wrap">
+<div class="two">
+<div class="panel"><h3><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z"/></svg> System Check</h3><p>A guided test before a PC goes back to its owner. It knows a laptop from a desktop and words the page to match.</p>
+<table><tr><th>Step</th><th>What it does</th></tr>
+<tr><td>Automatic</td><td>Reads the machine by itself</td></tr><tr><td>Screen</td><td>Full-screen colours for dead pixels</td></tr><tr><td>Keyboard</td><td>Every key turns green; ghosting and double-press warnings</td></tr><tr><td>Touchpad, Camera</td><td>Quick checks, opens the Windows Camera</td></tr><tr><td>Speakers</td><td>Left, right or both</td></tr><tr><td>Ports and charger</td><td>Plug-in checklist</td></tr></table>
+<p style="margin-bottom:0">Each step: <b class="ok">It works</b>, <b>Problem</b> or <b>Skip</b>. Skipped tests are listed as skipped in the report.</p></div>
+<div class="panel"><h3><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z"/></svg> Menus and tools</h3><p>Tools live in categories, numbered automatically. Typical jobs are covered:</p>
+<ul><li>Windows settings, debloating and tweaks</li><li>Drivers, updates and activation checks</li><li>Network repair and speed test (NetDoctor)</li><li>Hardware tests and system information</li><li>Common apps through winget, with each app's own icon</li><li>Your own scripts and GUI tools</li></ul>
+<p style="margin-bottom:0">Touch screens scroll by finger, and the window works without a mouse too.</p></div>
+</div></div></section>
+
+<section id="safety"><div class="wrap">
+<h2>Safe by design</h2>
+<p class="sub">A technician tool has to be trustworthy on a customer's PC.</p>
+<div class="grid">
+<article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1Z"/></svg></div><h3>Checked before running</h3><p>Tool files carry a SHA-256 hash. A changed file is detected and downloaded fresh; a file that does not match is not run.</p></article>
+<article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.36,2.72L20.78,4.14L15.06,9.85C16.13,11.39 16.28,13.24 15.38,14.44L9.06,8.12C10.26,7.22 12.11,7.37 13.65,8.44L19.36,2.72M5.93,17.57C3.92,15.56 2.69,13.16 2.35,10.92L7.23,8.83L14.67,16.27L12.58,21.15C10.34,20.81 7.94,19.58 5.93,17.57Z"/></svg></div><h3>Leaves nothing behind</h3><p>Downloads go to a temp folder and are deleted when you close the window. Logs stay in one known folder you can open from the menu.</p></article>
+<article class="card"><div class="ico"><svg class="i" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z"/></svg></div><h3>Fails gracefully</h3><p>Downloads retry, can have backup links and are cached. Every click runs outside the window, so the window cannot freeze.</p></article>
+</div></div></section>
+
+<section id="custom"><div class="wrap">
+<h2>Make it yours</h2>
+<p class="sub">Everything is plain JSON in the repository. Edit it on GitHub and the next run shows the change.</p>
+<div class="two">
+<div class="panel"><h3><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M22.7,19L13.6,9.9C14.5,7.6 14,4.9 12.1,3C10.1,1 7.1,0.6 4.7,1.7L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1C4.8,14 7.5,14.5 9.8,13.6L18.9,22.7C19.3,23.1 19.9,23.1 20.3,22.7L22.6,20.4C23.1,20 23.1,19.3 22.7,19Z"/></svg> Add your own tool</h3><p>Put an entry in <code>extra.json</code> (or <code>tools.local.json</code>) with a name, a description and a file. Optionally add a picture with <code>"Icon"</code>.</p>
+<pre>{
+  "Name": "My Tool",
+  "Description": "What it does",
+  "Icon": "tweak"
+}</pre></div>
+<div class="panel"><h3><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5,12A1.5,1.5 0 0,1 16,10.5A1.5,1.5 0 0,1 17.5,9A1.5,1.5 0 0,1 19,10.5A1.5,1.5 0 0,1 17.5,12M14.5,8A1.5,1.5 0 0,1 13,6.5A1.5,1.5 0 0,1 14.5,5A1.5,1.5 0 0,1 16,6.5A1.5,1.5 0 0,1 14.5,8M9.5,8A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 9.5,5A1.5,1.5 0 0,1 11,6.5A1.5,1.5 0 0,1 9.5,8M6.5,12A1.5,1.5 0 0,1 5,10.5A1.5,1.5 0 0,1 6.5,9A1.5,1.5 0 0,1 8,10.5A1.5,1.5 0 0,1 6.5,12M12,3A9,9 0 0,0 3,12A9,9 0 0,0 12,21A1.5,1.5 0 0,0 13.5,19.5C13.5,19.11 13.35,18.76 13.11,18.5C12.88,18.23 12.73,17.88 12.73,17.5A1.5,1.5 0 0,1 14.23,16H16A5,5 0 0,0 21,11C21,6.58 16.97,3 12,3Z"/></svg> Pick a theme</h3><p>Set <code>"Theme"</code> in <code>config.json</code> to a name or a number from 1 to 30, or choose one from the window's menu. A theme can even bring its own backgrounds, so light themes work too.</p>
+<pre>"Theme": "Colourful Ocean Dark"</pre></div>
+</div></div></section>
+
+<section id="keys"><div class="wrap">
+<h2>Keyboard</h2>
+<p class="sub">Everything in the window can be reached without a mouse.</p>
+<div class="keys"><div class="key"><kbd>R</kbd><span>Retry only the failed items</span></div><div class="key"><kbd>K</kbd><span>Post-setup checklist</span></div><div class="key"><kbd>L</kbd><span>System Check</span></div><div class="key"><kbd>W</kbd><span>Apps (winget)</span></div><div class="key"><kbd>H</kbd><span>Home dashboard</span></div><div class="key"><kbd>C</kbd><span>Compact layout on or off</span></div><div class="key"><kbd>M</kbd><span>Open the menu</span></div><div class="key"><kbd>F5</kbd><span>Refresh</span></div><div class="key"><kbd>F6</kbd><span>Switch between the list and the page</span></div><div class="key"><kbd>F1</kbd><span>Keyboard help</span></div><div class="key"><kbd>/ or Ctrl+F</kbd><span>Search apps</span></div><div class="key"><kbd>Esc</kbd><span>Close a pop-up or a full-screen test</span></div></div>
+</div></section>
+
+<section id="faq"><div class="wrap">
+<h2>Questions</h2>
+<details><summary>Does it install anything permanently?</summary><p>No. The launcher and tools run from a temp folder that is deleted afterwards. Only the logs stay, in <code>C:\ProgramData\BlueSetup\logs</code>, and anything you install on purpose, such as apps through winget.</p></details>
+<details><summary>Which Windows versions work?</summary><p>Windows 10 version 1809 and later, and Windows 11, using the PowerShell that ships with Windows.</p></details>
+<details><summary>The window will not open. What now?</summary><p>The text menu starts instead and says why. You can also force it by setting <code>$env:BLUESETUP_CONSOLE = '1'</code> before running.</p></details>
+<details><summary>Where do I find the logs?</summary><p>Use the log button in the top-right menu, or open <code>C:\ProgramData\BlueSetup\logs</code>.</p></details>
+<details><summary>Can I run it offline?</summary><p>The launcher itself comes from GitHub, so a first run needs internet. Winget app tiles keep their coloured letter when icons cannot load.</p></details>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+<div><b style="color:var(--text)">Blue's Setup v2.0</b><br>Copyright &copy; 2026 Mustafa Merchant. All rights reserved.<br>May be used as published; not to be copied, modified, merged or published separately.</div>
+<div>Icons: Material Design Icons by Pictogrammers (Apache-2.0).<br><a href="https://github.com/BlueStreak79/Setup-v2.0">Source on GitHub</a> &middot; <a href="https://github.com/BlueStreak79/Setup-v2.0/blob/main/THIRD-PARTY-NOTICES.md">Third-party notices</a></div>
+</div></footer>
+
+<script>
+(function(){
+var r=document.documentElement,btns=document.querySelectorAll('.themes button');
+function set(t){r.setAttribute('data-theme',t);btns.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.t===t)});try{localStorage.setItem('bs-theme',t)}catch(e){}
+var m=document.querySelector('meta[name=theme-color]');if(m)m.content=getComputedStyle(r).getPropertyValue('--bg').trim()}
+btns.forEach(function(b){b.addEventListener('click',function(){set(b.dataset.t)})});
+try{var s=localStorage.getItem('bs-theme');if(s)set(s)}catch(e){}
+document.getElementById('copy').addEventListener('click',function(){
+var b=this,t='irm bit.ly/bluset2 | iex',done=function(){b.lastChild.textContent='Copied!';setTimeout(function(){b.lastChild.textContent='Copy'},1500)};
+if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){})}
+else{var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');done()}catch(e){}a.remove()}
+});
+})();
+</script>
+</body></html>

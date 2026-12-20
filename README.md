@@ -40,7 +40,7 @@ The main screen: **F** one-click setup, **1-4** the menus, **I** system informat
 
 ## The window
 
-- **3-line menu (top right):** switch to the text menu, reload the tool lists, open the log folder, move the Live activity panel (Right / Left / Bottom / Hide), clear it, and pick a theme (25, numbered).
+- **3-line menu (top right):** switch to the text menu, reload the tool lists, open the log folder, move the Live activity panel (Right / Left / Bottom / Hide), clear it, and pick a theme (30, numbered).
   The panel's edge can be dragged to make it bigger or smaller; the **Move** button on the panel cycles its position.
 - **Title bar:** this PC's model, serial, CPU, RAM, storage, graphics and Windows version with **Copy serial** / **Copy all**. The quick facts appear first, memory / drives / graphics a moment later.
 - **Live activity** is a plain, fast PowerShell-style log (a text box, so it stays quick even when a tool prints a lot) of everything that runs: the commands started, steps, process IDs and whatever the PowerShell tools print. PowerShell tools run hidden - this panel is where you watch them.
@@ -49,7 +49,7 @@ The main screen: **F** one-click setup, **1-4** the menus, **I** system informat
 - **Speed:** a helper PowerShell is kept loaded and waiting (and starts downloading the one-click tools), so a click starts a tool at once. Tool files are fetched without waiting for GitHub's cache; a changed file is detected by its hash and downloaded fresh.
 - Every click runs outside the window, so the window cannot freeze. If the window cannot open, the text menu starts and says why.
 
-The menu button in the top right folds from three bars into a cross while the menu is open. Inside the menu, every choice with one answer (details under the title, where the Live activity panel sits, layout, alerts) is a sliding switch: click an option and the coloured pill glides to it.
+The menu button in the top right folds from three bars into a cross while the menu is open. Inside the menu, the PC details (a 3-way switch), the layout and the alerts (on/off switches) are toggle switches with a sliding knob; the Live activity panel position uses the arrow pad.
 
 ## The text menu (same lists, same numbering)
 
