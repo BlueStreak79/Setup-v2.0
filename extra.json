@@ -22,6 +22,7 @@
           "OneClick": true,
           "Step": 1,
           "Enabled": true
+          "Icon": "key"
         },
         {
           "Id": "RAR-License",
@@ -33,6 +34,7 @@
           "OneClick": true,
           "Step": 2,
           "Enabled": true,
+          "Icon": "key"
           "Sha256": "f7dd1b012f90c56300789ad61705c816ab9e6380064433048bd3600b576e7137"
         },
         {
@@ -56,6 +58,7 @@
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Win.ps1",
           "OneClick": false,
           "Enabled": true,
+          "Icon": "key"
           "Sha256": "0ece8533aad2329c9a2587dc64c541be42618e0a028b5fd71234e35d267ebb56"
         },
         {
@@ -66,6 +69,7 @@
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Off.ps1",
           "OneClick": false,
           "Enabled": true,
+          "Icon": "key"
           "Sha256": "c281daf4aa977862b6d05f9b1f618c69771b9b375101d549ee6bbb9df1c436b1"
         }
       ]
