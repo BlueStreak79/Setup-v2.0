@@ -1533,7 +1533,7 @@ function script:New-GuiCard {
     # name + description
     $stack = New-Object Windows.Controls.StackPanel
     $name = New-Object Windows.Controls.TextBlock
-    Set-GuiIconText $name ([string]$tool.Name) (Resolve-GuiIcon ([string]$tool.Name) 'dot') 17 'Group'
+    Set-GuiIconText $name ([string]$tool.Name) (Get-GuiToolIconKey $Key 'dot') 17 'Group'
     $name.FontWeight = [Windows.FontWeights]::SemiBold
     $name.TextTrimming = 'CharacterEllipsis'
     $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
@@ -1550,7 +1550,7 @@ function script:New-GuiCard {
 
     # no pinned hash? a small * says so
     if ($script:Config.VerifyHashes -and @('group', 'menu') -notcontains $kind -and -not (Get-Prop $tool 'Sha256')) {
-        $name.Text = $name.Text + '  *'
+        [void]$name.Inlines.Add((New-Object Windows.Documents.Run '  *'))
         $card.ToolTip = 'No hash pinned - runs without an integrity check'
     }
 
@@ -1575,7 +1575,9 @@ function script:Show-GuiPage {
 
     $title = 'Tools'
     if ($MenuKey) { $title = [string]$script:Catalog[$MenuKey].Name }
-    $w.FindName('PageTitle').Text = $title
+    $ptKey = 'folder'
+    if ($MenuKey) { $ptKey = Get-GuiToolIconKey $MenuKey 'folder' }
+    Set-GuiPageTitle $title $ptKey
     if ($script:GuiStack.Count -gt 0) { $w.FindName('BackBtn').Visibility = 'Visible' } else { $w.FindName('BackBtn').Visibility = 'Collapsed' }
 
     $groups = Get-MenuLayout -MenuKey $MenuKey
@@ -1981,7 +1983,9 @@ function script:New-GuiLiveTile {
     $stack = New-Object Windows.Controls.StackPanel
 
     $t = New-Object Windows.Controls.TextBlock
-    $t.Text = $Title.ToUpper()
+    $liveIcon = ''
+    if ($Id -eq 'cpu') { $liveIcon = 'cpu' } elseif ($Id -eq 'ram') { $liveIcon = 'ram' } elseif ($Id -eq 'disk') { $liveIcon = 'disk' } elseif ($Id -eq 'net') { $liveIcon = 'wifi' } elseif ($Id -eq 'bat') { $liveIcon = 'battery' }
+    Set-GuiIconText $t $Title.ToUpper() $liveIcon 13 'Group'
     $t.ToolTip = $Title
     $t.FontSize = 10
     $t.FontWeight = [Windows.FontWeights]::SemiBold
@@ -2333,7 +2337,7 @@ function script:Show-GuiHome {
     $script:GuiMenuKey = ''
     $script:GuiStack.Clear()
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]
-    $w.FindName('PageTitle').Text = 'Home'
+    Set-GuiPageTitle 'Home' 'home'
     $w.FindName('BackBtn').Visibility = 'Collapsed'
     foreach ($navKey in @($script:GuiNav.Keys)) {
         $role = 'Card'
@@ -2644,7 +2648,7 @@ function script:Show-GuiHome {
                 $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad')
             } else { $b.Style = $w.FindResource('NavBtn') }
             $first = $false
-            $b.Content = (New-GuiIconBlock ([string]$script:Catalog[$key].Name) (Resolve-GuiIcon ([string]$script:Catalog[$key].Name) 'dot') 16 $icRole)
+            $b.Content = (New-GuiIconBlock ([string]$script:Catalog[$key].Name) (Get-GuiToolIconKey $key 'dot') 16 $icRole)
             $b.Padding = New-Object Windows.Thickness 14, 6, 14, 6
             $b.Margin = New-Object Windows.Thickness 0, 0, 8, 8
             $b.Tag = $key
@@ -3208,7 +3212,7 @@ function script:Show-GuiChecklist {
     $script:GuiPageKeys = New-Object Collections.Generic.List[string]
     $script:GuiMenuKey = ''
     $page.Children.Clear()
-    $w.FindName('PageTitle').Text = 'Post-setup checklist'
+    Set-GuiPageTitle 'Post-setup checklist' 'checklist'
     $w.FindName('BackBtn').Visibility = 'Visible'
 
     $items = @(Get-GuiChecklistItems)
@@ -3710,6 +3714,10 @@ function script:Get-GuiIconPath {
             'windows' = 'M3,12V6.75L9,5.43V11.91L3,12M20,3V11.75L10,11.9V5.21L20,3M3,13L9,13.09V19.9L3,18.75V13M20,13.25V22L10,20.09V13.1L20,13.25Z'
             'download' = 'M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z'
             'update' = 'M21,10.12H14.22L16.96,7.3C14.23,4.6 9.81,4.5 7.08,7.2C4.35,9.91 4.35,14.28 7.08,17C9.81,19.7 14.23,19.7 16.96,17C18.32,15.65 19,14.08 19,12.1H21C21,14.08 20.12,16.65 18.36,18.39C14.85,21.87 9.15,21.87 5.64,18.39C2.14,14.92 2.11,9.28 5.62,5.81C9.13,2.34 14.76,2.34 18.27,5.81L21,3V10.12M12.5,8V12.25L16,14.33L15.28,15.54L11,13V8H12.5Z'
+            'dleft' = 'M14,7L9,12L14,17V7Z'
+            'dright' = 'M10,17L15,12L10,7V17Z'
+            'ddown' = 'M7,10L12,15L17,10H7Z'
+            'hide' = 'M2,5.27L3.28,4L20,20.72L18.73,22L15.65,18.92C14.5,19.3 13.28,19.5 12,19.5C7,19.5 2.73,16.39 1,12C1.69,10.24 2.79,8.69 4.19,7.46L2,5.27M12,9A3,3 0 0,1 15,12C15,12.35 14.94,12.69 14.83,13L11,9.17C11.31,9.06 11.65,9 12,9M12,4.5C17,4.5 21.27,7.61 23,12C22.18,14.08 20.79,15.88 19,17.19L17.58,15.76C18.94,14.82 20.06,13.54 20.82,12C19.17,8.64 15.76,6.5 12,6.5C10.91,6.5 9.84,6.68 8.84,7L7.3,5.47C8.74,4.85 10.33,4.5 12,4.5M3.18,12C4.83,15.36 8.24,17.5 12,17.5C12.69,17.5 13.37,17.43 14,17.29L11.72,15C10.29,14.85 9.15,13.71 9,12.28L5.6,8.87C4.61,9.72 3.78,10.78 3.18,12Z'
         }
     }
     if ($script:GuiIconPaths.ContainsKey($Key)) { return [string]$script:GuiIconPaths[$Key] }
@@ -3721,6 +3729,9 @@ function script:Resolve-GuiIcon {
     param([string]$Name, [string]$Fallback = '')
     if (-not $script:GuiIconRules) {
         $script:GuiIconRules = @(
+            @('memtest|mem test|ram test|memory test|memory diag', 'ram'), @('\b365\b|office|word|excel|outlook|powerpoint', 'doc'),
+            @('showkey|keyplus|oemkey|product key', 'key'), @('connection|network|wi-?fi|internet|dns|speed test|ping', 'wifi'),
+            @('file repair|sfc|dism|titus|winutil|utility', 'tweak'),
             @('^home$', 'home'), @('system check', 'check'), @('checklist', 'checklist'), @('report|copy', 'report'), @('save', 'save'),
             @('apps|winget|installer|store', 'apps'), @('licen|activat|serial|oem|\bkeys?\b', 'key'), @('driver', 'driver'),
             @('restart|reload|refresh', 'refresh'), @('update', 'update'), @('debloat|clean|clear|remove|uninstall', 'broom'),
@@ -3739,6 +3750,21 @@ function script:Resolve-GuiIcon {
     $n = $Name.ToLower()
     foreach ($r in $script:GuiIconRules) { if ($n -match $r[0]) { return [string]$r[1] } }
     return $Fallback
+}
+
+function script:Get-GuiToolIconKey {
+    # The icon key for a catalogue entry: its own "Icon" field if it has one, otherwise picked from its name.
+    param([string]$Key, [string]$Fallback = 'dot')
+    $t = $script:Catalog[$Key]
+    if (-not $t) { return $Fallback }
+    $own = [string](Get-Prop $t 'Icon' '')
+    if ($own) { return $own }
+    return (Resolve-GuiIcon ([string]$t.Name) $Fallback)
+}
+
+function script:Set-GuiPageTitle {
+    param([string]$Text, [string]$Key)
+    Set-GuiIconText ($script:GuiWindow.FindName('PageTitle')) $Text $Key 24 'Group'
 }
 
 function script:New-GuiIconShape {
@@ -4035,7 +4061,7 @@ function script:Show-GuiLaptop {
     $script:GuiMenuKey = ''
     $script:GuiApplyBtn = $null; $script:GuiBtnAll = $null; $script:GuiBtnDefaults = $null; $script:GuiBtnNone = $null
     $page.Children.Clear()
-    $w.FindName('PageTitle').Text = 'System Check'
+    Set-GuiPageTitle 'System Check' 'check'
     $w.FindName('BackBtn').Visibility = 'Collapsed'
     foreach ($navKey in @($script:GuiNav.Keys)) {
         $role = 'Card'
@@ -4897,6 +4923,89 @@ function script:Switch-GuiAppPin {
     Update-GuiAppsBar
 }
 
+function script:Get-GuiAppDomain {
+    # Where an app's own icon can be found: its website. A curated list first, then a guess from the publisher name.
+    param([string]$Id)
+    if (-not $script:GuiAppDomains) {
+        $script:GuiAppDomains = @{
+            'google.chrome' = 'https://www.google.com/chrome/'; 'mozilla.firefox' = 'firefox.com'; 'brave.brave' = 'brave.com'; 'opera.opera' = 'opera.com'
+            '7zip.7zip' = '7-zip.org'; 'rarlab.winrar' = 'win-rar.com'; 'videolan.vlc' = 'videolan.org'; 'notepad++.notepad++' = 'notepad-plus-plus.org'
+            'adobe.acrobat.reader.64-bit' = 'adobe.com'; 'voidtools.everything' = 'voidtools.com'; 'zoom.zoom' = 'zoom.us'; 'telegram.telegramdesktop' = 'telegram.org'
+            'spotify.spotify' = 'spotify.com'; 'anydesksoftwaregmbh.anydesk' = 'anydesk.com'; 'teamviewer.teamviewer' = 'teamviewer.com'; 'rustdesk.rustdesk' = 'rustdesk.com'
+            'microsoft.powertoys' = 'https://github.com/microsoft/PowerToys'; 'cpuid.cpu-z' = 'cpuid.com'; 'realix.hwinfo' = 'hwinfo.com'
+            'crystaldewworld.crystaldiskinfo' = 'crystalmark.info'; 'crystaldewworld.crystaldiskmark' = 'crystalmark.info'; 'techpowerup.gpu-z' = 'techpowerup.com'
+            'microsoft.visualstudiocode' = 'code.visualstudio.com'; 'git.git' = 'git-scm.com'; 'obsproject.obsstudio' = 'obsproject.com'; 'oracle.javaruntimeenvironment' = 'java.com'
+        }
+        $script:GuiAppPublishers = @{
+            'microsoft' = 'microsoft.com'; 'google' = 'google.com'; 'mozilla' = 'mozilla.org'; 'adobe' = 'adobe.com'; 'oracle' = 'oracle.com'; 'apple' = 'apple.com'
+            'valve' = 'steampowered.com'; 'discord' = 'discord.com'; 'slack' = 'slack.com'; 'notion' = 'notion.so'; 'dropbox' = 'dropbox.com'; 'jetbrains' = 'jetbrains.com'
+            'github' = 'github.com'; 'python' = 'python.org'; 'openjs' = 'nodejs.org'; 'nvidia' = 'nvidia.com'; 'amd' = 'amd.com'; 'intel' = 'intel.com'
+            'logitech' = 'logitech.com'; 'qbittorrent' = 'qbittorrent.org'; 'audacity' = 'audacityteam.org'; 'gimp' = 'gimp.org'; 'inkscape' = 'inkscape.org'
+            'thedocumentfoundation' = 'libreoffice.org'; 'whatsapp' = 'whatsapp.com'; 'openwhispersystems' = 'signal.org'; 'putty' = 'putty.org'; 'winscp' = 'winscp.net'
+            'filezilla' = 'filezilla-project.org'; 'sumatrapdf' = 'sumatrapdfreader.org'; 'foxit' = 'foxit.com'; 'malwarebytes' = 'malwarebytes.com'; 'avast' = 'avast.com'
+            'bitdefender' = 'bitdefender.com'; 'eset' = 'eset.com'; 'kaspersky' = 'kaspersky.com'; 'figma' = 'figma.com'; 'postman' = 'postman.com'; 'docker' = 'docker.com'
+            'wireshark' = 'wireshark.org'; 'nextcloud' = 'nextcloud.com'; 'obsidian' = 'obsidian.md'; 'canonical' = 'ubuntu.com'; 'vmware' = 'vmware.com'
+            'epicgames' = 'epicgames.com'; 'ubisoft' = 'ubisoft.com'; 'blizzard' = 'blizzard.com'; 'eaplayer' = 'ea.com'; 'hp' = 'hp.com'; 'dell' = 'dell.com'; 'lenovo' = 'lenovo.com'
+            'realtek' = 'realtek.com'; 'asus' = 'asus.com'; 'razer' = 'razer.com'; 'corsair' = 'corsair.com'; 'steelseries' = 'steelseries.com'; 'sandboxie' = 'sandboxie-plus.com'
+        }
+    }
+    $k = $Id.ToLower()
+    if ($script:GuiAppDomains.ContainsKey($k)) { return [string]$script:GuiAppDomains[$k] }
+    $pub = ($k -split '\.')[0]
+    if ($script:GuiAppPublishers.ContainsKey($pub)) { return [string]$script:GuiAppPublishers[$pub] }
+    if ($pub -match '^[a-z][a-z0-9\-]{3,}$') { return ($pub + '.com') }
+    return ''
+}
+
+function script:Add-GuiAppIcon {
+    # Shows the app's own icon on top of its coloured letter. Loads in the background; stays on the letter when offline or unknown.
+    param([string]$Domain, $Image, $Letter, $Badge)
+    if (-not $Domain -or [string](Get-Prop $script:Config 'AppIcons' 'On') -eq 'Off') { return }
+    if (-not $script:GuiIconCache) { $script:GuiIconCache = @{}; $script:GuiIconSubs = @{} }
+    $cache = $script:GuiIconCache
+    $subs = $script:GuiIconSubs
+    $white = [Windows.Media.Brushes]::White
+    $show = {
+        param($Img, $Let, $Bdg, $Bi)
+        $Img.Source = $Bi
+        $Img.Visibility = 'Visible'
+        $Let.Visibility = 'Collapsed'
+        $Bdg.Background = [Windows.Media.Brushes]::White
+    }
+    if ($cache.ContainsKey($Domain)) {
+        $bi = $cache[$Domain]
+        if (-not $bi) { return }
+        if (-not $bi.IsDownloading) { & $show $Image $Letter $Badge $bi; return }
+        if (-not $subs.ContainsKey($Domain)) { $subs[$Domain] = New-Object System.Collections.ArrayList }
+        [void]$subs[$Domain].Add(@($Image, $Letter, $Badge))
+        return
+    }
+    try {
+        $url = $Domain
+        if ($url -notmatch '^https?://') { $url = 'https://' + $url }
+        $bi = New-Object Windows.Media.Imaging.BitmapImage
+        $bi.BeginInit()
+        $bi.UriSource = New-Object Uri ('https://www.google.com/s2/favicons?sz=64&domain_url=' + [Uri]::EscapeDataString($url))
+        $bi.CacheOption = 'OnLoad'
+        $bi.EndInit()
+    } catch { $cache[$Domain] = $null; return }
+    $cache[$Domain] = $bi
+    $subs[$Domain] = New-Object System.Collections.ArrayList
+    [void]$subs[$Domain].Add(@($Image, $Letter, $Badge))
+    $dom = $Domain
+    $bi.Add_DownloadCompleted({
+        param($sender, $e)
+        foreach ($x in @($subs[$dom])) { & $show $x[0] $x[1] $x[2] $sender }
+        $subs.Remove($dom)
+    }.GetNewClosure())
+    $bi.Add_DownloadFailed({
+        param($sender, $e)
+        $cache[$dom] = $null
+        $subs.Remove($dom)
+    }.GetNewClosure())
+    if (-not $bi.IsDownloading) { foreach ($x in @($subs[$Domain])) { & $show $x[0] $x[1] $x[2] $bi }; $subs.Remove($Domain) }
+}
+
 function script:New-GuiAppTile {
     # One app as a tile: coloured letter, name, id and a star. Click (or Space / Enter) pins or unpins it.
     param([string]$Id, [string]$Name, [string]$Sub)
@@ -4928,9 +5037,18 @@ function script:New-GuiAppTile {
     $letter.HorizontalAlignment = 'Center'
     $letter.VerticalAlignment = 'Center'
     $letter.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Bg')
-    $badge.Child = $letter
+    $iconImg = New-Object Windows.Controls.Image
+    $iconImg.Width = 26; $iconImg.Height = 26
+    $iconImg.Stretch = 'Uniform'
+    $iconImg.Visibility = 'Collapsed'
+    [Windows.Media.RenderOptions]::SetBitmapScalingMode($iconImg, 'HighQuality')
+    $badgeGrid = New-Object Windows.Controls.Grid
+    [void]$badgeGrid.Children.Add($letter)
+    [void]$badgeGrid.Children.Add($iconImg)
+    $badge.Child = $badgeGrid
     [Windows.Controls.DockPanel]::SetDock($badge, 'Left')
     [void]$dock.Children.Add($badge)
+    Add-GuiAppIcon (Get-GuiAppDomain $Id) $iconImg $letter $badge
 
     $star = New-Object Windows.Controls.TextBlock
     $star.FontSize = 19
@@ -5042,7 +5160,7 @@ function script:Show-GuiApps {
     Start-GuiAppListFetch
     $animate = (-not $Redraw)
     $page.Children.Clear()
-    $w.FindName('PageTitle').Text = 'Apps (winget)'
+    Set-GuiPageTitle 'Apps (winget)' 'apps'
     $w.FindName('BackBtn').Visibility = 'Collapsed'
     foreach ($navKey in @($script:GuiNav.Keys)) {
         $role = 'Card'
@@ -5327,7 +5445,7 @@ function script:Build-GuiSidebar {
         $b.Style = $script:GuiWindow.FindResource($styleName)
         $icRole = 'Group'
         if ($styleName -eq 'PrimaryBtn') { $icRole = 'White' }
-        $b.Content = (New-GuiIconBlock ([string]$script:Catalog[$key].Name) (Resolve-GuiIcon ([string]$script:Catalog[$key].Name) 'folder') 17 $icRole)
+        $b.Content = (New-GuiIconBlock ([string]$script:Catalog[$key].Name) (Get-GuiToolIconKey $key 'folder') 17 $icRole)
         $b.Tag = $key
         $b.Margin = New-Object Windows.Thickness 0, 0, 0, 8
         $b.HorizontalContentAlignment = 'Left'
@@ -5699,6 +5817,59 @@ function script:Set-GuiInfoMode {
     if ($script:GuiSysMap -and $script:GuiSysMap.Count -gt 0) { Show-GuiSysTiles }
 }
 
+function script:Set-GuiDpad {
+    # The gamepad-style arrows for the activity panel: the chosen one lights up.
+    param([string]$Position)
+    $w = $script:GuiWindow
+    if (-not $w) { return }
+    $map = @(@('Left', 'MenuActLeft', 'dleft'), @('Right', 'MenuActRight', 'dright'), @('Bottom', 'MenuActBottom', 'ddown'), @('Hidden', 'MenuActHidden', 'hide'))
+    foreach ($m in $map) {
+        $b = $w.FindName([string]$m[1])
+        if (-not $b) { continue }
+        $on = ($Position -eq [string]$m[0])
+        $role = 'Text'
+        if ($on) { $role = 'White' }
+        $shape = New-GuiIconShape ([string]$m[2]) 20 $role
+        if ($shape) { $shape.Margin = New-Object Windows.Thickness 0; $b.Content = $shape }
+        if ($on) { $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad') }
+        else { $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Card') }
+    }
+    $lab = $w.FindName('DpadLabel')
+    if ($lab) {
+        if ($Position -eq 'Hidden') { $lab.Text = 'Activity panel: hidden' } else { $lab.Text = ('Activity panel: ' + $Position.ToLower()) }
+    }
+}
+
+function script:Set-GuiAlertsSwitch {
+    # One switch for the alerts: the knob slides, the track lights up.
+    param([bool]$On, [bool]$Animate = $true)
+    $w = $script:GuiWindow
+    if (-not $w) { return }
+    $track = $w.FindName('AlertsTrack')
+    $thumb = $w.FindName('AlertsThumbT')
+    $lab = $w.FindName('AlertsState')
+    if (-not $track -or -not $thumb) { return }
+    $x = 0
+    if ($On) {
+        $x = 22
+        $track.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Grad')
+        if ($lab) { $lab.Text = 'Alerts are on' }
+    } else {
+        $track.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Dim')
+        if ($lab) { $lab.Text = 'Alerts are off' }
+    }
+    if ($Animate) {
+        $anim = New-Object Windows.Media.Animation.DoubleAnimation
+        $anim.To = [double]$x
+        $anim.Duration = [TimeSpan]::FromMilliseconds(180)
+        $anim.EasingFunction = New-Object Windows.Media.Animation.CubicEase
+        $thumb.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $anim)
+    } else {
+        $thumb.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $null)
+        $thumb.X = [double]$x
+    }
+}
+
 function script:Set-GuiActivityPosition {
     param([string]$Position)
     $w = $script:GuiWindow
@@ -5739,7 +5910,7 @@ function script:Set-GuiActivityPosition {
         }
     }
     $script:GuiActivityPos = $Position
-    Set-GuiSegment 'Act' ([array]::IndexOf(@('Right', 'Left', 'Bottom', 'Hidden'), $Position))
+    Set-GuiDpad $Position
 }
 
 # ============================================================================
@@ -5821,7 +5992,7 @@ function script:Show-GuiOptions {
     $script:GuiMenuKey = ''
     $script:GuiOptionBoxes = New-Object System.Collections.ArrayList
     $script:GuiOptionIsGroup = $isGroup
-    $w.FindName('PageTitle').Text = [string]$tool.Name
+    Set-GuiPageTitle ([string]$tool.Name) (Get-GuiToolIconKey $Key 'tweak')
     $w.FindName('BackBtn').Visibility = 'Visible'
 
     if ($isGroup) {
@@ -6246,18 +6417,17 @@ $script:GuiXaml = @'
                       </UniformGrid>
                     </Grid>
                     <TextBlock Text="LIVE ACTIVITY PANEL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <Grid x:Name="SegAct" Margin="0,0,0,6" Height="36">
-                      <Border CornerRadius="10" Background="{DynamicResource Card}"/>
-                      <Border x:Name="SegActPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
-                        <Border.RenderTransform><TranslateTransform x:Name="SegActT" X="0"/></Border.RenderTransform>
-                      </Border>
-                      <UniformGrid Columns="4" Margin="3">
-                        <Button x:Name="MenuActRight" Style="{StaticResource SegBtn}" Content="Right"/>
-                        <Button x:Name="MenuActLeft" Style="{StaticResource SegBtn}" Content="Left"/>
-                        <Button x:Name="MenuActBottom" Style="{StaticResource SegBtn}" Content="Bottom"/>
-                        <Button x:Name="MenuActHidden" Style="{StaticResource SegBtn}" Content="Hide"/>
-                      </UniformGrid>
-                    </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="4,0,0,6">
+                      <Grid x:Name="DpadAct" Width="138" Height="102">
+                        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Button x:Name="MenuActLeft" Grid.Row="1" Grid.Column="0" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Margin="1" ToolTip="Activity panel on the left"/>
+                        <Button x:Name="MenuActHidden" Grid.Row="1" Grid.Column="1" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Margin="1" ToolTip="Hide the activity panel"/>
+                        <Button x:Name="MenuActRight" Grid.Row="1" Grid.Column="2" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Margin="1" ToolTip="Activity panel on the right"/>
+                        <Button x:Name="MenuActBottom" Grid.Row="2" Grid.Column="1" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Margin="1" ToolTip="Activity panel at the bottom"/>
+                      </Grid>
+                      <TextBlock x:Name="DpadLabel" VerticalAlignment="Center" Margin="16,0,0,0" Width="110" FontSize="12.5" TextWrapping="Wrap" Foreground="{DynamicResource Text}"/>
+                    </StackPanel>
                     <TextBlock Text="Drag the edge of the panel to make it bigger or smaller." FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource Dim}" Margin="4,0,0,4"/>
                     <TextBlock Text="LAYOUT (key C)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
                     <Grid x:Name="SegLayout" Margin="0,0,0,6" Height="36">
@@ -6271,16 +6441,17 @@ $script:GuiXaml = @'
                       </UniformGrid>
                     </Grid>
                     <TextBlock Text="ALERTS WHEN A LONG JOB ENDS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <Grid x:Name="SegAlerts" Margin="0,0,0,6" Height="36">
-                      <Border CornerRadius="10" Background="{DynamicResource Card}"/>
-                      <Border x:Name="SegAlertsPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
-                        <Border.RenderTransform><TranslateTransform x:Name="SegAlertsT" X="0"/></Border.RenderTransform>
-                      </Border>
-                      <UniformGrid Columns="2" Margin="3">
-                        <Button x:Name="MenuAlertsOff" Style="{StaticResource SegBtn}" Content="Off"/>
-                        <Button x:Name="MenuAlertsOn" Style="{StaticResource SegBtn}" Content="On"/>
-                      </UniformGrid>
-                    </Grid>
+                    <Button x:Name="MenuAlertsSwitch" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Stretch" Padding="12,8" Margin="0,0,0,6">
+                      <DockPanel>
+                        <Grid DockPanel.Dock="Right" Width="44" Height="22" VerticalAlignment="Center">
+                          <Border x:Name="AlertsTrack" CornerRadius="11" Background="{DynamicResource Dim}"/>
+                          <Ellipse Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0" Fill="White">
+                            <Ellipse.RenderTransform><TranslateTransform x:Name="AlertsThumbT" X="0"/></Ellipse.RenderTransform>
+                          </Ellipse>
+                        </Grid>
+                        <TextBlock x:Name="AlertsState" Text="Alerts" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </Button>
                     <Button x:Name="MenuClearBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,4,0,4" Content="Clear the activity log"/>
 
                     <TextBlock Text="THEME" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
@@ -6429,9 +6600,7 @@ function script:Show-GuiMenu {
     $script:GuiMenuClosedAt = $null
     $script:GuiSeg = @{
         Info   = @{ Grid = 'SegInfo';   Pill = 'SegInfoPill';   T = 'SegInfoT';   Index = 0; Buttons = @('MenuInfoCompact', 'MenuInfoFull', 'MenuInfoHidden') }
-        Act    = @{ Grid = 'SegAct';    Pill = 'SegActPill';    T = 'SegActT';    Index = 0; Buttons = @('MenuActRight', 'MenuActLeft', 'MenuActBottom', 'MenuActHidden') }
         Layout = @{ Grid = 'SegLayout'; Pill = 'SegLayoutPill'; T = 'SegLayoutT'; Index = 0; Buttons = @('MenuLayoutComfort', 'MenuLayoutCompact') }
-        Alerts = @{ Grid = 'SegAlerts'; Pill = 'SegAlertsPill'; T = 'SegAlertsT'; Index = 1; Buttons = @('MenuAlertsOff', 'MenuAlertsOn') }
     }
     $script:GuiLapView     = 'wizard'
     $script:GuiDispTried   = $false
@@ -6553,10 +6722,9 @@ function script:Show-GuiMenu {
         $w.FindName('MenuClearBtn').Add_Click($clearLog)
         $w.FindName('MenuLayoutComfort').Add_Click({ if ($script:GuiCompact) { Set-GuiCompact $false } })
         $w.FindName('MenuLayoutCompact').Add_Click({ if (-not $script:GuiCompact) { Set-GuiCompact $true } })
-        $w.FindName('MenuAlertsOn').Add_Click({ $script:GuiAlerts = $true; Set-GuiSegment 'Alerts' 1 })
-        $w.FindName('MenuAlertsOff').Add_Click({ $script:GuiAlerts = $false; Set-GuiSegment 'Alerts' 0 })
+        $w.FindName('MenuAlertsSwitch').Add_Click({ $script:GuiAlerts = (-not $script:GuiAlerts); Set-GuiAlertsSwitch $script:GuiAlerts })
         Set-GuiSegment 'Layout' $(if ($script:GuiCompact) { 1 } else { 0 }) $false
-        Set-GuiSegment 'Alerts' $(if ($script:GuiAlerts) { 1 } else { 0 }) $false
+        Set-GuiAlertsSwitch $script:GuiAlerts $false
         try { $w.TaskbarItemInfo = New-Object Windows.Shell.TaskbarItemInfo } catch { }
         $w.Add_Activated({ if ($script:GuiAlertPending) { $script:GuiAlertPending = $false; try { $script:GuiWindow.TaskbarItemInfo.ProgressState = 'None' } catch { } } })
         $w.FindName('LogClearBtn').Add_Click($clearLog)

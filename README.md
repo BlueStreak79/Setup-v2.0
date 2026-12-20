@@ -162,7 +162,13 @@ When a job that ran 8 seconds or longer finishes, a sound plays and, if the wind
 
 ### Pictures
 
-Every entry in the setup has a small picture next to its name: the left list, the category pages, the tick-lists, the Home tiles and Quick start buttons, the top-right menu and the System Check. They are sharp vector icons (Material Design Icons, Apache-2.0; see `THIRD-PARTY-NOTICES.md`) built into `Gui.ps1`, so nothing extra is downloaded, they stay crisp at any size and they follow the theme colour. The picture is chosen from the entry's name (a wifi symbol for network tools, a battery for power, a key for activation and so on), so entries you add in `extra.json` get one automatically; a name with no match gets a small dot.
+Every entry in the setup has a small picture next to its name: the left list, the tab titles, the category pages, the tick-lists, the Home tiles (also the live ones) and Quick start buttons, the top-right menu and the System Check. They are sharp vector icons (Material Design Icons, Apache-2.0; see `THIRD-PARTY-NOTICES.md`) built into `Gui.ps1`, so nothing extra is downloaded for them and they follow the theme colour. The picture is chosen from the entry's name (a wifi symbol for network tools, a battery for power, a chip for the processor and so on); a name with no match gets a small dot.
+
+To choose the picture yourself, add an `"Icon"` field to an entry in `tools.json` or `extra.json`, for example `"Icon": "key"`. Names you can use: home, apps, check, checklist, report, save, key, driver, refresh, update, broom, shield, doc, web, wifi, battery, disk, ram, cpu, screen, camera, sound, keyboard, bluetooth, printer, user, zip, pdf, media, game, remote, log, theme, console, tweak, diag, rocket, temp, folder, laptop, desktop, touchpad, ports, search, windows, download, dot.
+
+**Apps (winget):** each app tile shows the app's own icon, taken from the app's website (through Google's favicon service) and loaded in the background. Until it arrives, or when the PC is offline or no icon is found, the tile keeps its coloured letter. Common apps have a fixed website in the code; for the rest the publisher name in the winget id is used as a guess. Set `"AppIcons": "Off"` in `config.json` to switch this off.
+
+**Top-right menu:** the activity panel position is set with gamepad-style arrows (left, right, down, and the middle one hides it); alerts are one on/off switch.
 
 ### System Check (pre-delivery test)
 
