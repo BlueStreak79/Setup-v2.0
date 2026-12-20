@@ -116,6 +116,7 @@ The whole window works without a mouse. Press F1 in the window for this list.
 | K | Open the post-setup checklist |
 | L | Open the System Check |
 | C | Compact / comfortable layout |
+| E (or Ctrl+E) | Open the Extra tab (your own tools from extra.json); its button on the left shows the letter E |
 
 A bright ring shows which button has the keyboard focus. It only appears while you use the keyboard, not after a mouse click.
 
@@ -168,7 +169,7 @@ To choose the picture yourself, add an `"Icon"` field to an entry in `tools.json
 
 **Apps (winget):** each app tile shows the app's own icon, taken from the app's website (through Google's favicon service) and loaded in the background. Until it arrives, or when the PC is offline or no icon is found, the tile keeps its coloured letter. Common apps have a fixed website in the code; for the rest the publisher name in the winget id is used as a guess. Set `"AppIcons": "Off"` in `config.json` to switch this off.
 
-**Top-right menu:** the view buttons (text menu, reload tools, open log folder) are three icons; hover one to see what it does. The PC details under the title are a 3-way switch (Compact, Full, Hidden; the same switch also sits in the title bar, and clicking a third of it picks that one), the layout is an on/off switch like the alerts (Comfortable, Compact), the activity panel position is set with small gamepad-style arrows (left, right, down, and the middle one hides it) and alerts are one on/off switch. The title bar (name with a blue settings cog, Windows line, administrator badge, PC detail tiles, Copy buttons, Back) has pictures too.
+**Top-right menu (quick settings):** a row of six icon tiles, each with a hover text: the bell (alerts on or off; lit = on), the layout tile (lit = Compact, dim = Comfortable; the hover text explains both), clear the activity log, switch to the text menu, reload the tool lists and open the log folder. Below them: the PC details under the title as one control with three parts (Compact, Full, Hidden) - tap anywhere on the part you want. The same control sits in the title bar. Then the activity panel arrows (left, right, bottom, and the middle one hides it) and the theme list. The title bar (name with a blue settings cog, Windows line, administrator badge, PC detail tiles, Copy buttons, Back) has pictures too.
 
 **Touch screens:** every list scrolls by dragging a finger on it, including on empty space, and a long press no longer opens a right-click menu.
 
