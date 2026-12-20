@@ -2,7 +2,7 @@
   "_help": "Look and behaviour of the dashboard. Change a value here, upload the file, done - Run.ps1 never needs editing.",
   "Title": "BLUE'S SETUP",
   "Tagline": "Windows 10 / 11 toolkit",
-  "_theme": "Default theme: write its NUMBER or its NAME. Numbers: 1 Aurora, 2 Sunset, 3 Ocean, 4 Cyberpunk, 5 Mono, 6 Emerald, 7 Crimson, 8 Midnight, 9 Lavender, 10 Mint, 11 Rose, 12 Gold, 13 Forest, 14 Arctic, 15 Volcano, 16 Neon, 17 Candy, 18 Coffee, 19 Slate, 20 Sapphire, 21 Amethyst, 22 Peach, 23 Lime, 24 Ember, 25 Galaxy, 26 Colourful Candy, 27 Colourful Sunrise, 28 Colourful Ocean, 29 Colourful Mint (the four colourful ones are light themes with their own backgrounds). (The window's Theme menu shows the same numbers.)",
+  "_theme": "Default theme: write its NUMBER or its NAME. Numbers: 1 Aurora, 2 Sunset, 3 Ocean, 4 Cyberpunk, 5 Mono, 6 Emerald, 7 Crimson, 8 Midnight, 9 Lavender, 10 Mint, 11 Rose, 12 Gold, 13 Forest, 14 Arctic, 15 Volcano, 16 Neon, 17 Candy, 18 Coffee, 19 Slate, 20 Sapphire, 21 Amethyst, 22 Peach, 23 Lime, 24 Ember, 25 Galaxy, 26 Colourful Candy, 27 Colourful Sunrise, 28 Colourful Ocean, 29 Colourful Mint, 30 Colourful Ocean Dark (26 to 29 are light themes, 30 is the dark twin of Colourful Ocean; all have their own backgrounds). (The window's Theme menu shows the same numbers.)",
   "Theme": "Aurora",
   "_ui": "\"gui\" = the window (with theme dots, numbered cards, activity log). \"console\" = the text menu. If the window cannot open, the text menu is used automatically.",
   "Ui": "gui",
@@ -23,7 +23,7 @@
   "_warm": "true = a helper PowerShell is kept waiting in the background so tools start at once. Set false on a very slow PC to save memory and CPU (tools then start a little slower).",
   "WarmHelper": true,
   "GuiUrl": "{Base}/Gui.ps1",
-  "_themes": "Pick one name from Themes below (29 ready-made). Copy any block and change the colours to make your own - it appears in the window's Theme drop-down automatically.",
+  "_themes": "Pick one name from Themes below (30 ready-made). Copy any block and change the colours to make your own - it appears in the window's Theme drop-down automatically.",
   "Background": "Black",
   "Ascii": false,
   "VerifyHashes": true,
@@ -407,6 +407,22 @@
       "Panel": "#DAFBEA",
       "Card": "#FFFFFF",
       "CardHover": "#C2F5DC"
+    },
+    "Colourful Ocean Dark": {
+      "GradientFrom": "#06B6D4",
+      "GradientTo": "#6366F1",
+      "Accent": "#22D3EE",
+      "Group": "#60A5FA",
+      "Text": "#E6F4FF",
+      "Dim": "#7FA3C4",
+      "Good": "#34D399",
+      "Warn": "#FBBF24",
+      "Bad": "#FB7185",
+      "Border": "#1E5A94",
+      "Bg": "#07182B",
+      "Panel": "#0B2340",
+      "Card": "#0F2E52",
+      "CardHover": "#174071"
     }
   }
 }

@@ -168,11 +168,11 @@ To choose the picture yourself, add an `"Icon"` field to an entry in `tools.json
 
 **Apps (winget):** each app tile shows the app's own icon, taken from the app's website (through Google's favicon service) and loaded in the background. Until it arrives, or when the PC is offline or no icon is found, the tile keeps its coloured letter. Common apps have a fixed website in the code; for the rest the publisher name in the winget id is used as a guess. Set `"AppIcons": "Off"` in `config.json` to switch this off.
 
-**Top-right menu:** the view buttons (text menu, reload tools, open log folder) are three icons; hover one to see what it does. The PC details under the title are a 3-way switch (Compact, Full, Hidden), the layout is a 2-way switch (Comfortable, Compact), the activity panel position is set with small gamepad-style arrows (left, right, down, and the middle one hides it) and alerts are one on/off switch. The title bar (name, Windows line, administrator badge, PC detail tiles, Copy buttons, Back) has pictures too.
+**Top-right menu:** the view buttons (text menu, reload tools, open log folder) are three icons; hover one to see what it does. The PC details under the title are a 3-way switch (Compact, Full, Hidden; the same switch also sits in the title bar, and clicking a third of it picks that one), the layout is an on/off switch like the alerts (Comfortable, Compact), the activity panel position is set with small gamepad-style arrows (left, right, down, and the middle one hides it) and alerts are one on/off switch. The title bar (name with a blue settings cog, Windows line, administrator badge, PC detail tiles, Copy buttons, Back) has pictures too.
 
 **Touch screens:** every list scrolls by dragging a finger on it, including on empty space, and a long press no longer opens a right-click menu.
 
-**Colourful themes:** themes 26 to 29 (Colourful Candy, Sunrise, Ocean and Mint) are light and bright instead of dark. A theme in `config.json` can add its own `Bg`, `Panel`, `Card` and `CardHover` colours; without them the backgrounds are the usual dark shades of its `Border` colour.
+**Colourful themes:** themes 26 to 29 (Colourful Candy, Sunrise, Ocean and Mint) are light and bright instead of dark, and 30 (Colourful Ocean Dark) is the dark twin of Colourful Ocean. A theme in `config.json` can add its own `Bg`, `Panel`, `Card` and `CardHover` colours; without them the backgrounds are the usual dark shades of its `Border` colour.
 
 ### System Check (pre-delivery test)
 

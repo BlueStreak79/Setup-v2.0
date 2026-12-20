@@ -3723,6 +3723,7 @@ function script:Get-GuiIconPath {
             'dright' = 'M10,17L15,12L10,7V17Z'
             'ddown' = 'M7,10L12,15L17,10H7Z'
             'hide' = 'M2,5.27L3.28,4L20,20.72L18.73,22L15.65,18.92C14.5,19.3 13.28,19.5 12,19.5C7,19.5 2.73,16.39 1,12C1.69,10.24 2.79,8.69 4.19,7.46L2,5.27M12,9A3,3 0 0,1 15,12C15,12.35 14.94,12.69 14.83,13L11,9.17C11.31,9.06 11.65,9 12,9M12,4.5C17,4.5 21.27,7.61 23,12C22.18,14.08 20.79,15.88 19,17.19L17.58,15.76C18.94,14.82 20.06,13.54 20.82,12C19.17,8.64 15.76,6.5 12,6.5C10.91,6.5 9.84,6.68 8.84,7L7.3,5.47C8.74,4.85 10.33,4.5 12,4.5M3.18,12C4.83,15.36 8.24,17.5 12,17.5C12.69,17.5 13.37,17.43 14,17.29L11.72,15C10.29,14.85 9.15,13.71 9,12.28L5.6,8.87C4.61,9.72 3.78,10.78 3.18,12Z'
+            'cog' = 'M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z'
             'info' = 'M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z'
             'copy' = 'M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z'
             'back' = 'M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z'
@@ -3792,6 +3793,7 @@ function script:New-GuiIconShape {
     $path.Width = 24; $path.Height = 24
     $path.Stretch = 'Fill'
     if ($Role -eq 'White') { $path.Fill = [Windows.Media.Brushes]::White }
+    elseif ($Role -match '^#[0-9A-Fa-f]{6}$') { $path.Fill = (New-Object Windows.Media.BrushConverter).ConvertFromString($Role) }
     else { $path.SetResourceReference([Windows.Shapes.Shape]::FillProperty, $Role) }
     $vb = New-Object Windows.Controls.Viewbox
     $vb.Width = $Size; $vb.Height = $Size
@@ -4684,7 +4686,7 @@ function script:Set-GuiCompact {
     $script:GuiCompact = $On
     $text = 'Layout: Comfortable'
     if ($On) { $text = 'Layout: Compact' }
-    Set-GuiSegment 'Layout' $(if ($On) { 1 } else { 0 })
+    Set-GuiLayoutSwitch $On
     Build-GuiSidebar
     if ($script:GuiChecklistOn) { Show-GuiChecklist -Redraw }
     elseif ($script:GuiLapOn) { Show-GuiLaptop -Redraw }
@@ -5726,45 +5728,38 @@ function script:Update-GuiReload {
 # ============================================================================
 # 3f. WHERE THE LIVE ACTIVITY PANEL SITS  (right / left / bottom / hidden)
 # ============================================================================
-function script:Set-GuiSegment {
-    # A sliding choice (one of several): the coloured pill glides to the chosen option.
-    param([string]$Key, [int]$Index, [bool]$Animate = $true)
-    if (-not $script:GuiSeg) { return }
-    $def = $script:GuiSeg[$Key]
-    if (-not $def) { return }
-    $def.Index = $Index
+function script:Move-GuiKnob {
+    # Slides a switch knob to X and lights or dims its track.
+    param([string]$Track, [string]$Thumb, [double]$X, [bool]$Lit, [bool]$Animate = $true)
     $w = $script:GuiWindow
     if (-not $w) { return }
-    for ($i = 0; $i -lt $def.Buttons.Count; $i++) {
-        $b = $w.FindName([string]$def.Buttons[$i])
-        if (-not $b) { continue }
-        if ($i -eq $Index) { $b.Foreground = [Windows.Media.Brushes]::White; $b.FontWeight = [Windows.FontWeights]::SemiBold }
-        else { $b.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Text'); $b.FontWeight = [Windows.FontWeights]::Normal }
-    }
-    $grid = $w.FindName([string]$def.Grid)
-    $pill = $w.FindName([string]$def.Pill)
-    $tr = $w.FindName([string]$def.T)
-    if (-not $grid -or -not $pill -or -not $tr) { return }
-    $aw = [double]$grid.ActualWidth
-    if ($aw -lt 40) { $aw = [double]$grid.Width }
-    if ([double]::IsNaN($aw) -or $aw -lt 40) { return }                                             # the menu is not on screen yet: placed when it opens
-    $segW = ($aw - 6) / $def.Buttons.Count
-    $pill.Width = $segW
-    $to = $Index * $segW
+    $t = $w.FindName($Track)
+    $k = $w.FindName($Thumb)
+    if (-not $t -or -not $k) { return }
+    if ($Lit) { $t.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Grad') }
+    else { $t.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Dim') }
     if ($Animate) {
-        $a = New-Object Windows.Media.Animation.DoubleAnimation
-        $a.To = $to
-        $a.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(260))
-        $ease = New-Object Windows.Media.Animation.CubicEase
-        $ease.EasingMode = 'EaseOut'
-        $a.EasingFunction = $ease
-        $tr.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $a)
+        $anim = New-Object Windows.Media.Animation.DoubleAnimation
+        $anim.To = $X
+        $anim.Duration = [TimeSpan]::FromMilliseconds(180)
+        $anim.EasingFunction = New-Object Windows.Media.Animation.CubicEase
+        $k.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $anim)
     } else {
-        $tr.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $null)
-        $tr.X = $to
+        $k.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $null)
+        $k.X = $X
     }
 }
-
+function script:Set-GuiLayoutSwitch {
+    # Layout: off = Comfortable, on = Compact (same switch as the alerts).
+    param([bool]$On, [bool]$Animate = $true)
+    $w = $script:GuiWindow
+    if (-not $w) { return }
+    $lab = $w.FindName('LayoutState')
+    $x = 0.0
+    if ($On) { $x = 22.0 }
+    if ($lab) { if ($On) { $lab.Text = 'Layout: Compact' } else { $lab.Text = 'Layout: Comfortable' } }
+    Move-GuiKnob 'LayoutTrack' 'LayoutThumbT' $x $On $Animate
+}
 function script:Set-GuiMenuIcon {
     # The menu button: three bars that fold into a cross while the menu is open, and back.
     param([bool]$Open)
@@ -5803,7 +5798,6 @@ function script:Set-GuiMenuHover {
 function script:Set-GuiMenuOpened {
     # The menu slides down and fades in; the sliding choices jump to their place first.
     $w = $script:GuiWindow
-    foreach ($k in @($script:GuiSeg.Keys)) { Set-GuiSegment $k ([int]$script:GuiSeg[$k].Index) $false }
     $panel = $w.FindName('MenuPanel')
     $tr = $w.FindName('MenuPanelT')
     if (-not $panel -or -not $tr) { return }
@@ -5827,8 +5821,14 @@ function script:Set-GuiInfoMode {
     $script:GuiInfoMode = $Mode
     $w = $script:GuiWindow
     if ($Mode -eq 'Hidden') { $w.FindName('InfoRow').Visibility = 'Collapsed' } else { $w.FindName('InfoRow').Visibility = 'Visible' }
-    $w.FindName('InfoModeBtn').Content = (New-GuiIconBlock ('Details: ' + $Mode) 'info' 15 'Group')
-    Set-GuiSegment 'Info' ([array]::IndexOf(@('Compact', 'Full', 'Hidden'), $Mode))
+    $idx = [array]::IndexOf(@('Compact', 'Full', 'Hidden'), $Mode)
+    $tip = 'PC details under the title: ' + $Mode + '.  Compact = one short row.  Full = every detail.  Hidden = nothing.  Click a third of the switch to pick one.'
+    foreach ($pre in 'MenuInfo', 'TitleInfo') {
+        Move-GuiKnob ($pre + 'Track') ($pre + 'ThumbT') ([double]($idx * 21)) ($Mode -ne 'Hidden')
+    }
+    $w.FindName('MenuInfoState').Text = ('Details: ' + $Mode)
+    $w.FindName('MenuInfoSwitch').ToolTip = $tip
+    $w.FindName('InfoModeBtn').ToolTip = $tip
     if ($script:GuiSysMap -and $script:GuiSysMap.Count -gt 0) { Show-GuiSysTiles }
 }
 
@@ -6394,7 +6394,17 @@ $script:GuiXaml = @'
             <Border x:Name="AdminBadge" CornerRadius="10" Padding="11,4" Background="{DynamicResource Card}" VerticalAlignment="Center">
               <TextBlock x:Name="AdminText" FontSize="12" FontWeight="SemiBold"/>
             </Border>
-            <Button x:Name="InfoModeBtn" Style="{StaticResource NavBtn}" Padding="11,5" Margin="10,0,0,0" FontSize="12" ToolTip="Size of the PC details under the title: Compact, Full or Hidden"/>
+            <Button x:Name="InfoModeBtn" Style="{StaticResource NavBtn}" Padding="11,5" Margin="10,0,0,0" FontSize="12" ToolTip="PC details under the title">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="TitleInfoState" Text="Details" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <Grid x:Name="TitleInfoBox" Width="64" Height="22" VerticalAlignment="Center">
+                  <Border x:Name="TitleInfoTrack" CornerRadius="11" Background="{DynamicResource Grad}"/>
+                  <Ellipse Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0" Fill="White">
+                    <Ellipse.RenderTransform><TranslateTransform x:Name="TitleInfoThumbT" X="0"/></Ellipse.RenderTransform>
+                  </Ellipse>
+                </Grid>
+              </StackPanel>
+            </Button>
             <Button x:Name="MenuBtn" Style="{StaticResource NavBtn}" Padding="13,11" Margin="14,0,0,0" ToolTip="Menu (M)">
               <Grid Width="20" Height="16">
                 <Border x:Name="MenuBar1" Height="2.4" VerticalAlignment="Top" CornerRadius="1.2" Background="{DynamicResource Text}" RenderTransformOrigin="0.5,0.5">
@@ -6417,23 +6427,23 @@ $script:GuiXaml = @'
                   <StackPanel>
                     <TextBlock Text="VIEW" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,2,0,6"/>
                     <UniformGrid Columns="3" Margin="0,0,0,4">
-                      <Button x:Name="MenuTextBtn" Style="{StaticResource NavBtn}" Padding="0,10" Margin="0,0,6,0" ToolTip="Switch to the text menu"/>
-                      <Button x:Name="MenuReloadBtn" Style="{StaticResource NavBtn}" Padding="0,10" Margin="0,0,6,0" ToolTip="Reload the tool lists"/>
-                      <Button x:Name="MenuLogsBtn" Style="{StaticResource NavBtn}" Padding="0,10" Margin="0" ToolTip="Open the log folder"/>
+                      <Button x:Name="MenuTextBtn" Style="{StaticResource NavBtn}" Padding="0,7" Margin="0,0,6,0" ToolTip="Switch to the text menu"/>
+                      <Button x:Name="MenuReloadBtn" Style="{StaticResource NavBtn}" Padding="0,7" Margin="0,0,6,0" ToolTip="Reload the tool lists"/>
+                      <Button x:Name="MenuLogsBtn" Style="{StaticResource NavBtn}" Padding="0,7" Margin="0" ToolTip="Open the log folder"/>
                     </UniformGrid>
 
                     <TextBlock Text="PC DETAILS UNDER THE TITLE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <Grid x:Name="SegInfo" Margin="0,0,0,6" Height="36" Width="270" HorizontalAlignment="Left">
-                      <Border CornerRadius="10" Background="{DynamicResource Card}"/>
-                      <Border x:Name="SegInfoPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
-                        <Border.RenderTransform><TranslateTransform x:Name="SegInfoT" X="0"/></Border.RenderTransform>
-                      </Border>
-                      <UniformGrid Columns="3" Margin="3">
-                        <Button x:Name="MenuInfoCompact" Style="{StaticResource SegBtn}" Content="Compact"/>
-                        <Button x:Name="MenuInfoFull" Style="{StaticResource SegBtn}" Content="Full"/>
-                        <Button x:Name="MenuInfoHidden" Style="{StaticResource SegBtn}" Content="Hidden"/>
-                      </UniformGrid>
-                    </Grid>
+                    <Button x:Name="MenuInfoSwitch" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Stretch" Padding="12,8" Margin="0,0,0,6" ToolTip="PC details under the title">
+                      <DockPanel>
+                        <Grid x:Name="MenuInfoBox" DockPanel.Dock="Right" Width="64" Height="22" VerticalAlignment="Center">
+                          <Border x:Name="MenuInfoTrack" CornerRadius="11" Background="{DynamicResource Grad}"/>
+                          <Ellipse Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0" Fill="White">
+                            <Ellipse.RenderTransform><TranslateTransform x:Name="MenuInfoThumbT" X="0"/></Ellipse.RenderTransform>
+                          </Ellipse>
+                        </Grid>
+                        <TextBlock x:Name="MenuInfoState" Text="Details" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </Button>
                     <TextBlock Text="LIVE ACTIVITY PANEL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
                     <StackPanel Orientation="Horizontal" Margin="4,0,0,6">
                       <Grid x:Name="DpadAct" Width="108" Height="78">
@@ -6448,18 +6458,19 @@ $script:GuiXaml = @'
                     </StackPanel>
                     <TextBlock Text="Drag the edge of the panel to make it bigger or smaller." FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource Dim}" Margin="4,0,0,4"/>
                     <TextBlock Text="LAYOUT (key C)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <Grid x:Name="SegLayout" Margin="0,0,0,6" Height="36" Width="270" HorizontalAlignment="Left">
-                      <Border CornerRadius="10" Background="{DynamicResource Card}"/>
-                      <Border x:Name="SegLayoutPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
-                        <Border.RenderTransform><TranslateTransform x:Name="SegLayoutT" X="0"/></Border.RenderTransform>
-                      </Border>
-                      <UniformGrid Columns="2" Margin="3">
-                        <Button x:Name="MenuLayoutComfort" Style="{StaticResource SegBtn}" Content="Comfortable"/>
-                        <Button x:Name="MenuLayoutCompact" Style="{StaticResource SegBtn}" Content="Compact"/>
-                      </UniformGrid>
-                    </Grid>
+                    <Button x:Name="MenuLayoutSwitch" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Stretch" Padding="12,8" Margin="0,0,0,6" ToolTip="Comfortable: bigger cards with descriptions. Compact: smaller cards, no descriptions.">
+                      <DockPanel>
+                        <Grid DockPanel.Dock="Right" Width="44" Height="22" VerticalAlignment="Center">
+                          <Border x:Name="LayoutTrack" CornerRadius="11" Background="{DynamicResource Dim}"/>
+                          <Ellipse Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0" Fill="White">
+                            <Ellipse.RenderTransform><TranslateTransform x:Name="LayoutThumbT" X="0"/></Ellipse.RenderTransform>
+                          </Ellipse>
+                        </Grid>
+                        <TextBlock x:Name="LayoutState" Text="Layout" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </Button>
                     <TextBlock Text="ALERTS WHEN A LONG JOB ENDS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <Button x:Name="MenuAlertsSwitch" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Stretch" Padding="12,8" Margin="0,0,0,6">
+                    <Button x:Name="MenuAlertsSwitch" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Stretch" Padding="12,8" Margin="0,0,0,6" ToolTip="Flash the taskbar and log a note when a long job finishes while this window is in the background">
                       <DockPanel>
                         <Grid DockPanel.Dock="Right" Width="44" Height="22" VerticalAlignment="Center">
                           <Border x:Name="AlertsTrack" CornerRadius="11" Background="{DynamicResource Dim}"/>
@@ -6616,10 +6627,6 @@ function script:Show-GuiMenu {
     $script:GuiLapTried    = $false
     $script:GuiLapStep     = 0
     $script:GuiMenuClosedAt = $null
-    $script:GuiSeg = @{
-        Info   = @{ Grid = 'SegInfo';   Pill = 'SegInfoPill';   T = 'SegInfoT';   Index = 0; Buttons = @('MenuInfoCompact', 'MenuInfoFull', 'MenuInfoHidden') }
-        Layout = @{ Grid = 'SegLayout'; Pill = 'SegLayoutPill'; T = 'SegLayoutT'; Index = 0; Buttons = @('MenuLayoutComfort', 'MenuLayoutCompact') }
-    }
     $script:GuiLapView     = 'wizard'
     $script:GuiDispTried   = $false
     $script:GuiToneCache   = @{}
@@ -6674,7 +6681,7 @@ function script:Show-GuiMenu {
         $w.Left = $area.Left + [Math]::Floor(($area.Width - $w.Width) / 2)
         $w.Top  = $area.Top + [Math]::Floor(($area.Height - $w.Height) / 2)
         $w.Title = [string]$script:Config.Title
-        Set-GuiIconText ($w.FindName('TitleText')) ([string]$script:Config.Title) 'rocket' 28 'Grad'
+        Set-GuiIconText ($w.FindName('TitleText')) ([string]$script:Config.Title) 'cog' 30 '#3B82F6'
         Set-GuiIconText ($w.FindName('SubText')) ('{0}   |   {1} tools   |   F1 = keyboard help' -f (Get-OsLabel), $script:Catalog.Count) 'windows' 14 'Dim'
 
         $back = $w.FindName('BackBtn')
@@ -6684,6 +6691,7 @@ function script:Show-GuiMenu {
         $adminText = $w.FindName('AdminText')
         if (Test-IsAdmin) { Set-GuiIconText $adminText 'Administrator' 'shield' 15 'Good'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good') }
         else { Set-GuiIconText $adminText 'Not administrator' 'user' 15 'Warn'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn') }
+        Set-GuiIconText ($w.FindName('TitleInfoState')) 'Details' 'info' 15 'Group'
         $w.FindName('CopySerialBtn').Content = (New-GuiIconBlock 'Copy serial' 'copy' 15 'White')
         $w.FindName('CopyAllBtn').Content = (New-GuiIconBlock 'Copy all' 'copy' 15 'Group')
 
@@ -6698,15 +6706,10 @@ function script:Show-GuiMenu {
         $w.FindName('MenuBtn').Add_MouseLeave({ Set-GuiMenuHover $false })
         $w.FindName('MainMenuPopup').Add_Opened({ Set-GuiMenuIcon $true; Set-GuiMenuOpened })
         $w.FindName('MainMenuPopup').Add_Closed({ $script:GuiMenuClosedAt = Get-Date; Set-GuiMenuIcon $false })
-        foreach ($segKey in @($script:GuiSeg.Keys)) {
-            $segGrid = $w.FindName([string]$script:GuiSeg[$segKey].Grid)
-            $segGrid.Tag = [string]$segKey
-            $segGrid.Add_SizeChanged({ param($sender, $e) $sk = [string]$sender.Tag; if ($script:GuiSeg -and $script:GuiSeg.Contains($sk)) { Set-GuiSegment $sk ([int]$script:GuiSeg[$sk].Index) $false } })
-        }
         $iconOnly = @{ MenuTextBtn = 'console'; MenuReloadBtn = 'refresh'; MenuLogsBtn = 'folderopen' }
         foreach ($mb in @($iconOnly.Keys)) {
             $mbx = $w.FindName($mb)
-            $sh = New-GuiIconShape ([string]$iconOnly[$mb]) 20 'Group'
+            $sh = New-GuiIconShape ([string]$iconOnly[$mb]) 15 'Group'
             if ($mbx -and $sh) { $sh.Margin = New-Object Windows.Thickness 0; $mbx.Content = $sh; $mbx.HorizontalContentAlignment = 'Center' }
         }
         foreach ($mb in @('MenuClearBtn')) {
@@ -6726,15 +6729,23 @@ function script:Show-GuiMenu {
             $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
             try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f (Join-Path $script:AppFolder 'logs')) } catch { Add-GuiLogLine 'Warn' 'The log folder could not be opened.' }
         })
-        $w.FindName('InfoModeBtn').Add_Click({                               # Compact -> Full -> Hidden -> Compact
-            $next = 'Full'
-            if ($script:GuiInfoMode -eq 'Full') { $next = 'Hidden' } elseif ($script:GuiInfoMode -eq 'Hidden') { $next = 'Compact' }
-            Set-GuiInfoMode $next
-        })
-        foreach ($mode in 'Compact', 'Full', 'Hidden') {
-            $modeButton = $w.FindName('MenuInfo' + $mode)
-            $modeButton.Tag = $mode
-            $modeButton.Add_Click({ param($sender, $e) Set-GuiInfoMode ([string]$sender.Tag) })
+        foreach ($pair in @(@('InfoModeBtn', 'TitleInfoBox'), @('MenuInfoSwitch', 'MenuInfoBox'))) {
+            $swBtn = $w.FindName([string]$pair[0])
+            $swBtn.Tag = [string]$pair[1]
+            $swBtn.Add_Click({
+                param($sender, $e)
+                $order = @('Compact', 'Full', 'Hidden')
+                $box = $script:GuiWindow.FindName([string]$sender.Tag)
+                $next = $null
+                try {
+                    $pt = [Windows.Input.Mouse]::GetPosition($box)                  # a click on the switch itself picks that third
+                    if ($pt.X -ge 0 -and $pt.Y -ge 0 -and $pt.X -le $box.ActualWidth -and $pt.Y -le $box.ActualHeight) {
+                        $next = $order[[Math]::Min(2, [int][Math]::Floor($pt.X / ($box.ActualWidth / 3)))]
+                    }
+                } catch { }
+                if (-not $next) { $next = $order[([array]::IndexOf($order, $script:GuiInfoMode) + 1) % 3] }   # anywhere else (or the keyboard): next one
+                Set-GuiInfoMode $next
+            })
         }
         foreach ($position in 'Right', 'Left', 'Bottom', 'Hidden') {
             $positionButton = $w.FindName('MenuAct' + $position)
@@ -6746,10 +6757,9 @@ function script:Show-GuiMenu {
             $script:GuiLogChars = 0
         }
         $w.FindName('MenuClearBtn').Add_Click($clearLog)
-        $w.FindName('MenuLayoutComfort').Add_Click({ if ($script:GuiCompact) { Set-GuiCompact $false } })
-        $w.FindName('MenuLayoutCompact').Add_Click({ if (-not $script:GuiCompact) { Set-GuiCompact $true } })
+        $w.FindName('MenuLayoutSwitch').Add_Click({ Set-GuiCompact (-not $script:GuiCompact) })
         $w.FindName('MenuAlertsSwitch').Add_Click({ $script:GuiAlerts = (-not $script:GuiAlerts); Set-GuiAlertsSwitch $script:GuiAlerts })
-        Set-GuiSegment 'Layout' $(if ($script:GuiCompact) { 1 } else { 0 }) $false
+        Set-GuiLayoutSwitch ([bool]$script:GuiCompact) $false
         Set-GuiAlertsSwitch $script:GuiAlerts $false
         try { $w.TaskbarItemInfo = New-Object Windows.Shell.TaskbarItemInfo } catch { }
         $w.Add_Activated({ if ($script:GuiAlertPending) { $script:GuiAlertPending = $false; try { $script:GuiWindow.TaskbarItemInfo.ProgressState = 'None' } catch { } } })
