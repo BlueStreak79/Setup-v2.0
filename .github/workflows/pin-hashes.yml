@@ -85,7 +85,15 @@ jobs:
               if not os.path.exists(catalog_file):
                   continue
               with open(catalog_file, encoding='utf-8-sig') as f:
-                  data = json.load(f)
+                  raw = f.read()
+              try:
+                  data = json.loads(raw)
+              except json.JSONDecodeError as e:
+                  lines = raw.split('\n')
+                  print('::error file=%s,line=%d::%s is not valid JSON at line %d, column %d: %s. Usually a comma is missing at the end of the line above, or there is an extra comma after the last line of a { } block.' % (catalog_file, e.lineno, catalog_file, e.lineno, e.colno, e.msg))
+                  for n in range(max(1, e.lineno - 3), min(len(lines), e.lineno + 1) + 1):
+                      print('%s %4d | %s' % ('>>' if n == e.lineno else '  ', n, lines[n - 1]))
+                  sys.exit(1)
               dirty = False
               for menu in data.get('Menus', []) or []:
                   for tool in (menu.get('Tools', []) if isinstance(menu, dict) else []) or []:
