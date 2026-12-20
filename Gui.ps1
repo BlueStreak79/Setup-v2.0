@@ -85,7 +85,7 @@ function script:Set-GuiTheme {
     $themeNames = @()
     if ($script:Config.Themes) { $themeNames = @($script:Config.Themes.PSObject.Properties | ForEach-Object { $_.Name }) }
     $themeNumber = [Array]::IndexOf($themeNames, $Name) + 1
-    $script:GuiWindow.FindName('MenuThemeBtn').Content = ((Get-GuiIcon 'theme') + '  ' + ('Theme {0}:  {1}' -f $themeNumber, $Name))
+    $script:GuiWindow.FindName('MenuThemeBtn').Content = (New-GuiIconBlock ('Theme {0}:  {1}' -f $themeNumber, $Name) 'theme' 16 'Group')
     foreach ($themeName in @($script:GuiThemeItems.Keys)) {                 # mark the current one in the drop-down
         $role = 'Card'
         if ($themeName -eq $Name) { $role = 'CardHover' }
@@ -1533,7 +1533,7 @@ function script:New-GuiCard {
     # name + description
     $stack = New-Object Windows.Controls.StackPanel
     $name = New-Object Windows.Controls.TextBlock
-    $name.Text = (Get-GuiIconText ([string]$tool.Name) 0x1F539)
+    Set-GuiIconText $name ([string]$tool.Name) (Resolve-GuiIcon ([string]$tool.Name) 'dot') 17 'Group'
     $name.FontWeight = [Windows.FontWeights]::SemiBold
     $name.TextTrimming = 'CharacterEllipsis'
     $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
@@ -1852,7 +1852,7 @@ function script:New-GuiHomeTile {
     $stack = New-Object Windows.Controls.StackPanel
 
     $t = New-Object Windows.Controls.TextBlock
-    $t.Text = (Get-GuiIconText $Title.ToUpper())
+    Set-GuiIconText $t $Title.ToUpper() (Resolve-GuiIcon $Title) 13 'Group'
     $t.FontSize = 10
     $t.TextTrimming = 'CharacterEllipsis'
     $t.FontWeight = [Windows.FontWeights]::SemiBold
@@ -1896,7 +1896,7 @@ function script:New-GuiInfoTile {
     Set-GuiTileClick $tile $Title
     $stack = New-Object Windows.Controls.StackPanel
     $t = New-Object Windows.Controls.TextBlock
-    $t.Text = (Get-GuiIconText $Title.ToUpper())
+    Set-GuiIconText $t $Title.ToUpper() (Resolve-GuiIcon $Title) 13 'Group'
     $t.FontSize = 10
     $t.TextTrimming = 'CharacterEllipsis'
     $t.FontWeight = [Windows.FontWeights]::SemiBold
@@ -2637,12 +2637,14 @@ function script:Show-GuiHome {
         foreach ($key in @('F', 'NETREPORT', 'NETSPEED', 'I')) {
             if (-not $script:Catalog.Contains($key)) { continue }
             $b = New-Object Windows.Controls.Button
+            $icRole = 'Group'
             if ($first -and (Get-ToolType $script:Catalog[$key]) -eq 'group') {
+                $icRole = 'White'
                 $b.Style = $w.FindResource('PrimaryBtn')
                 $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad')
             } else { $b.Style = $w.FindResource('NavBtn') }
             $first = $false
-            $b.Content = (Get-GuiIconText ([string]$script:Catalog[$key].Name) 0x1F539)
+            $b.Content = (New-GuiIconBlock ([string]$script:Catalog[$key].Name) (Resolve-GuiIcon ([string]$script:Catalog[$key].Name) 'dot') 16 $icRole)
             $b.Padding = New-Object Windows.Thickness 14, 6, 14, 6
             $b.Margin = New-Object Windows.Thickness 0, 0, 8, 8
             $b.Tag = $key
@@ -2669,7 +2671,7 @@ function script:Show-GuiHome {
             param($text, $tip)
             $q = New-Object Windows.Controls.Button
             $q.Style = $w.FindResource('NavBtn')
-            $q.Content = (Get-GuiIconText $text 0x1F539)
+            $q.Content = (New-GuiIconBlock $text (Resolve-GuiIcon $text 'dot') 16 'Group')
             $q.ToolTip = $tip
             $q.Padding = New-Object Windows.Thickness 14, 6, 14, 6
             $q.Margin = New-Object Windows.Thickness 0, 0, 8, 8
@@ -3656,40 +3658,134 @@ function script:Start-GuiLaptopChecks {
     Start-GuiAction 'LAPTEST' $file -Silent -JsonPath $file
 }
 
-function script:Get-GuiIcon {
-    # One small picture for a name (emoji, built from code points so the file stays plain ASCII). '' when nothing fits and no fallback is given.
-    param([string]$Name, [int]$Fallback = 0)
+function script:Get-GuiIconPath {
+    # Icons: Material Design Icons (Pictogrammers, Apache-2.0), 24x24 outlines. See THIRD-PARTY-NOTICES.md.
+    param([string]$Key)
+    if (-not $script:GuiIconPaths) {
+        $script:GuiIconPaths = @{
+            'home' = 'M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z'
+            'apps' = 'M21,16.5C21,16.88 20.79,17.21 20.47,17.38L12.57,21.82C12.41,21.94 12.21,22 12,22C11.79,22 11.59,21.94 11.43,21.82L3.53,17.38C3.21,17.21 3,16.88 3,16.5V7.5C3,7.12 3.21,6.79 3.53,6.62L11.43,2.18C11.59,2.06 11.79,2 12,2C12.21,2 12.41,2.06 12.57,2.18L20.47,6.62C20.79,6.79 21,7.12 21,7.5V16.5M12,4.15L10.11,5.22L16,8.61L17.96,7.5L12,4.15M6.04,7.5L12,10.85L13.96,9.75L8.08,6.35L6.04,7.5M5,15.91L11,19.29V12.58L5,9.21V15.91M19,15.91V9.21L13,12.58V19.29L19,15.91Z'
+            'check' = 'M12 2C6.5 2 2 6.5 2 12S6.5 22 12 22 22 17.5 22 12 17.5 2 12 2M10 17L5 12L6.41 10.59L10 14.17L17.59 6.58L19 8L10 17Z'
+            'checklist' = 'M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3Z'
+            'report' = 'M17,9H7V7H17M17,13H7V11H17M14,17H7V15H14M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3Z'
+            'save' = 'M15,9H5V5H15M12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19M17,3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V7L17,3Z'
+            'key' = 'M22,18V22H18V19H15V16H12L9.74,13.74C9.19,13.91 8.61,14 8,14A6,6 0 0,1 2,8A6,6 0 0,1 8,2A6,6 0 0,1 14,8C14,8.61 13.91,9.19 13.74,9.74L22,18M7,5A2,2 0 0,0 5,7A2,2 0 0,0 7,9A2,2 0 0,0 9,7A2,2 0 0,0 7,5Z'
+            'driver' = 'M20.5,11H19V7C19,5.89 18.1,5 17,5H13V3.5A2.5,2.5 0 0,0 10.5,1A2.5,2.5 0 0,0 8,3.5V5H4A2,2 0 0,0 2,7V10.8H3.5C5,10.8 6.2,12 6.2,13.5C6.2,15 5,16.2 3.5,16.2H2V20A2,2 0 0,0 4,22H7.8V20.5C7.8,19 9,17.8 10.5,17.8C12,17.8 13.2,19 13.2,20.5V22H17A2,2 0 0,0 19,20V16H20.5A2.5,2.5 0 0,0 23,13.5A2.5,2.5 0 0,0 20.5,11Z'
+            'refresh' = 'M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z'
+            'broom' = 'M19.36,2.72L20.78,4.14L15.06,9.85C16.13,11.39 16.28,13.24 15.38,14.44L9.06,8.12C10.26,7.22 12.11,7.37 13.65,8.44L19.36,2.72M5.93,17.57C3.92,15.56 2.69,13.16 2.35,10.92L7.23,8.83L14.67,16.27L12.58,21.15C10.34,20.81 7.94,19.58 5.93,17.57Z'
+            'shield' = 'M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1Z'
+            'doc' = 'M13,9H18.5L13,3.5V9M6,2H14L20,8V20A2,2 0 0,1 18,22H6C4.89,22 4,21.1 4,20V4C4,2.89 4.89,2 6,2M15,18V16H6V18H15M18,14V12H6V14H18Z'
+            'web' = 'M17.9,17.39C17.64,16.59 16.89,16 16,16H15V13A1,1 0 0,0 14,12H8V10H10A1,1 0 0,0 11,9V7H13A2,2 0 0,0 15,5V4.59C17.93,5.77 20,8.64 20,12C20,14.08 19.2,15.97 17.9,17.39M11,19.93C7.05,19.44 4,16.08 4,12C4,11.38 4.08,10.78 4.21,10.21L9,15V16A2,2 0 0,0 11,18M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z'
+            'wifi' = 'M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z'
+            'battery' = 'M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z'
+            'disk' = 'M6,2H18A2,2 0 0,1 20,4V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V4A2,2 0 0,1 6,2M12,4A6,6 0 0,0 6,10C6,13.31 8.69,16 12.1,16L11.22,13.77C10.95,13.29 11.11,12.68 11.59,12.4L12.45,11.9C12.93,11.63 13.54,11.79 13.82,12.27L15.74,14.69C17.12,13.59 18,11.9 18,10A6,6 0 0,0 12,4M12,9A1,1 0 0,1 13,10A1,1 0 0,1 12,11A1,1 0 0,1 11,10A1,1 0 0,1 12,9M7,18A1,1 0 0,0 6,19A1,1 0 0,0 7,20A1,1 0 0,0 8,19A1,1 0 0,0 7,18M12.09,13.27L14.58,19.58L17.17,18.08L12.95,12.77L12.09,13.27Z'
+            'ram' = 'M17,17H7V7H17M21,11V9H19V7C19,5.89 18.1,5 17,5H15V3H13V5H11V3H9V5H7C5.89,5 5,5.89 5,7V9H3V11H5V13H3V15H5V17A2,2 0 0,0 7,19H9V21H11V19H13V21H15V19H17A2,2 0 0,0 19,17V15H21V13H19V11M13,13H11V11H13M15,9H9V15H15V9Z'
+            'cpu' = 'M6,4H18V5H21V7H18V9H21V11H18V13H21V15H18V17H21V19H18V20H6V19H3V17H6V15H3V13H6V11H3V9H6V7H3V5H6V4M11,15V18H12V15H11M13,15V18H14V15H13M15,15V18H16V15H15Z'
+            'screen' = 'M21,16H3V4H21M21,2H3C1.89,2 1,2.89 1,4V16A2,2 0 0,0 3,18H10V20H8V22H16V20H14V18H21A2,2 0 0,0 23,16V4C23,2.89 22.1,2 21,2Z'
+            'camera' = 'M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7M12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9Z'
+            'sound' = 'M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z'
+            'keyboard' = 'M19,10H17V8H19M19,13H17V11H19M16,10H14V8H16M16,13H14V11H16M16,17H8V15H16M7,10H5V8H7M7,13H5V11H7M8,11H10V13H8M8,8H10V10H8M11,11H13V13H11M11,8H13V10H11M20,5H4C2.89,5 2,5.89 2,7V17A2,2 0 0,0 4,19H20A2,2 0 0,0 22,17V7C22,5.89 21.1,5 20,5Z'
+            'bluetooth' = 'M14.88,16.29L13,18.17V14.41M13,5.83L14.88,7.71L13,9.58M17.71,7.71L12,2H11V9.58L6.41,5L5,6.41L10.59,12L5,17.58L6.41,19L11,14.41V22H12L17.71,16.29L13.41,12L17.71,7.71Z'
+            'printer' = 'M18,3H6V7H18M19,12A1,1 0 0,1 18,11A1,1 0 0,1 19,10A1,1 0 0,1 20,11A1,1 0 0,1 19,12M16,19H8V14H16M19,8H5A3,3 0 0,0 2,11V17H6V21H18V17H22V11A3,3 0 0,0 19,8Z'
+            'user' = 'M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z'
+            'zip' = 'M14,17H12V15H10V13H12V15H14M14,9H12V11H14V13H12V11H10V9H12V7H10V5H12V7H14M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3Z'
+            'pdf' = 'M19 3H5C3.9 3 3 3.9 3 5V19C3 20.1 3.9 21 5 21H19C20.1 21 21 20.1 21 19V5C21 3.9 20.1 3 19 3M9.5 11.5C9.5 12.3 8.8 13 8 13H7V15H5.5V9H8C8.8 9 9.5 9.7 9.5 10.5V11.5M14.5 13.5C14.5 14.3 13.8 15 13 15H10.5V9H13C13.8 9 14.5 9.7 14.5 10.5V13.5M18.5 10.5H17V11.5H18.5V13H17V15H15.5V9H18.5V10.5M12 10.5H13V13.5H12V10.5M7 10.5H8V11.5H7V10.5Z'
+            'media' = 'M10,16.5V7.5L16,12M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z'
+            'game' = 'M7,6H17A6,6 0 0,1 23,12A6,6 0 0,1 17,18C15.22,18 13.63,17.23 12.53,16H11.47C10.37,17.23 8.78,18 7,18A6,6 0 0,1 1,12A6,6 0 0,1 7,6M6,9V11H4V13H6V15H8V13H10V11H8V9H6M15.5,12A1.5,1.5 0 0,0 14,13.5A1.5,1.5 0 0,0 15.5,15A1.5,1.5 0 0,0 17,13.5A1.5,1.5 0 0,0 15.5,12M18.5,9A1.5,1.5 0 0,0 17,10.5A1.5,1.5 0 0,0 18.5,12A1.5,1.5 0 0,0 20,10.5A1.5,1.5 0 0,0 18.5,9Z'
+            'remote' = 'M3,2A2,2 0 0,0 1,4V16C1,17.11 1.9,18 3,18H10V20H8V22H16V20H14V18H21A2,2 0 0,0 23,16V4A2,2 0 0,0 21,2M3,4H21V16H3M15,5L11.5,8.5L15,12L16.4,10.6L14.3,8.5L16.4,6.4M9,8L7.6,9.4L9.7,11.5L7.6,13.6L9,15L12.5,11.5'
+            'log' = 'M5,3C3.89,3 3,3.89 3,5V19C3,20.11 3.89,21 5,21H19C20.11,21 21,20.11 21,19V5C21,3.89 20.11,3 19,3H5M5,5H19V19H5V5M7,7V9H17V7H7M7,11V13H17V11H7M7,15V17H14V15H7Z'
+            'theme' = 'M17.5,12A1.5,1.5 0 0,1 16,10.5A1.5,1.5 0 0,1 17.5,9A1.5,1.5 0 0,1 19,10.5A1.5,1.5 0 0,1 17.5,12M14.5,8A1.5,1.5 0 0,1 13,6.5A1.5,1.5 0 0,1 14.5,5A1.5,1.5 0 0,1 16,6.5A1.5,1.5 0 0,1 14.5,8M9.5,8A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 9.5,5A1.5,1.5 0 0,1 11,6.5A1.5,1.5 0 0,1 9.5,8M6.5,12A1.5,1.5 0 0,1 5,10.5A1.5,1.5 0 0,1 6.5,9A1.5,1.5 0 0,1 8,10.5A1.5,1.5 0 0,1 6.5,12M12,3A9,9 0 0,0 3,12A9,9 0 0,0 12,21A1.5,1.5 0 0,0 13.5,19.5C13.5,19.11 13.35,18.76 13.11,18.5C12.88,18.23 12.73,17.88 12.73,17.5A1.5,1.5 0 0,1 14.23,16H16A5,5 0 0,0 21,11C21,6.58 16.97,3 12,3Z'
+            'console' = 'M20,19V7H4V19H20M20,3A2,2 0 0,1 22,5V19A2,2 0 0,1 20,21H4A2,2 0 0,1 2,19V5C2,3.89 2.9,3 4,3H20M13,17V15H18V17H13M9.58,13L5.57,9H8.4L11.7,12.3C12.09,12.69 12.09,13.33 11.7,13.72L8.42,17H5.59L9.58,13Z'
+            'tweak' = 'M22.7,19L13.6,9.9C14.5,7.6 14,4.9 12.1,3C10.1,1 7.1,0.6 4.7,1.7L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1C4.8,14 7.5,14.5 9.8,13.6L18.9,22.7C19.3,23.1 19.9,23.1 20.3,22.7L22.6,20.4C23.1,20 23.1,19.3 22.7,19Z'
+            'diag' = 'M19,8C19.56,8 20,8.43 20,9A1,1 0 0,1 19,10C18.43,10 18,9.55 18,9C18,8.43 18.43,8 19,8M2,2V11C2,13.96 4.19,16.5 7.14,16.91C7.76,19.92 10.42,22 13.5,22A6.5,6.5 0 0,0 20,15.5V11.81C21.16,11.39 22,10.29 22,9A3,3 0 0,0 19,6A3,3 0 0,0 16,9C16,10.29 16.84,11.4 18,11.81V15.41C18,17.91 16,19.91 13.5,19.91C11.5,19.91 9.82,18.7 9.22,16.9C12,16.3 14,13.8 14,11V2H10V5H12V11A4,4 0 0,1 8,15A4,4 0 0,1 4,11V5H6V2H2Z'
+            'rocket' = 'M13.13 22.19L11.5 18.36C13.07 17.78 14.54 17 15.9 16.09L13.13 22.19M5.64 12.5L1.81 10.87L7.91 8.1C7 9.46 6.22 10.93 5.64 12.5M21.61 2.39C21.61 2.39 16.66 .269 11 5.93C8.81 8.12 7.5 10.53 6.65 12.64C6.37 13.39 6.56 14.21 7.11 14.77L9.24 16.89C9.79 17.45 10.61 17.63 11.36 17.35C13.5 16.53 15.88 15.19 18.07 13C23.73 7.34 21.61 2.39 21.61 2.39M14.54 9.46C13.76 8.68 13.76 7.41 14.54 6.63S16.59 5.85 17.37 6.63C18.14 7.41 18.15 8.68 17.37 9.46C16.59 10.24 15.32 10.24 14.54 9.46M8.88 16.53L7.47 15.12L8.88 16.53M6.24 22L9.88 18.36C9.54 18.27 9.21 18.12 8.91 17.91L4.83 22H6.24M2 22H3.41L8.18 17.24L6.76 15.83L2 20.59V22M2 19.17L6.09 15.09C5.88 14.79 5.73 14.47 5.64 14.12L2 17.76V19.17Z'
+            'temp' = 'M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z'
+            'folder' = 'M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z'
+            'dot' = 'M12,8A4,4 0 0,0 8,12A4,4 0 0,0 12,16A4,4 0 0,0 16,12A4,4 0 0,0 12,8Z'
+            'laptop' = 'M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z'
+            'desktop' = 'M8,2H16A2,2 0 0,1 18,4V20A2,2 0 0,1 16,22H8A2,2 0 0,1 6,20V4A2,2 0 0,1 8,2M8,4V6H16V4H8M16,8H8V10H16V8M16,18H14V20H16V18Z'
+            'touchpad' = 'M13.64,21.97C13.14,22.21 12.54,22 12.31,21.5L10.13,16.76L7.62,18.78C7.45,18.92 7.24,19 7,19A1,1 0 0,1 6,18V3A1,1 0 0,1 7,2C7.24,2 7.47,2.09 7.64,2.23L7.65,2.22L19.14,11.86C19.57,12.22 19.62,12.85 19.27,13.27C19.12,13.45 18.91,13.57 18.7,13.61L15.54,14.23L17.74,18.96C18,19.46 17.76,20.05 17.26,20.28L13.64,21.97Z'
+            'ports' = 'M16,7V3H14V7H10V3H8V7H8C7,7 6,8 6,9V14.5L9.5,18V21H14.5V18L18,14.5V9C18,8 17,7 16,7Z'
+            'search' = 'M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z'
+            'windows' = 'M3,12V6.75L9,5.43V11.91L3,12M20,3V11.75L10,11.9V5.21L20,3M3,13L9,13.09V19.9L3,18.75V13M20,13.25V22L10,20.09V13.1L20,13.25Z'
+            'download' = 'M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z'
+            'update' = 'M21,10.12H14.22L16.96,7.3C14.23,4.6 9.81,4.5 7.08,7.2C4.35,9.91 4.35,14.28 7.08,17C9.81,19.7 14.23,19.7 16.96,17C18.32,15.65 19,14.08 19,12.1H21C21,14.08 20.12,16.65 18.36,18.39C14.85,21.87 9.15,21.87 5.64,18.39C2.14,14.92 2.11,9.28 5.62,5.81C9.13,2.34 14.76,2.34 18.27,5.81L21,3V10.12M12.5,8V12.25L16,14.33L15.28,15.54L11,13V8H12.5Z'
+        }
+    }
+    if ($script:GuiIconPaths.ContainsKey($Key)) { return [string]$script:GuiIconPaths[$Key] }
+    return ''
+}
+
+function script:Resolve-GuiIcon {
+    # Picks an icon key from a name. $Fallback is used when nothing fits ('' = no icon).
+    param([string]$Name, [string]$Fallback = '')
     if (-not $script:GuiIconRules) {
         $script:GuiIconRules = @(
-            @('^home$', 0x1F3E0), @('system check', 0x2705), @('checklist', 0x1F4CB), @('report|copy', 0x1F4CB), @('save', 0x1F4BE),
-            @('apps|winget|installer|store', 0x1F4E6), @('licen|activat|serial|oem|\bkeys?\b', 0x1F511), @('driver', 0x1F9E9),
-            @('restart|reload|refresh|update', 0x1F504), @('debloat|clean|clear|remove|uninstall', 0x1F9F9),
-            @('secur|antivirus|defender|firewall|bitlocker|privacy|virus', 0x1F6E1), @('office|word|excel|outlook', 0x1F4C4),
-            @('network|wi-?fi|internet|dns|speed|ping|ip ', 0x1F310), @('browser|chrome|firefox|edge|opera', 0x1F310),
-            @('battery|power', 0x1F50B), @('disk|drive|storage|partition|backup|restore|recover|ssd|hdd', 0x1F4BE),
-            @('memory|ram', 0x1F9E0), @('cpu|processor', 0x26A1), @('gpu|graphics|nvidia|display|screen|monitor|lcd', 0x1F4FA),
-            @('camera|webcam', 0x1F4F7), @('sound|audio|speaker|volume|\bmic\b', 0x1F50A), @('keyboard|key test|aquakey', 0x2328),
-            @('bluetooth', 0x1F4E1), @('print', 0x1F5A8), @('user|account|admin|password|lusrmgr', 0x1F464),
-            @('zip|rar|archive', 0x1F5DC), @('pdf|reader|acrobat', 0x1F4D5), @('media|video|player|vlc|music|photo', 0x1F3AC),
-            @('game|steam|xbox', 0x1F3AE), @('remote|anydesk|teamviewer', 0x1F5A5), @('\blogs?\b', 0x1F4DC), @('theme|colour|color', 0x1F3A8),
-            @('text menu', 0x1F4DD), @('tweak|setting|custom|optimi|tune|config', 0x1F527), @('diagnos|test|check|health|info|monitor|benchmark', 0x1F9EA),
-            @('one.?click|setup|install|ninite|full', 0x1F680), @('windows|win\d', 0x1F5A5), @('\btemp', 0x1F321)
+            @('^home$', 'home'), @('system check', 'check'), @('checklist', 'checklist'), @('report|copy', 'report'), @('save', 'save'),
+            @('apps|winget|installer|store', 'apps'), @('licen|activat|serial|oem|\bkeys?\b', 'key'), @('driver', 'driver'),
+            @('restart|reload|refresh', 'refresh'), @('update', 'update'), @('debloat|clean|clear|remove|uninstall', 'broom'),
+            @('secur|antivirus|defender|firewall|bitlocker|privacy|virus', 'shield'), @('office|word|excel|outlook', 'doc'),
+            @('network|wi-?fi|internet|dns|speed|ping|ip ', 'wifi'), @('browser|chrome|firefox|edge|opera', 'web'),
+            @('battery|power', 'battery'), @('disk|drive|storage|partition|backup|restore|recover|ssd|hdd', 'disk'),
+            @('memory|ram', 'ram'), @('cpu|processor', 'cpu'), @('gpu|graphics|nvidia|display|screen|monitor|lcd', 'screen'),
+            @('camera|webcam', 'camera'), @('sound|audio|speaker|volume|\bmic\b', 'sound'), @('keyboard|aquakey', 'keyboard'),
+            @('bluetooth', 'bluetooth'), @('print', 'printer'), @('user|account|admin|password|lusrmgr', 'user'),
+            @('zip|rar|archive', 'zip'), @('pdf|reader|acrobat', 'pdf'), @('media|video|player|vlc|music|photo', 'media'),
+            @('game|steam|xbox', 'game'), @('remote|anydesk|teamviewer', 'remote'), @('\blogs?\b', 'log'), @('theme|colour|color', 'theme'),
+            @('text menu', 'console'), @('tweak|setting|custom|optimi|tune|config', 'tweak'), @('diagnos|test|check|health|info|monitor|benchmark', 'diag'),
+            @('one.?click|setup|install|ninite|full', 'rocket'), @('windows|win\d', 'windows'), @('\btemp', 'temp')
         )
     }
     $n = $Name.ToLower()
-    $cp = 0
-    foreach ($r in $script:GuiIconRules) { if ($n -match $r[0]) { $cp = [int]$r[1]; break } }
-    if ($cp -eq 0) { $cp = $Fallback }
-    if ($cp -eq 0) { return '' }
-    try { return [char]::ConvertFromUtf32($cp) } catch { return '' }
+    foreach ($r in $script:GuiIconRules) { if ($n -match $r[0]) { return [string]$r[1] } }
+    return $Fallback
 }
 
-function script:Get-GuiIconText {
-    # "picture  text" (just the text when no picture fits)
-    param([string]$Text, [int]$Fallback = 0)
-    $ic = Get-GuiIcon $Text $Fallback
-    if ($ic) { return ($ic + '  ' + $Text) }
-    return $Text
+function script:New-GuiIconShape {
+    # A crisp vector icon (follows the theme colour). Role = a theme brush name, or 'White'.
+    param([string]$Key, [double]$Size = 15, [string]$Role = 'Group')
+    if (-not $Key) { return $null }
+    if (-not $script:GuiIconGeo) { $script:GuiIconGeo = @{} }
+    if (-not $script:GuiIconGeo.ContainsKey($Key)) {
+        $d = Get-GuiIconPath $Key
+        if (-not $d) { return $null }
+        try { $g = [Windows.Media.Geometry]::Parse($d); $g.Freeze(); $script:GuiIconGeo[$Key] = $g } catch { return $null }
+    }
+    $path = New-Object Windows.Shapes.Path
+    $path.Data = $script:GuiIconGeo[$Key]
+    $path.Width = 24; $path.Height = 24
+    $path.Stretch = 'Fill'
+    if ($Role -eq 'White') { $path.Fill = [Windows.Media.Brushes]::White }
+    else { $path.SetResourceReference([Windows.Shapes.Shape]::FillProperty, $Role) }
+    $vb = New-Object Windows.Controls.Viewbox
+    $vb.Width = $Size; $vb.Height = $Size
+    $vb.Stretch = 'Uniform'
+    $vb.Margin = New-Object Windows.Thickness 0, 0, 7, 0
+    $vb.Child = $path
+    return $vb
+}
+
+function script:Set-GuiIconText {
+    # Fills a TextBlock with "icon  text" (the icon sits in the text, so wrapping and trimming still work).
+    param($TextBlock, [string]$Text, [string]$Key, [double]$Size = 15, [string]$Role = 'Group')
+    $TextBlock.Inlines.Clear()
+    $shape = New-GuiIconShape $Key $Size $Role
+    if ($shape) {
+        $c = New-Object Windows.Documents.InlineUIContainer $shape
+        $c.BaselineAlignment = 'Center'
+        [void]$TextBlock.Inlines.Add($c)
+    }
+    [void]$TextBlock.Inlines.Add((New-Object Windows.Documents.Run $Text))
+}
+
+function script:New-GuiIconBlock {
+    # A label for a button: icon, then text.
+    param([string]$Text, [string]$Key, [double]$Size = 15, [string]$Role = 'Group')
+    $tb = New-Object Windows.Controls.TextBlock
+    $tb.TextTrimming = 'CharacterEllipsis'
+    $tb.VerticalAlignment = 'Center'
+    Set-GuiIconText $tb $Text $Key $Size $Role
+    return $tb
 }
 
 function script:Get-GuiLapKind {
@@ -3708,29 +3804,27 @@ function script:Get-GuiLapNoun {
 }
 
 function script:Get-GuiLapIcon {
-    # A small picture for each test (emoji, built from code points so the file stays plain ASCII).
+    # The icon key for each System Check test.
     param([string]$Key)
-    $cp = 0
     switch ($Key) {
-        'auto' { $cp = 0x1F50D }
-        'model' { if ((Get-GuiLapKind) -eq 'laptop') { $cp = 0x1F4BB } else { $cp = 0x1F5A5 } }
-        'diskcount' { $cp = 0x1F4BE }
-        'disks' { $cp = 0x1F4BE }
-        'ram' { $cp = 0x1F9E0 }
-        'cpu' { $cp = 0x26A1 }
-        'screen' { $cp = 0x1F4FA }
-        'keyboard' { $cp = 0x2328 }
-        'touchpad' { $cp = 0x1F5B1 }
-        'camera' { $cp = 0x1F4F7 }
-        'wifi' { $cp = 0x1F4F6 }
-        'bluetooth' { $cp = 0x1F4E1 }
-        'sound' { $cp = 0x1F50A }
-        'battery' { $cp = 0x1F50B }
-        'ports' { $cp = 0x1F50C }
-        'result' { $cp = 0x1F4CB }
+        'auto' { return 'search' }
+        'model' { if ((Get-GuiLapKind) -eq 'laptop') { return 'laptop' } else { return 'desktop' } }
+        'diskcount' { return 'disk' }
+        'disks' { return 'disk' }
+        'ram' { return 'ram' }
+        'cpu' { return 'cpu' }
+        'screen' { return 'screen' }
+        'keyboard' { return 'keyboard' }
+        'touchpad' { return 'touchpad' }
+        'camera' { return 'camera' }
+        'wifi' { return 'wifi' }
+        'bluetooth' { return 'bluetooth' }
+        'sound' { return 'sound' }
+        'battery' { return 'battery' }
+        'ports' { return 'ports' }
+        'result' { return 'checklist' }
     }
-    if ($cp -eq 0) { return '' }
-    try { return [char]::ConvertFromUtf32($cp) } catch { return '' }
+    return ''
 }
 
 function script:Get-GuiLaptopItems {
@@ -4065,7 +4159,8 @@ function script:Show-GuiLaptopWizard {
         $dot.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, $drole)
         [Windows.Controls.DockPanel]::SetDock($dot, 'Right')
         [void]$dock.Children.Add($dot)
-        $sn = & $newText ((Get-GuiLapIcon ([string]$steps[$i].Id)) + '  ' + [string]$steps[$i].Short) 13.5 'Text' $isCur
+        $sn = & $newText '' 13.5 'Text' $isCur
+        Set-GuiIconText $sn ([string]$steps[$i].Short) (Get-GuiLapIcon ([string]$steps[$i].Id)) 16 'Group'
         $sn.TextWrapping = 'NoWrap'
         $sn.TextTrimming = 'CharacterEllipsis'
         [void]$dock.Children.Add($sn)
@@ -4090,12 +4185,13 @@ function script:Show-GuiLaptopWizard {
 
     if ($step.Id -eq 'result') { [void]$stack.Children.Add((& $newText 'RESULT' 11 'Group' $true)) }
     else { [void]$stack.Children.Add((& $newText ('STEP {0} OF {1}' -f ($idx + 1), $lastIdx) 11 'Group' $true)) }
-    $title = & $newText ((Get-GuiLapIcon ([string]$step.Id)) + '  ' + [string]$step.Title) 21 'Text' $true
+    $title = & $newText '' 21 'Text' $true
+    Set-GuiIconText $title ([string]$step.Title) (Get-GuiLapIcon ([string]$step.Id)) 24 'Group'
     $title.Margin = New-Object Windows.Thickness 0, 2, 0, 8
     [void]$stack.Children.Add($title)
 
     $addRow = {
-        param($Parent, $Mark, $MarkRole, $Name, $Text, $TextRole)
+        param($Parent, $Mark, $MarkRole, $Name, $Text, $TextRole, $IconKey)
         $row = New-Object Windows.Controls.DockPanel
         $row.Margin = New-Object Windows.Thickness 0, 0, 0, 9
         $m = & $newText $Mark 12 $MarkRole $true
@@ -4105,7 +4201,9 @@ function script:Show-GuiLaptopWizard {
         [Windows.Controls.DockPanel]::SetDock($m, 'Left')
         [void]$row.Children.Add($m)
         $both = New-Object Windows.Controls.StackPanel
-        [void]$both.Children.Add((& $newText $Name 13 'Text' $true))
+        $nameTb = & $newText '' 13 'Text' $true
+        Set-GuiIconText $nameTb $Name $IconKey 15 'Group'
+        [void]$both.Children.Add($nameTb)
         $tt = & $newText $Text 12 $TextRole $false
         $tt.Margin = New-Object Windows.Thickness 0, 1, 0, 0
         if ($TextRole -eq 'Text') { $tt.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim') }
@@ -4133,7 +4231,7 @@ function script:Show-GuiLaptopWizard {
             if ($it.Manual) { continue }
             $mark = '[ .. ]'; $mrole = 'Dim'; $trole = 'Text'
             if ($it.State -eq 1) { $mark = '[ OK ]'; $mrole = 'Good' } elseif ($it.State -eq 0) { $mark = '[FAIL]'; $mrole = 'Warn'; $trole = 'Warn' } elseif ($it.State -eq 2) { $mark = '[ i ]' }
-            & $addRow $stack $mark $mrole ((Get-GuiLapIcon ([string]$it.Key)) + '  ' + [string]$it.Name) ([string]$it.Text) $trole
+            & $addRow $stack $mark $mrole ([string]$it.Name) ([string]$it.Text) $trole (Get-GuiLapIcon ([string]$it.Key))
         }
     }
     elseif ($step.Id -eq 'result') {
@@ -4164,7 +4262,7 @@ function script:Show-GuiLaptopWizard {
             $gl = & $newText $g.Label 10.5 'Group' $true
             $gl.Margin = New-Object Windows.Thickness 0, 10, 0, 5
             [void]$stack.Children.Add($gl)
-            foreach ($it in $sel) { & $addRow $stack $g.Mark $g.Role ((Get-GuiLapIcon ([string]$it.Key)) + '  ' + [string]$it.Name) ([string]$it.Text) 'Text' }
+            foreach ($it in $sel) { & $addRow $stack $g.Mark $g.Role ([string]$it.Name) ([string]$it.Text) 'Text' (Get-GuiLapIcon ([string]$it.Key)) }
         }
         $acts = New-Object Windows.Controls.WrapPanel
         $acts.Margin = New-Object Windows.Thickness 0, 12, 0, 0
@@ -4394,7 +4492,7 @@ function script:Show-GuiLaptopList {
         [Windows.Controls.DockPanel]::SetDock($m, 'Left')
         [void]$dock.Children.Add($m)
         $nm = New-Object Windows.Controls.TextBlock
-        $nm.Text = ((Get-GuiLapIcon ([string]$it.Key)) + '  ' + [string]$it.Name)
+        Set-GuiIconText $nm ([string]$it.Name) (Get-GuiLapIcon ([string]$it.Key)) 15 'Group'
         $nm.Width = 170
         $nm.FontWeight = [Windows.FontWeights]::SemiBold
         $nm.VerticalAlignment = 'Top'
@@ -5227,7 +5325,9 @@ function script:Build-GuiSidebar {
         param($key, $styleName)
         $b = New-Object Windows.Controls.Button
         $b.Style = $script:GuiWindow.FindResource($styleName)
-        $b.Content = (Get-GuiIconText ([string]$script:Catalog[$key].Name) 0x1F4C1)
+        $icRole = 'Group'
+        if ($styleName -eq 'PrimaryBtn') { $icRole = 'White' }
+        $b.Content = (New-GuiIconBlock ([string]$script:Catalog[$key].Name) (Resolve-GuiIcon ([string]$script:Catalog[$key].Name) 'folder') 17 $icRole)
         $b.Tag = $key
         $b.Margin = New-Object Windows.Thickness 0, 0, 0, 8
         $b.HorizontalContentAlignment = 'Left'
@@ -5238,7 +5338,7 @@ function script:Build-GuiSidebar {
 
     $homeBtn = New-Object Windows.Controls.Button
     $homeBtn.Style = $script:GuiWindow.FindResource('NavBtn')
-    $homeBtn.Content = (Get-GuiIconText 'Home')
+    $homeBtn.Content = (New-GuiIconBlock 'Home' 'home' 17 'Group')
     $homeBtn.Tag = '__HOME'
     $homeBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
     $homeBtn.HorizontalContentAlignment = 'Left'
@@ -5252,7 +5352,7 @@ function script:Build-GuiSidebar {
     [void]$side.Children.Add($homeBtn)
     $appsBtn = New-Object Windows.Controls.Button
     $appsBtn.Style = $script:GuiWindow.FindResource('NavBtn')
-    $appsBtn.Content = (Get-GuiIconText 'Apps (winget)')
+    $appsBtn.Content = (New-GuiIconBlock 'Apps (winget)' 'apps' 17 'Group')
     $appsBtn.Tag = '__APPS'
     $appsBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
     $appsBtn.HorizontalContentAlignment = 'Left'
@@ -5263,7 +5363,7 @@ function script:Build-GuiSidebar {
     [void]$side.Children.Add($appsBtn)
     $lapBtn = New-Object Windows.Controls.Button
     $lapBtn.Style = $script:GuiWindow.FindResource('NavBtn')
-    $lapBtn.Content = (Get-GuiIconText 'System Check')
+    $lapBtn.Content = (New-GuiIconBlock 'System Check' 'check' 17 'Group')
     $lapBtn.Tag = '__LAPTOP'
     $lapBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
     $lapBtn.HorizontalContentAlignment = 'Left'
@@ -5307,9 +5407,12 @@ function script:Build-GuiSidebar {
         $hint.VerticalAlignment = 'Center'
         $hint.Margin = New-Object Windows.Thickness 8, 0, 0, 0
         [Windows.Controls.DockPanel]::SetDock($hint, 'Right')
-        $label = New-Object Windows.Controls.TextBlock
-        $label.Text = [string]$child.Content
-        $label.TextTrimming = 'CharacterEllipsis'
+        if ($child.Content -is [Windows.Controls.TextBlock]) { $label = $child.Content; $child.Content = $null }
+        else {
+            $label = New-Object Windows.Controls.TextBlock
+            $label.Text = [string]$child.Content
+            $label.TextTrimming = 'CharacterEllipsis'
+        }
         [void]$dock.Children.Add($hint)
         [void]$dock.Children.Add($label)
         $child.Content = $dock
@@ -5666,7 +5769,7 @@ function script:Add-GuiOptionRow {
 
     $stack = New-Object Windows.Controls.StackPanel
     $title = New-Object Windows.Controls.TextBlock
-    $title.Text = (Get-GuiIconText $Name 0x1F539)
+    Set-GuiIconText $title $Name (Resolve-GuiIcon $Name 'dot') 16 'Group'
     $title.FontWeight = [Windows.FontWeights]::SemiBold
     $title.TextWrapping = 'Wrap'
     $title.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
@@ -6413,7 +6516,7 @@ function script:Show-GuiMenu {
         }
         foreach ($mb in @('MenuTextBtn', 'MenuReloadBtn', 'MenuLogsBtn', 'MenuClearBtn')) {
             $mbx = $w.FindName($mb)
-            if ($mbx -and ($mbx.Content -is [string])) { $mbx.Content = (Get-GuiIconText ([string]$mbx.Content) 0x1F539) }
+            if ($mbx -and ($mbx.Content -is [string])) { $mbx.Content = (New-GuiIconBlock ([string]$mbx.Content) (Resolve-GuiIcon ([string]$mbx.Content) 'dot') 16 'Group') }
         }
         $w.FindName('MenuTextBtn').Add_Click({
             $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false

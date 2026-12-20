@@ -22,6 +22,7 @@ you accept that tool's own terms.
 | Speedtest CLI | Ookla | Downloaded from Ookla at run time into a temp folder and deleted afterwards; never stored in this repository | Ookla's licence and privacy terms, which the tool shows when accepted |
 | Windows10Debloater (Sycnex) | Sycnex | Only if you add it yourself | See the author's repository |
 | Small utilities in `Apps/` (LCDtest, Camera, AquaKeyTest, MemTest64, BatteryInfoView, OemKey, ShowKeyPlus, lusrmgr, Office installers) | Their own authors | Starts the program | See the table below |
+| Small icons in the window (`Gui.ps1`) | Pictogrammers (Material Design Icons) | The outline shapes of about 45 icons are built into `Gui.ps1` | Apache License 2.0 (https://github.com/Templarian/MaterialDesign). Copyright the Pictogrammers contributors. |
 
 ## Programs stored in this repository (`Apps/`)
 

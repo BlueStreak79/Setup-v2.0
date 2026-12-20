@@ -162,7 +162,7 @@ When a job that ran 8 seconds or longer finishes, a sound plays and, if the wind
 
 ### Pictures
 
-Every entry in the setup has a small picture next to its name: the left list, the category pages, the tick-lists, the Home tiles and Quick start buttons, the top-right menu and the System Check. They are standard Windows emoji, chosen from the entry's name (for example a globe for network tools, a battery for power, a key for activation), so new entries you add to `extra.json` get one automatically; a name with no match gets a small diamond. The font is Segoe UI everywhere; the pictures come from the Windows emoji font.
+Every entry in the setup has a small picture next to its name: the left list, the category pages, the tick-lists, the Home tiles and Quick start buttons, the top-right menu and the System Check. They are sharp vector icons (Material Design Icons, Apache-2.0; see `THIRD-PARTY-NOTICES.md`) built into `Gui.ps1`, so nothing extra is downloaded, they stay crisp at any size and they follow the theme colour. The picture is chosen from the entry's name (a wifi symbol for network tools, a battery for power, a key for activation and so on), so entries you add in `extra.json` get one automatically; a name with no match gets a small dot.
 
 ### System Check (pre-delivery test)
 
