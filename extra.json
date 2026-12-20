@@ -16,7 +16,7 @@
         {
           "Id": "MassGrave",
           "Name": "MassGrave",
-          "Desc": "Windows & Office Activator",
+          "Desc": "Multi-Product Activator",
           "Type": "ps1",
           "Url": "https://get.activated.win",
           "OneClick": true,
@@ -29,7 +29,7 @@
           "Desc": "WinRAR License",
           "Type": "ps1",
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/rarreg.ps1",
-          "Visible": true,
+          "Visible": false,
           "OneClick": true,
           "Step": 2,
           "Enabled": true,
@@ -38,10 +38,10 @@
         {
           "Id": "TSForge",
           "Name": "Windows 10 ESU",
-          "Desc": "Tool For Windows 10 ESU",
+          "Desc": "Tool For Windows 10 ESU(TSForge)",
           "Type": "ps1",
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_TSF-ESU.ps1",
-          "Visible": true,
+          "Visible": false,
           "OneClick": true,
           "Windows": "10",
           "Step": 1,
@@ -51,10 +51,9 @@
         {
           "Id": "ActWin",
           "Name": "Activate Windows",
-          "Desc": "Activate Windows using MassGrave",
+          "Desc": "Activate Windows using MassGrave(HWID)",
           "Type": "ps1",
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Win.ps1",
-          "Visible": true,
           "OneClick": false,
           "Enabled": true,
           "Sha256": "0ece8533aad2329c9a2587dc64c541be42618e0a028b5fd71234e35d267ebb56"
@@ -62,10 +61,9 @@
         {
           "Id": "ActOff",
           "Name": "Activate Office",
-          "Desc": "Activate Office using MassGrave",
+          "Desc": "Activate Office using MassGrave(OHook)",
           "Type": "ps1",
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Off.ps1",
-          "Visible": true,
           "OneClick": false,
           "Enabled": true,
           "Sha256": "c281daf4aa977862b6d05f9b1f618c69771b9b375101d549ee6bbb9df1c436b1"
