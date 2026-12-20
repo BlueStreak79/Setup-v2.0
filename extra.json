@@ -22,7 +22,6 @@
           "OneClick": true,
           "Step": 1,
           "Enabled": true
-          "Icon": "key"
         },
         {
           "Id": "RAR-License",
@@ -64,7 +63,6 @@
           "Name": "Activate Office",
           "Desc": "Activate Office using MassGrave(OHook)",
           "Type": "ps1",
-          "Icon": "key"
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Off.ps1",
           "OneClick": false,
           "Enabled": true,
