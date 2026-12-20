@@ -47,6 +47,10 @@ function script:Get-GuiThemeColors {
         if ($hex -notmatch '^#[0-9A-Fa-f]{6}$') { $hex = $fallback }
         $pick[$role] = $hex
     }
+    foreach ($role in @('Bg', 'Panel', 'Card', 'CardHover')) {          # optional: a theme may set its own backgrounds (the light, colourful ones do)
+        $hex = [string](Get-Prop $theme $role '')
+        if ($hex -match '^#[0-9A-Fa-f]{6}$') { $pick[$role] = $hex }
+    }
     return $pick
 }
 
@@ -62,6 +66,7 @@ function script:Set-GuiTheme {
         Accent = $c['Accent']; Group = $c['Group']; Text = $c['Text']; Dim = $c['Dim']
         Good = $c['Good']; Warn = $c['Warn']; Bad = $c['Bad']; Border = $c['Border']
     }
+    foreach ($role in @('Bg', 'Panel', 'Card', 'CardHover')) { if ($c.ContainsKey($role)) { $colors[$role] = $c[$role] } }
     # The window's colours are brushes in its resource list. Changing the Color of each existing brush
     # re-colours everything at once and never hands WPF a new object. (If a brush ever turns out to be
     # locked, a fresh one is put in its place instead.)
@@ -2657,7 +2662,7 @@ function script:Show-GuiHome {
         }
         $copySerial = New-Object Windows.Controls.Button
         $copySerial.Style = $w.FindResource('NavBtn')
-        $copySerial.Content = 'Copy serial'
+        $copySerial.Content = (New-GuiIconBlock 'Copy serial' 'copy' 15 'Group')
         $copySerial.Padding = New-Object Windows.Thickness 14, 6, 14, 6
         $copySerial.Margin = New-Object Windows.Thickness 0, 0, 8, 8
         $copySerial.IsEnabled = [bool]($script:GuiSerial -and $script:GuiSerial -ne 'N/A')
@@ -2665,7 +2670,7 @@ function script:Show-GuiHome {
         [void]$quick.Children.Add($copySerial)
         $copyAll = New-Object Windows.Controls.Button
         $copyAll.Style = $w.FindResource('NavBtn')
-        $copyAll.Content = 'Copy all details'
+        $copyAll.Content = (New-GuiIconBlock 'Copy all details' 'copy' 15 'Group')
         $copyAll.Padding = New-Object Windows.Thickness 14, 6, 14, 6
         $copyAll.Margin = New-Object Windows.Thickness 0, 0, 8, 8
         $copyAll.IsEnabled = [bool]($script:GuiSysMap.Count -gt 0)
@@ -3718,6 +3723,11 @@ function script:Get-GuiIconPath {
             'dright' = 'M10,17L15,12L10,7V17Z'
             'ddown' = 'M7,10L12,15L17,10H7Z'
             'hide' = 'M2,5.27L3.28,4L20,20.72L18.73,22L15.65,18.92C14.5,19.3 13.28,19.5 12,19.5C7,19.5 2.73,16.39 1,12C1.69,10.24 2.79,8.69 4.19,7.46L2,5.27M12,9A3,3 0 0,1 15,12C15,12.35 14.94,12.69 14.83,13L11,9.17C11.31,9.06 11.65,9 12,9M12,4.5C17,4.5 21.27,7.61 23,12C22.18,14.08 20.79,15.88 19,17.19L17.58,15.76C18.94,14.82 20.06,13.54 20.82,12C19.17,8.64 15.76,6.5 12,6.5C10.91,6.5 9.84,6.68 8.84,7L7.3,5.47C8.74,4.85 10.33,4.5 12,4.5M3.18,12C4.83,15.36 8.24,17.5 12,17.5C12.69,17.5 13.37,17.43 14,17.29L11.72,15C10.29,14.85 9.15,13.71 9,12.28L5.6,8.87C4.61,9.72 3.78,10.78 3.18,12Z'
+            'info' = 'M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z'
+            'copy' = 'M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z'
+            'back' = 'M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z'
+            'barcode' = 'M2,6H4V18H2V6M5,6H6V18H5V6M7,6H10V18H7V6M11,6H12V18H11V6M14,6H16V18H14V6M17,6H20V18H17V6M21,6H22V18H21V6Z'
+            'folderopen' = 'M19,20H4C2.89,20 2,19.1 2,18V6C2,4.89 2.89,4 4,4H10L12,6H19A2,2 0 0,1 21,8H21L4,8V18L6.14,10H23.21L20.93,18.5C20.7,19.37 19.92,20 19,20Z'
         }
     }
     if ($script:GuiIconPaths.ContainsKey($Key)) { return [string]$script:GuiIconPaths[$Key] }
@@ -5552,10 +5562,13 @@ function script:Set-GuiClipboard {
 function script:Show-GuiCopied {
     # Flips a button's label to "Copied!" for a moment.
     param($Button, [string]$Original)
-    $Button.Content = 'Copied!'
+    $keep = $Button.Content
+    $role = 'Good'
+    if ($Button.Name -eq 'CopySerialBtn') { $role = 'White' }
+    $Button.Content = (New-GuiIconBlock 'Copied!' 'check' 15 $role)
     $timer = New-Object Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(1400)
-    $timer.Add_Tick({ param($s, $e) $s.Stop(); $Button.Content = $Original }.GetNewClosure())
+    $timer.Add_Tick({ param($s, $e) $s.Stop(); $Button.Content = $keep }.GetNewClosure())
     $timer.Start()
 }
 
@@ -5612,7 +5625,8 @@ function script:Show-GuiSysTiles {
             $line.Orientation = 'Horizontal'
 
             $name = New-Object Windows.Controls.TextBlock
-            $name.Text = $label + '  '
+            $chipIcons = @{ 'Model' = 'laptop'; 'Serial number' = 'barcode'; 'Processor' = 'cpu'; 'Memory' = 'ram'; 'Storage' = 'disk'; 'Graphics' = 'screen'; 'Windows' = 'windows'; 'Version' = 'tweak' }
+            Set-GuiIconText $name ($label + '  ') ([string]$chipIcons[$label]) 14 'Group'
             $name.FontSize = 11
             $name.VerticalAlignment = 'Center'
             $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
@@ -5703,7 +5717,7 @@ function script:Update-GuiReload {
         Build-GuiSidebar
         $script:GuiStack.Clear()
         if ($script:GuiHome) { Show-GuiHome } else { Show-GuiPage $script:GuiRoot }
-        $script:GuiWindow.FindName('SubText').Text = ('{0}   |   {1} tools' -f (Get-OsLabel), $script:Catalog.Count)
+        Set-GuiIconText ($script:GuiWindow.FindName('SubText')) ('{0}   |   {1} tools' -f (Get-OsLabel), $script:Catalog.Count) 'windows' 14 'Dim'
         Add-GuiLogLine 'Good' ('Lists reloaded - {0} tools.' -f $script:Catalog.Count)
         if ($script:CatalogProblems) { foreach ($problem in @($script:CatalogProblems)) { Add-GuiLogLine 'Warn' $problem } }
     } catch { Add-GuiLogLine 'Bad' ('Reload failed: ' + $_.Exception.Message) }
@@ -5732,7 +5746,8 @@ function script:Set-GuiSegment {
     $tr = $w.FindName([string]$def.T)
     if (-not $grid -or -not $pill -or -not $tr) { return }
     $aw = [double]$grid.ActualWidth
-    if ($aw -lt 40) { return }                                             # the menu is not on screen yet: placed when it opens
+    if ($aw -lt 40) { $aw = [double]$grid.Width }
+    if ([double]::IsNaN($aw) -or $aw -lt 40) { return }                                             # the menu is not on screen yet: placed when it opens
     $segW = ($aw - 6) / $def.Buttons.Count
     $pill.Width = $segW
     $to = $Index * $segW
@@ -5812,7 +5827,7 @@ function script:Set-GuiInfoMode {
     $script:GuiInfoMode = $Mode
     $w = $script:GuiWindow
     if ($Mode -eq 'Hidden') { $w.FindName('InfoRow').Visibility = 'Collapsed' } else { $w.FindName('InfoRow').Visibility = 'Visible' }
-    $w.FindName('InfoModeBtn').Content = ('Details: ' + $Mode)
+    $w.FindName('InfoModeBtn').Content = (New-GuiIconBlock ('Details: ' + $Mode) 'info' 15 'Group')
     Set-GuiSegment 'Info' ([array]::IndexOf(@('Compact', 'Full', 'Hidden'), $Mode))
     if ($script:GuiSysMap -and $script:GuiSysMap.Count -gt 0) { Show-GuiSysTiles }
 }
@@ -5829,7 +5844,7 @@ function script:Set-GuiDpad {
         $on = ($Position -eq [string]$m[0])
         $role = 'Text'
         if ($on) { $role = 'White' }
-        $shape = New-GuiIconShape ([string]$m[2]) 20 $role
+        $shape = New-GuiIconShape ([string]$m[2]) 13 $role
         if ($shape) { $shape.Margin = New-Object Windows.Thickness 0; $b.Content = $shape }
         if ($on) { $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad') }
         else { $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Card') }
@@ -6087,7 +6102,8 @@ $script:GuiXaml = @'
         xmlns:sys="clr-namespace:System;assembly=mscorlib"
         Title="Setup" Width="1180" Height="800" MinWidth="900" MinHeight="560"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}"
-        FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+        FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True"
+        Stylus.IsPressAndHoldEnabled="False" Stylus.IsFlicksEnabled="False">
   <Window.Resources>
     <sys:Double x:Key="RingOn">0</sys:Double>
     <SolidColorBrush x:Key="Bg" Color="#0A0513"/>
@@ -6397,15 +6413,17 @@ $script:GuiXaml = @'
               <Border x:Name="MenuPanel" Width="320" Margin="0,6,10,10" Padding="10" CornerRadius="12" Background="{DynamicResource Panel}"
                       BorderBrush="{DynamicResource Border}" BorderThickness="1">
                 <Border.RenderTransform><TranslateTransform x:Name="MenuPanelT"/></Border.RenderTransform>
-                <ScrollViewer MaxHeight="620" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer Background="Transparent" PanningMode="VerticalOnly" MaxHeight="620" VerticalScrollBarVisibility="Auto">
                   <StackPanel>
                     <TextBlock Text="VIEW" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,2,0,6"/>
-                    <Button x:Name="MenuTextBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Switch to the text menu"/>
-                    <Button x:Name="MenuReloadBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Reload the tool lists"/>
-                    <Button x:Name="MenuLogsBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Open the log folder"/>
+                    <UniformGrid Columns="3" Margin="0,0,0,4">
+                      <Button x:Name="MenuTextBtn" Style="{StaticResource NavBtn}" Padding="0,10" Margin="0,0,6,0" ToolTip="Switch to the text menu"/>
+                      <Button x:Name="MenuReloadBtn" Style="{StaticResource NavBtn}" Padding="0,10" Margin="0,0,6,0" ToolTip="Reload the tool lists"/>
+                      <Button x:Name="MenuLogsBtn" Style="{StaticResource NavBtn}" Padding="0,10" Margin="0" ToolTip="Open the log folder"/>
+                    </UniformGrid>
 
                     <TextBlock Text="PC DETAILS UNDER THE TITLE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <Grid x:Name="SegInfo" Margin="0,0,0,6" Height="36">
+                    <Grid x:Name="SegInfo" Margin="0,0,0,6" Height="36" Width="270" HorizontalAlignment="Left">
                       <Border CornerRadius="10" Background="{DynamicResource Card}"/>
                       <Border x:Name="SegInfoPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
                         <Border.RenderTransform><TranslateTransform x:Name="SegInfoT" X="0"/></Border.RenderTransform>
@@ -6418,7 +6436,7 @@ $script:GuiXaml = @'
                     </Grid>
                     <TextBlock Text="LIVE ACTIVITY PANEL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
                     <StackPanel Orientation="Horizontal" Margin="4,0,0,6">
-                      <Grid x:Name="DpadAct" Width="138" Height="102">
+                      <Grid x:Name="DpadAct" Width="108" Height="78">
                         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <Button x:Name="MenuActLeft" Grid.Row="1" Grid.Column="0" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Margin="1" ToolTip="Activity panel on the left"/>
@@ -6426,11 +6444,11 @@ $script:GuiXaml = @'
                         <Button x:Name="MenuActRight" Grid.Row="1" Grid.Column="2" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Margin="1" ToolTip="Activity panel on the right"/>
                         <Button x:Name="MenuActBottom" Grid.Row="2" Grid.Column="1" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Margin="1" ToolTip="Activity panel at the bottom"/>
                       </Grid>
-                      <TextBlock x:Name="DpadLabel" VerticalAlignment="Center" Margin="16,0,0,0" Width="110" FontSize="12.5" TextWrapping="Wrap" Foreground="{DynamicResource Text}"/>
+                      <TextBlock x:Name="DpadLabel" VerticalAlignment="Center" Margin="16,0,0,0" Width="140" FontSize="12.5" TextWrapping="Wrap" Foreground="{DynamicResource Text}"/>
                     </StackPanel>
                     <TextBlock Text="Drag the edge of the panel to make it bigger or smaller." FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource Dim}" Margin="4,0,0,4"/>
                     <TextBlock Text="LAYOUT (key C)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
-                    <Grid x:Name="SegLayout" Margin="0,0,0,6" Height="36">
+                    <Grid x:Name="SegLayout" Margin="0,0,0,6" Height="36" Width="270" HorizontalAlignment="Left">
                       <Border CornerRadius="10" Background="{DynamicResource Card}"/>
                       <Border x:Name="SegLayoutPill" CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="10">
                         <Border.RenderTransform><TranslateTransform x:Name="SegLayoutT" X="0"/></Border.RenderTransform>
@@ -6456,7 +6474,7 @@ $script:GuiXaml = @'
 
                     <TextBlock Text="THEME" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,12,0,6"/>
                     <Button x:Name="MenuThemeBtn" Style="{StaticResource NavBtn}" HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,4" Content="Theme"/>
-                    <ScrollViewer x:Name="ThemeScroll" MaxHeight="260" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <ScrollViewer Background="Transparent" PanningMode="VerticalOnly" x:Name="ThemeScroll" MaxHeight="260" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                       <StackPanel x:Name="ThemeList"/>
                     </ScrollViewer>
                   </StackPanel>
@@ -6502,7 +6520,7 @@ $script:GuiXaml = @'
       </Grid.RowDefinitions>
 
       <Border Grid.Column="0" Grid.Row="0" Background="{DynamicResource Panel}">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Background="Transparent" PanningMode="VerticalOnly" VerticalScrollBarVisibility="Auto">
           <StackPanel x:Name="Sidebar" Margin="16,16,16,12" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Cycle"/>
         </ScrollViewer>
       </Border>
@@ -6516,7 +6534,7 @@ $script:GuiXaml = @'
           <Button x:Name="BackBtn" DockPanel.Dock="Left" Style="{StaticResource NavBtn}" Padding="12,6" Margin="0,0,14,0" Visibility="Collapsed"/>
           <TextBlock x:Name="PageTitle" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Text}" VerticalAlignment="Center"/>
         </DockPanel>
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Background="Transparent" PanningMode="VerticalOnly" Grid.Row="1" VerticalScrollBarVisibility="Auto">
           <StackPanel x:Name="Page" Margin="0,8,12,10"/>
         </ScrollViewer>
       </Grid>
@@ -6540,7 +6558,7 @@ $script:GuiXaml = @'
           </DockPanel>
           <TextBlock x:Name="LiveLine" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,8,0,0" FontFamily="Consolas" FontSize="12"
                      FontWeight="SemiBold" Foreground="{DynamicResource Accent}" TextTrimming="CharacterEllipsis" ToolTip="Live progress of the running tool"/>
-          <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Padding="0"
+          <TextBox x:Name="LogBox" ScrollViewer.PanningMode="VerticalOnly" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Padding="0"
                    FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Text}"
                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"/>
         </DockPanel>
@@ -6656,16 +6674,18 @@ function script:Show-GuiMenu {
         $w.Left = $area.Left + [Math]::Floor(($area.Width - $w.Width) / 2)
         $w.Top  = $area.Top + [Math]::Floor(($area.Height - $w.Height) / 2)
         $w.Title = [string]$script:Config.Title
-        $w.FindName('TitleText').Text = [string]$script:Config.Title
-        $w.FindName('SubText').Text = ('{0}   |   {1} tools   |   F1 = keyboard help' -f (Get-OsLabel), $script:Catalog.Count)
+        Set-GuiIconText ($w.FindName('TitleText')) ([string]$script:Config.Title) 'rocket' 28 'Grad'
+        Set-GuiIconText ($w.FindName('SubText')) ('{0}   |   {1} tools   |   F1 = keyboard help' -f (Get-OsLabel), $script:Catalog.Count) 'windows' 14 'Dim'
 
         $back = $w.FindName('BackBtn')
-        $back.Content = '< Back'
+        $back.Content = (New-GuiIconBlock 'Back' 'back' 16 'Group')
         $back.Add_Click({ Invoke-GuiBack })
 
         $adminText = $w.FindName('AdminText')
-        if (Test-IsAdmin) { $adminText.Text = 'Administrator'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good') }
-        else { $adminText.Text = 'Not administrator'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn') }
+        if (Test-IsAdmin) { Set-GuiIconText $adminText 'Administrator' 'shield' 15 'Good'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good') }
+        else { Set-GuiIconText $adminText 'Not administrator' 'user' 15 'Warn'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn') }
+        $w.FindName('CopySerialBtn').Content = (New-GuiIconBlock 'Copy serial' 'copy' 15 'White')
+        $w.FindName('CopyAllBtn').Content = (New-GuiIconBlock 'Copy all' 'copy' 15 'Group')
 
         # ---- the 3-line menu ----
         $w.FindName('MenuBtn').Add_Click({
@@ -6683,7 +6703,13 @@ function script:Show-GuiMenu {
             $segGrid.Tag = [string]$segKey
             $segGrid.Add_SizeChanged({ param($sender, $e) $sk = [string]$sender.Tag; if ($script:GuiSeg -and $script:GuiSeg.Contains($sk)) { Set-GuiSegment $sk ([int]$script:GuiSeg[$sk].Index) $false } })
         }
-        foreach ($mb in @('MenuTextBtn', 'MenuReloadBtn', 'MenuLogsBtn', 'MenuClearBtn')) {
+        $iconOnly = @{ MenuTextBtn = 'console'; MenuReloadBtn = 'refresh'; MenuLogsBtn = 'folderopen' }
+        foreach ($mb in @($iconOnly.Keys)) {
+            $mbx = $w.FindName($mb)
+            $sh = New-GuiIconShape ([string]$iconOnly[$mb]) 20 'Group'
+            if ($mbx -and $sh) { $sh.Margin = New-Object Windows.Thickness 0; $mbx.Content = $sh; $mbx.HorizontalContentAlignment = 'Center' }
+        }
+        foreach ($mb in @('MenuClearBtn')) {
             $mbx = $w.FindName($mb)
             if ($mbx -and ($mbx.Content -is [string])) { $mbx.Content = (New-GuiIconBlock ([string]$mbx.Content) (Resolve-GuiIcon ([string]$mbx.Content) 'dot') 16 'Group') }
         }
