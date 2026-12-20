@@ -85,7 +85,7 @@ function script:Set-GuiTheme {
     $themeNames = @()
     if ($script:Config.Themes) { $themeNames = @($script:Config.Themes.PSObject.Properties | ForEach-Object { $_.Name }) }
     $themeNumber = [Array]::IndexOf($themeNames, $Name) + 1
-    $script:GuiWindow.FindName('MenuThemeBtn').Content = ('Theme {0}:  {1}' -f $themeNumber, $Name)
+    $script:GuiWindow.FindName('MenuThemeBtn').Content = ((Get-GuiIcon 'theme') + '  ' + ('Theme {0}:  {1}' -f $themeNumber, $Name))
     foreach ($themeName in @($script:GuiThemeItems.Keys)) {                 # mark the current one in the drop-down
         $role = 'Card'
         if ($themeName -eq $Name) { $role = 'CardHover' }
@@ -742,6 +742,19 @@ function Save-LaptopRows {
         $cs = Get-CimSafe Win32_ComputerSystem | Select-Object -First 1
         $bios = Get-CimSafe Win32_BIOS | Select-Object -First 1
         & $put 'L.Model' 2 ('{0} {1}   -   serial {2}' -f ([string]$cs.Manufacturer).Trim(), ([string]$cs.Model).Trim(), ([string]$bios.SerialNumber).Trim())
+    } catch { }
+    try {
+        # laptop / desktop / pc (a virtual machine or an unknown case)
+        $kind = 'pc'
+        $enc = Get-CimSafe Win32_SystemEnclosure | Select-Object -First 1
+        if ($enc) {
+            foreach ($ct in @($enc.ChassisTypes)) {
+                if (@(8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32) -contains [int]$ct) { $kind = 'laptop' }
+                elseif ($kind -ne 'laptop' -and @(3, 4, 5, 6, 7, 13, 15, 16, 17, 23, 24, 34, 35, 36) -contains [int]$ct) { $kind = 'desktop' }
+            }
+        }
+        if ($kind -ne 'laptop' -and @(Get-CimSafe Win32_Battery).Count -gt 0) { $kind = 'laptop' }
+        & $put 'L.Kind' 2 $kind
     } catch { }
     try {
         $cpu = Get-CimSafe Win32_Processor | Select-Object -First 1
@@ -1520,7 +1533,7 @@ function script:New-GuiCard {
     # name + description
     $stack = New-Object Windows.Controls.StackPanel
     $name = New-Object Windows.Controls.TextBlock
-    $name.Text = [string]$tool.Name
+    $name.Text = (Get-GuiIconText ([string]$tool.Name) 0x1F539)
     $name.FontWeight = [Windows.FontWeights]::SemiBold
     $name.TextTrimming = 'CharacterEllipsis'
     $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
@@ -1839,7 +1852,7 @@ function script:New-GuiHomeTile {
     $stack = New-Object Windows.Controls.StackPanel
 
     $t = New-Object Windows.Controls.TextBlock
-    $t.Text = $Title.ToUpper()
+    $t.Text = (Get-GuiIconText $Title.ToUpper())
     $t.FontSize = 10
     $t.TextTrimming = 'CharacterEllipsis'
     $t.FontWeight = [Windows.FontWeights]::SemiBold
@@ -1883,7 +1896,7 @@ function script:New-GuiInfoTile {
     Set-GuiTileClick $tile $Title
     $stack = New-Object Windows.Controls.StackPanel
     $t = New-Object Windows.Controls.TextBlock
-    $t.Text = $Title.ToUpper()
+    $t.Text = (Get-GuiIconText $Title.ToUpper())
     $t.FontSize = 10
     $t.TextTrimming = 'CharacterEllipsis'
     $t.FontWeight = [Windows.FontWeights]::SemiBold
@@ -2629,7 +2642,7 @@ function script:Show-GuiHome {
                 $b.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Grad')
             } else { $b.Style = $w.FindResource('NavBtn') }
             $first = $false
-            $b.Content = [string]$script:Catalog[$key].Name
+            $b.Content = (Get-GuiIconText ([string]$script:Catalog[$key].Name) 0x1F539)
             $b.Padding = New-Object Windows.Thickness 14, 6, 14, 6
             $b.Margin = New-Object Windows.Thickness 0, 0, 8, 8
             $b.Tag = $key
@@ -2656,7 +2669,7 @@ function script:Show-GuiHome {
             param($text, $tip)
             $q = New-Object Windows.Controls.Button
             $q.Style = $w.FindResource('NavBtn')
-            $q.Content = $text
+            $q.Content = (Get-GuiIconText $text 0x1F539)
             $q.ToolTip = $tip
             $q.Padding = New-Object Windows.Thickness 14, 6, 14, 6
             $q.Margin = New-Object Windows.Thickness 0, 0, 8, 8
@@ -3413,7 +3426,7 @@ function script:Show-GuiKeyboardTest {
         $b.CornerRadius = New-Object Windows.CornerRadius 6
         $b.Background = $cardBrush
         $b.Cursor = [Windows.Input.Cursors]::Hand
-        $b.ToolTip = 'Click to say this key does not exist on this laptop (click again to undo)'
+        $b.ToolTip = 'Click to say this key does not exist on this keyboard (click again to undo)'
         $b.Tag = ''
         $tb = New-Object Windows.Controls.TextBlock
         $tb.Text = $f[1]
@@ -3477,7 +3490,7 @@ function script:Show-GuiKeyboardTest {
     $note.TextWrapping = 'Wrap'
     $note.Foreground = $dimBrush
     $note.Margin = New-Object Windows.Thickness 0, 4, 0, 0
-    $note.Text = 'Press every key. Keys the laptop does not have: click them to cross them out (or use the numpad switch). Fn cannot be seen by Windows. The Windows key may open Start - press Esc to carry on.'
+    $note.Text = 'Press every key. Keys the keyboard does not have: click them to cross them out (or use the numpad switch). Fn cannot be seen by Windows. The Windows key may open Start - press Esc to carry on.'
 
     $ui = @{ Ok = $null }
     $refresh = {
@@ -3579,7 +3592,7 @@ function script:Show-GuiKeyboardTest {
     $okBtn = & $mkBtn 'All keys work'
     $ui.Ok = $okBtn
     $badBtn = & $mkBtn 'Some keys fail'
-    $numBtn = & $mkBtn 'This laptop has no numpad'
+    $numBtn = & $mkBtn 'This keyboard has no numpad'
     $resetBtn = & $mkBtn 'Start over'
     $closeBtn = & $mkBtn 'Close'
     $numBtn.Add_Click({
@@ -3590,7 +3603,7 @@ function script:Show-GuiKeyboardTest {
             if (-not $state.Numpad) { if ([string]$tile.Tag -ne 'x') { $tile.Tag = 'skip'; $tile.Opacity = 0.35; $tile.Child.TextDecorations = [Windows.TextDecorations]::Strikethrough } }
             else { if ([string]$tile.Tag -eq 'skip') { $tile.Tag = ''; $tile.Opacity = 1.0; $tile.Child.TextDecorations = $null } }
         }
-        if ($state.Numpad) { $s.Content = 'This laptop has no numpad' } else { $s.Content = 'Numpad: not on this laptop (click to undo)' }
+        if ($state.Numpad) { $s.Content = 'This keyboard has no numpad' } else { $s.Content = 'Numpad: not on this keyboard (click to undo)' }
         & $refresh
     }.GetNewClosure())
     $resetBtn.Add_Click({
@@ -3599,7 +3612,7 @@ function script:Show-GuiKeyboardTest {
             $tile.Tag = ''; $tile.Opacity = 1.0; $tile.Background = $cardBrush; $tile.Child.Foreground = $textBrush; $tile.Child.TextDecorations = $null
         }
         $chatter.Clear(); $held.Clear(); $state.MaxHeld = 0; $state.Numpad = $true
-        $numBtn.Content = 'This laptop has no numpad'
+        $numBtn.Content = 'This keyboard has no numpad'
         $okBtn.Background = $w.FindResource('Card'); $okBtn.Foreground = $textBrush
         $big.Text = 'Press a key'
         & $refresh
@@ -3643,6 +3656,83 @@ function script:Start-GuiLaptopChecks {
     Start-GuiAction 'LAPTEST' $file -Silent -JsonPath $file
 }
 
+function script:Get-GuiIcon {
+    # One small picture for a name (emoji, built from code points so the file stays plain ASCII). '' when nothing fits and no fallback is given.
+    param([string]$Name, [int]$Fallback = 0)
+    if (-not $script:GuiIconRules) {
+        $script:GuiIconRules = @(
+            @('^home$', 0x1F3E0), @('system check', 0x2705), @('checklist', 0x1F4CB), @('report|copy', 0x1F4CB), @('save', 0x1F4BE),
+            @('apps|winget|installer|store', 0x1F4E6), @('licen|activat|serial|oem|\bkeys?\b', 0x1F511), @('driver', 0x1F9E9),
+            @('restart|reload|refresh|update', 0x1F504), @('debloat|clean|clear|remove|uninstall', 0x1F9F9),
+            @('secur|antivirus|defender|firewall|bitlocker|privacy|virus', 0x1F6E1), @('office|word|excel|outlook', 0x1F4C4),
+            @('network|wi-?fi|internet|dns|speed|ping|ip ', 0x1F310), @('browser|chrome|firefox|edge|opera', 0x1F310),
+            @('battery|power', 0x1F50B), @('disk|drive|storage|partition|backup|restore|recover|ssd|hdd', 0x1F4BE),
+            @('memory|ram', 0x1F9E0), @('cpu|processor', 0x26A1), @('gpu|graphics|nvidia|display|screen|monitor|lcd', 0x1F4FA),
+            @('camera|webcam', 0x1F4F7), @('sound|audio|speaker|volume|\bmic\b', 0x1F50A), @('keyboard|key test|aquakey', 0x2328),
+            @('bluetooth', 0x1F4E1), @('print', 0x1F5A8), @('user|account|admin|password|lusrmgr', 0x1F464),
+            @('zip|rar|archive', 0x1F5DC), @('pdf|reader|acrobat', 0x1F4D5), @('media|video|player|vlc|music|photo', 0x1F3AC),
+            @('game|steam|xbox', 0x1F3AE), @('remote|anydesk|teamviewer', 0x1F5A5), @('\blogs?\b', 0x1F4DC), @('theme|colour|color', 0x1F3A8),
+            @('text menu', 0x1F4DD), @('tweak|setting|custom|optimi|tune|config', 0x1F527), @('diagnos|test|check|health|info|monitor|benchmark', 0x1F9EA),
+            @('one.?click|setup|install|ninite|full', 0x1F680), @('windows|win\d', 0x1F5A5), @('\btemp', 0x1F321)
+        )
+    }
+    $n = $Name.ToLower()
+    $cp = 0
+    foreach ($r in $script:GuiIconRules) { if ($n -match $r[0]) { $cp = [int]$r[1]; break } }
+    if ($cp -eq 0) { $cp = $Fallback }
+    if ($cp -eq 0) { return '' }
+    try { return [char]::ConvertFromUtf32($cp) } catch { return '' }
+}
+
+function script:Get-GuiIconText {
+    # "picture  text" (just the text when no picture fits)
+    param([string]$Text, [int]$Fallback = 0)
+    $ic = Get-GuiIcon $Text $Fallback
+    if ($ic) { return ($ic + '  ' + $Text) }
+    return $Text
+}
+
+function script:Get-GuiLapKind {
+    # laptop / desktop / pc, or '' while it is still being read
+    $h = Get-GuiHealth 'L.Kind'
+    if ($h) { return ([string]$h.Text).Trim() }
+    return ''
+}
+
+function script:Get-GuiLapNoun {
+    $k = Get-GuiLapKind
+    if ($k -eq 'laptop') { return 'laptop' }
+    if ($k -eq 'desktop') { return 'desktop' }
+    if ($k -eq 'pc') { return 'PC' }
+    return 'computer'
+}
+
+function script:Get-GuiLapIcon {
+    # A small picture for each test (emoji, built from code points so the file stays plain ASCII).
+    param([string]$Key)
+    $cp = 0
+    switch ($Key) {
+        'auto' { $cp = 0x1F50D }
+        'model' { if ((Get-GuiLapKind) -eq 'laptop') { $cp = 0x1F4BB } else { $cp = 0x1F5A5 } }
+        'diskcount' { $cp = 0x1F4BE }
+        'disks' { $cp = 0x1F4BE }
+        'ram' { $cp = 0x1F9E0 }
+        'cpu' { $cp = 0x26A1 }
+        'screen' { $cp = 0x1F4FA }
+        'keyboard' { $cp = 0x2328 }
+        'touchpad' { $cp = 0x1F5B1 }
+        'camera' { $cp = 0x1F4F7 }
+        'wifi' { $cp = 0x1F4F6 }
+        'bluetooth' { $cp = 0x1F4E1 }
+        'sound' { $cp = 0x1F50A }
+        'battery' { $cp = 0x1F50B }
+        'ports' { $cp = 0x1F50C }
+        'result' { $cp = 0x1F4CB }
+    }
+    if ($cp -eq 0) { return '' }
+    try { return [char]::ConvertFromUtf32($cp) } catch { return '' }
+}
+
 function script:Get-GuiLaptopItems {
     # The test list. State: 1 fine, 0 problem, 2 information, 3 still to check by eye or ear, -1 still reading.
     $items = New-Object System.Collections.ArrayList
@@ -3668,7 +3758,9 @@ function script:Get-GuiLaptopItems {
     }
 
     $r = & $rowOf 'L.Model'
-    & $new 'model' 'This laptop' $r[0] $r[1] $false @()
+    $noun = Get-GuiLapNoun
+    $isDesk = ((Get-GuiLapKind) -ne 'laptop' -and (Get-GuiLapKind) -ne '')
+    & $new 'model' ('This ' + $noun) $r[0] $r[1] $false @()
 
     $r = & $rowOf 'L.DiskCount'
     & $new 'diskcount' 'Hard drives fitted' $r[0] $r[1] $false @()
@@ -3702,8 +3794,10 @@ function script:Get-GuiLaptopItems {
     & $new 'camera' 'Camera' $r[0] $r[1] $true $acts.ToArray()
 
     $r = & $rowOf 'L.Wifi'
+    if ($isDesk -and $r[0] -eq 0) { $r[0] = 2; $r[1] = [string]$r[1] + '  (many desktops have none - not a fault)' }
     & $new 'wifi' 'Wi-Fi' $r[0] $r[1] $false @(@{ Text = 'Wi-Fi settings'; Do = { Start-Process 'ms-settings:network-wifi' } })
     $r = & $rowOf 'L.Bluetooth'
+    if ($isDesk -and $r[0] -eq 0) { $r[0] = 2; $r[1] = [string]$r[1] + '  (many desktops have none - not a fault)' }
     & $new 'bluetooth' 'Bluetooth' $r[0] $r[1] $false @(@{ Text = 'Bluetooth settings'; Do = { Start-Process 'ms-settings:bluetooth' } })
 
     $r = & $rowOf 'L.Sound'
@@ -3719,7 +3813,7 @@ function script:Get-GuiLaptopItems {
     if ($hb) {
         $hc = Get-GuiHealth 'H.BatCycles'
         $bp = $hb.Text -split '\|', 2
-        if ($hb.Pct -eq -1) { $auto = 0; $btxt = 'No battery found' }
+        if ($hb.Pct -eq -1) { if ($isDesk) { $auto = 2; $btxt = 'No battery - normal for a desktop' } else { $auto = 0; $btxt = 'No battery found' } }
         elseif ($hb.Pct -eq -2) { $auto = 2; $btxt = 'The battery does not report its capacity to Windows' }
         else {
             $btxt = ('{0}% of the original capacity' -f $hb.Pct)
@@ -3774,15 +3868,16 @@ function script:Save-GuiLaptopReport {
 
 function script:Get-GuiLapSteps {
     # The guided test: plain words, one thing at a time.
+    $noun = Get-GuiLapNoun
     return @(
         @{ Id = 'auto'; Short = 'Automatic check'; Title = 'Automatic check'
-           Text = 'Windows is reading the laptop by itself: hard drive, RAM, Wi-Fi, Bluetooth, battery and more. You do not have to do anything here.' },
+           Text = 'Windows is reading the ' + $noun + ' by itself: hard drive, RAM, Wi-Fi, Bluetooth, battery and more. You do not have to do anything here.' },
         @{ Id = 'screen'; Key = 'screen'; Short = 'Screen'; Title = 'Check the screen'
            Text = 'Press the button. The whole screen turns black, white, red, green and blue, one after the other (click to change the colour, Esc to finish). Look closely at every colour.'
            Good = 'Every colour is even and clean.'; Bad = 'Tiny dots that stay dark or bright, lines, dark patches or flickering.'
            Actions = @(@{ Text = 'Start the screen test'; Do = { Show-GuiScreenTest } }) },
         @{ Id = 'keyboard'; Key = 'keyboard'; Short = 'Keyboard'; Title = 'Check the keyboard'
-           Text = 'Press the button, then press every key on the laptop. Each key you press turns green on the screen. Keys that this laptop does not have can be crossed out by clicking them.'
+           Text = 'Press the button, then press every key on the keyboard. Each key you press turns green on the screen. Keys that this keyboard does not have can be crossed out by clicking them.'
            Good = 'Every key turns green once when pressed.'; Bad = 'A key that does nothing, or one that types twice (the test warns you).'
            Actions = @(@{ Text = 'Start the keyboard test'; Do = { Show-GuiKeyboardTest } }) },
         @{ Id = 'touchpad'; Key = 'touchpad'; Short = 'Touchpad'; Title = 'Check the touchpad'
@@ -3798,7 +3893,7 @@ function script:Get-GuiLapSteps {
            Good = 'Each speaker plays on its own, clear and without crackling.'; Bad = 'One speaker is silent, the sides are swapped, or the sound crackles.'
            Actions = @(@{ Text = 'Play Left'; Do = { Start-GuiTone 'Left' } }, @{ Text = 'Play Right'; Do = { Start-GuiTone 'Right' } }, @{ Text = 'Play Both'; Do = { Start-GuiTone 'Both' } }) },
         @{ Id = 'ports'; Key = 'ports'; Short = 'Ports'; Title = 'Check the ports and charger'
-           Text = 'Plug a USB stick into every USB port and check it appears. Try HDMI and the headphone jack if the laptop has them. Plug in the charger - the battery icon should show that it is charging.'
+           Text = 'Plug a USB stick into every USB port and check it appears. Try HDMI and the headphone jack if the ' + $noun + ' has them. Plug in the charger - the battery icon should show that it is charging.'
            Good = 'Everything you plugged in is recognised.'; Bad = 'A port does nothing, or the charger is not recognised.'
            Actions = @() },
         @{ Id = 'result'; Short = 'Result'; Title = 'Result' }
@@ -3970,7 +4065,7 @@ function script:Show-GuiLaptopWizard {
         $dot.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, $drole)
         [Windows.Controls.DockPanel]::SetDock($dot, 'Right')
         [void]$dock.Children.Add($dot)
-        $sn = & $newText ([string]$steps[$i].Short) 13.5 'Text' $isCur
+        $sn = & $newText ((Get-GuiLapIcon ([string]$steps[$i].Id)) + '  ' + [string]$steps[$i].Short) 13.5 'Text' $isCur
         $sn.TextWrapping = 'NoWrap'
         $sn.TextTrimming = 'CharacterEllipsis'
         [void]$dock.Children.Add($sn)
@@ -3995,7 +4090,7 @@ function script:Show-GuiLaptopWizard {
 
     if ($step.Id -eq 'result') { [void]$stack.Children.Add((& $newText 'RESULT' 11 'Group' $true)) }
     else { [void]$stack.Children.Add((& $newText ('STEP {0} OF {1}' -f ($idx + 1), $lastIdx) 11 'Group' $true)) }
-    $title = & $newText ([string]$step.Title) 21 'Text' $true
+    $title = & $newText ((Get-GuiLapIcon ([string]$step.Id)) + '  ' + [string]$step.Title) 21 'Text' $true
     $title.Margin = New-Object Windows.Thickness 0, 2, 0, 8
     [void]$stack.Children.Add($title)
 
@@ -4038,7 +4133,7 @@ function script:Show-GuiLaptopWizard {
             if ($it.Manual) { continue }
             $mark = '[ .. ]'; $mrole = 'Dim'; $trole = 'Text'
             if ($it.State -eq 1) { $mark = '[ OK ]'; $mrole = 'Good' } elseif ($it.State -eq 0) { $mark = '[FAIL]'; $mrole = 'Warn'; $trole = 'Warn' } elseif ($it.State -eq 2) { $mark = '[ i ]' }
-            & $addRow $stack $mark $mrole ([string]$it.Name) ([string]$it.Text) $trole
+            & $addRow $stack $mark $mrole ((Get-GuiLapIcon ([string]$it.Key)) + '  ' + [string]$it.Name) ([string]$it.Text) $trole
         }
     }
     elseif ($step.Id -eq 'result') {
@@ -4069,7 +4164,7 @@ function script:Show-GuiLaptopWizard {
             $gl = & $newText $g.Label 10.5 'Group' $true
             $gl.Margin = New-Object Windows.Thickness 0, 10, 0, 5
             [void]$stack.Children.Add($gl)
-            foreach ($it in $sel) { & $addRow $stack $g.Mark $g.Role ([string]$it.Name) ([string]$it.Text) 'Text' }
+            foreach ($it in $sel) { & $addRow $stack $g.Mark $g.Role ((Get-GuiLapIcon ([string]$it.Key)) + '  ' + [string]$it.Name) ([string]$it.Text) 'Text' }
         }
         $acts = New-Object Windows.Controls.WrapPanel
         $acts.Margin = New-Object Windows.Thickness 0, 12, 0, 0
@@ -4299,8 +4394,8 @@ function script:Show-GuiLaptopList {
         [Windows.Controls.DockPanel]::SetDock($m, 'Left')
         [void]$dock.Children.Add($m)
         $nm = New-Object Windows.Controls.TextBlock
-        $nm.Text = [string]$it.Name
-        $nm.Width = 150
+        $nm.Text = ((Get-GuiLapIcon ([string]$it.Key)) + '  ' + [string]$it.Name)
+        $nm.Width = 170
         $nm.FontWeight = [Windows.FontWeights]::SemiBold
         $nm.VerticalAlignment = 'Top'
         $nm.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
@@ -5132,7 +5227,7 @@ function script:Build-GuiSidebar {
         param($key, $styleName)
         $b = New-Object Windows.Controls.Button
         $b.Style = $script:GuiWindow.FindResource($styleName)
-        $b.Content = [string]$script:Catalog[$key].Name
+        $b.Content = (Get-GuiIconText ([string]$script:Catalog[$key].Name) 0x1F4C1)
         $b.Tag = $key
         $b.Margin = New-Object Windows.Thickness 0, 0, 0, 8
         $b.HorizontalContentAlignment = 'Left'
@@ -5143,7 +5238,7 @@ function script:Build-GuiSidebar {
 
     $homeBtn = New-Object Windows.Controls.Button
     $homeBtn.Style = $script:GuiWindow.FindResource('NavBtn')
-    $homeBtn.Content = 'Home'
+    $homeBtn.Content = (Get-GuiIconText 'Home')
     $homeBtn.Tag = '__HOME'
     $homeBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
     $homeBtn.HorizontalContentAlignment = 'Left'
@@ -5157,7 +5252,7 @@ function script:Build-GuiSidebar {
     [void]$side.Children.Add($homeBtn)
     $appsBtn = New-Object Windows.Controls.Button
     $appsBtn.Style = $script:GuiWindow.FindResource('NavBtn')
-    $appsBtn.Content = 'Apps (winget)'
+    $appsBtn.Content = (Get-GuiIconText 'Apps (winget)')
     $appsBtn.Tag = '__APPS'
     $appsBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
     $appsBtn.HorizontalContentAlignment = 'Left'
@@ -5168,7 +5263,7 @@ function script:Build-GuiSidebar {
     [void]$side.Children.Add($appsBtn)
     $lapBtn = New-Object Windows.Controls.Button
     $lapBtn.Style = $script:GuiWindow.FindResource('NavBtn')
-    $lapBtn.Content = 'System Check'
+    $lapBtn.Content = (Get-GuiIconText 'System Check')
     $lapBtn.Tag = '__LAPTOP'
     $lapBtn.Margin = New-Object Windows.Thickness 0, 0, 0, 8
     $lapBtn.HorizontalContentAlignment = 'Left'
@@ -5571,7 +5666,7 @@ function script:Add-GuiOptionRow {
 
     $stack = New-Object Windows.Controls.StackPanel
     $title = New-Object Windows.Controls.TextBlock
-    $title.Text = $Name
+    $title.Text = (Get-GuiIconText $Name 0x1F539)
     $title.FontWeight = [Windows.FontWeights]::SemiBold
     $title.TextWrapping = 'Wrap'
     $title.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
@@ -6315,6 +6410,10 @@ function script:Show-GuiMenu {
             $segGrid = $w.FindName([string]$script:GuiSeg[$segKey].Grid)
             $segGrid.Tag = [string]$segKey
             $segGrid.Add_SizeChanged({ param($sender, $e) $sk = [string]$sender.Tag; if ($script:GuiSeg -and $script:GuiSeg.Contains($sk)) { Set-GuiSegment $sk ([int]$script:GuiSeg[$sk].Index) $false } })
+        }
+        foreach ($mb in @('MenuTextBtn', 'MenuReloadBtn', 'MenuLogsBtn', 'MenuClearBtn')) {
+            $mbx = $w.FindName($mb)
+            if ($mbx -and ($mbx.Content -is [string])) { $mbx.Content = (Get-GuiIconText ([string]$mbx.Content) 0x1F539) }
         }
         $w.FindName('MenuTextBtn').Add_Click({
             $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
