@@ -160,11 +160,15 @@ Home, Quick start: "Copy report" copies a report, "Save report..." saves it as a
 
 When a job that ran 8 seconds or longer finishes, a sound plays and, if the window is in the background, the taskbar button turns green (all fine) or red (something failed) until you click the window. Switch it off with `"Alerts": "Off"` in config.json or in the 3-line menu. `"Compact": true` (or the C key, or the menu) gives smaller cards without descriptions and a tighter left list.
 
+### Pictures
+
+Every entry in the setup has a small picture next to its name: the left list, the category pages, the tick-lists, the Home tiles and Quick start buttons, the top-right menu and the System Check. They are standard Windows emoji, chosen from the entry's name (for example a globe for network tools, a battery for power, a key for activation), so new entries you add to `extra.json` get one automatically; a name with no match gets a small diamond. The font is Segoe UI everywhere; the pictures come from the Windows emoji font.
+
 ### System Check (pre-delivery test)
 
 The "System Check" button in the left list (or the L key, or Quick start on Home) walks anyone through checking a PC or laptop, one step at a time, in plain words. The page has a progress bar on top, the list of steps on the left (each shows Works / Problem / Skipped / To do) and the current step on the right. Click any step to jump to it.
 
-1. **Automatic check** - Windows reads the machine by itself: model and serial, hard drives (SSD / HDD / NVMe) with health, wear, hours and temperature where the drive reports them, RAM, processor and graphics, Wi-Fi, Bluetooth and battery. A failing drive is marked FAIL.
+1. **Automatic check** (every test has a small picture next to its name) - Windows reads the machine by itself, tells a laptop from a desktop and words the page to match (on a desktop, a missing battery, Wi-Fi or Bluetooth is shown as information, not as a fault): model and serial, hard drives (SSD / HDD / NVMe) with health, wear, hours and temperature where the drive reports them, RAM, processor and graphics, Wi-Fi, Bluetooth and battery. A failing drive is marked FAIL.
 2. **Screen** - full-screen colours to spot dead pixels (click for the next colour, Esc to finish).
 3. **Keyboard** - an on-screen keyboard; every key you press turns green. It also shows the last key in big letters, the keys held together (a ghosting check), warns about a key that registers twice for one press, and lets you cross out keys the laptop does not have (click a key) or switch the numpad off with one button.
 4. **Touchpad**, 5. **Camera** (opens the Windows Camera app), 6. **Speakers** (a tone in the left speaker, the right speaker, or both), 7. **Ports and charger**.
