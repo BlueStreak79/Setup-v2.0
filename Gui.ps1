@@ -971,11 +971,13 @@ try {
         Save-InfoRows $dispRows $ExtraArgs
     }
     elseif ($Key -eq 'WINGETSEARCH') {
-        # ExtraArgs = "<result file>|<search text>". Writes one line per package: Id <TAB> Name|Version|Source   (or ERROR <TAB> message)
-        $parts = $ExtraArgs -split '\|', 2
+        # ExtraArgs = "<result file>|<source>|<search text>". Writes one line per package: Id <TAB> Name|Version|Source   (or ERROR <TAB> message)
+        $parts = $ExtraArgs -split '\|', 3
         $outFile = $parts[0]
+        $source = ''
         $query = ''
-        if ($parts.Count -gt 1) { $query = $parts[1].Trim() }
+        if ($parts.Count -gt 1) { $source = $parts[1].Trim() }
+        if ($parts.Count -gt 2) { $query = $parts[2].Trim() }
         $result = New-Object System.Collections.ArrayList
         try {
             $exe = ''
@@ -986,39 +988,89 @@ try {
             elseif (-not $query) { [void]$result.Add("ERROR`tType the name of an app to search for.") }
             else {
                 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-                $lines = @(& $exe search $query --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { ([string]$_) -replace '^.*\r', '' })
-                $sep = -1
-                for ($i = 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^-{5,}\s*$') { $sep = $i; break } }
-                if ($sep -lt 1) { [void]$result.Add("ERROR`tNothing found for '" + $query + "'.") }
-                else {
-                    $head = $lines[$sep - 1]
-                    $cols = @([regex]::Matches($head, '\S+'))
-                    if ($cols.Count -ge 3) {
-                        $c1 = $cols[1].Index
-                        $c2 = $cols[2].Index
-                        $c3 = $head.Length
-                        if ($cols.Count -ge 4) { $c3 = $cols[3].Index }
-                        $cs = $cols[$cols.Count - 1].Index
-                        for ($i = $sep + 1; $i -lt $lines.Count -and $result.Count -lt 30; $i++) {
-                            $ln = [string]$lines[$i]
-                            if (-not $ln.Trim()) { break }
-                            if ($ln.Length -le $c2) { continue }
-                            $name = $ln.Substring(0, $c1).Trim()
-                            $id = $ln.Substring($c1, $c2 - $c1).Trim()
-                            if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') { continue }
-                            $ver = ''
-                            $end = [Math]::Min($c3, $ln.Length)
-                            if ($end -gt $c2) { $ver = $ln.Substring($c2, $end - $c2).Trim() }
-                            $src = ''
-                            if ($cols.Count -ge 4 -and $ln.Length -gt $cs) { $src = $ln.Substring($cs).Trim() }
-                            [void]$result.Add((('{0}' + "`t" + '{1}|{2}|{3}') -f $id, ($name -replace '\|', ' '), $ver, $src))
+                # the winget source only (no slow Store lookup) and at most 30 rows; then, if that found nothing or the options are not known, everything
+                $primary = @('--count', '30')
+                if ($source -and $source -ne 'all') { $primary = @('--source', $source, '--count', '30') }
+                $attempts = New-Object System.Collections.ArrayList
+                [void]$attempts.Add($primary)
+                [void]$attempts.Add(@())
+                $tries = 0
+                foreach ($extra in $attempts) {
+                    $tries++
+                    $result.Clear()
+                    $lines = @(& $exe search $query @extra --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { ([string]$_) -replace '^.*\r', '' })
+                    $sep = -1
+                    for ($i = 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^-{5,}\s*$') { $sep = $i; break } }
+                    if ($sep -lt 1) { [void]$result.Add("ERROR`tNothing found for '" + $query + "'.") }
+                    else {
+                        $head = $lines[$sep - 1]
+                        $cols = @([regex]::Matches($head, '\S+'))
+                        if ($cols.Count -ge 3) {
+                            $c1 = $cols[1].Index
+                            $c2 = $cols[2].Index
+                            $c3 = $head.Length
+                            if ($cols.Count -ge 4) { $c3 = $cols[3].Index }
+                            $cs = $cols[$cols.Count - 1].Index
+                            for ($i = $sep + 1; $i -lt $lines.Count -and $result.Count -lt 30; $i++) {
+                                $ln = [string]$lines[$i]
+                                if (-not $ln.Trim()) { break }
+                                if ($ln.Length -le $c2) { continue }
+                                $name = $ln.Substring(0, $c1).Trim()
+                                $id = $ln.Substring($c1, $c2 - $c1).Trim()
+                                if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') { continue }
+                                $ver = ''
+                                $end = [Math]::Min($c3, $ln.Length)
+                                if ($end -gt $c2) { $ver = $ln.Substring($c2, $end - $c2).Trim() }
+                                $src = ''
+                                if ($cols.Count -ge 4 -and $ln.Length -gt $cs) { $src = $ln.Substring($cs).Trim() }
+                                [void]$result.Add((('{0}' + "`t" + '{1}|{2}|{3}') -f $id, ($name -replace '\|', ' '), $ver, $src))
+                            }
                         }
+                        if ($result.Count -eq 0) { [void]$result.Add("ERROR`tNothing found for '" + $query + "'.") }
                     }
-                    if ($result.Count -eq 0) { [void]$result.Add("ERROR`tNothing found for '" + $query + "'.") }
+                    if ($result.Count -gt 0 -and ([string]$result[0]) -notmatch '^ERROR') { break }
+                    if ($tries -eq 1 -and $source -eq 'all' -and (($lines -join ' ') -notmatch 'recogni|unknown|invalid')) { break }
                 }
             }
         } catch { [void]$result.Add("ERROR`t" + $_.Exception.Message) }
         [IO.File]::WriteAllLines($outFile + '.tmp', [string[]]$result.ToArray(), (New-Object Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath ($outFile + '.tmp') -Destination $outFile -Force
+    }
+    elseif ($Key -eq 'WINGETWARM') {
+        # Brings winget's own app list up to date in the background, so the first real search does not have to.
+        try {
+            $exe = ''
+            $found = Get-Command winget.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $exe = [string]$found.Source }
+            else { $alt = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'; if (Test-Path -LiteralPath $alt) { $exe = $alt } }
+            if ($exe) { [void](& $exe source update --name winget --disable-interactivity 2>&1) }
+        } catch { }
+    }
+    elseif ($Key -eq 'WINGETHOME') {
+        # ExtraArgs = "<result file>|<id,id,...>". Writes one line per app: Id <TAB> its website (empty when winget has none).
+        $parts = $ExtraArgs -split '\|', 2
+        $outFile = $parts[0]
+        $rows = New-Object System.Collections.ArrayList
+        try {
+            $exe = ''
+            $found = Get-Command winget.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $exe = [string]$found.Source }
+            else { $alt = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'; if (Test-Path -LiteralPath $alt) { $exe = $alt } }
+            if ($exe -and $parts.Count -gt 1) {
+                [Console]::OutputEncoding = [Text.Encoding]::UTF8
+                foreach ($appId in @($parts[1] -split ',')) {
+                    $appId = $appId.Trim()
+                    if ($appId -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') { continue }
+                    $text = (& $exe show --id $appId --exact --source winget --accept-source-agreements --disable-interactivity 2>&1 | Out-String)
+                    $url = ''
+                    foreach ($label in 'Homepage', 'Publisher Url', 'Package Url') {
+                        if (-not $url) { $m = [regex]::Match($text, '(?im)^\s*' + $label + ':\s*(https?://\S+)'); if ($m.Success) { $url = $m.Groups[1].Value } }
+                    }
+                    [void]$rows.Add($appId + "`t" + $url)
+                }
+            }
+        } catch { }
+        [IO.File]::WriteAllLines($outFile + '.tmp', [string[]]$rows.ToArray(), (New-Object Text.UTF8Encoding($false)))
         Move-Item -LiteralPath ($outFile + '.tmp') -Destination $outFile -Force
     }
     elseif ($Key -eq 'WINGETAPPS') {
@@ -1438,6 +1490,7 @@ function script:Update-GuiActivity {
                     }
                     $script:GuiAppsDirty = $true
                 }
+                if ($job.Key -eq 'WINGETHOME') { try { Import-GuiAppHomes $job.Json } catch { $script:GuiAppHomeBusy = $false } }
                 if ($job.Key -eq 'WINGETSEARCH') { try { Import-GuiAppResults $job.Json } catch { $script:GuiAppSearching = $false; $script:GuiAppStatus = 'The search result could not be read.' }; $script:GuiAppsDirty = $true }
                 if (-not $job.Silent) {
                     $failedNow = @(Update-GuiRetry $job $code $failedKeys)
@@ -4740,11 +4793,12 @@ function script:Start-GuiAppListFetch {
     # Your own lists, in the background: the common apps (AppList) and your favourites (FavouritesList). The page shows the built-in list until they arrive.
     if ($script:GuiAppListTried) { return }
     $script:GuiAppListTried = $true
-    foreach ($pair in @(@('List', 'AppList'), @('Fav', 'FavouritesList'))) {
+    foreach ($pair in @(@('List', 'AppList'), @('Fav', 'FavouritesList'), @('Index', 'AppIndex'))) {
         try {
             $url = [string](Get-Prop $script:Config $pair[1] '')
             if (-not $url) { continue }
-            $url = Add-CacheBuster (Expand-Vars $url)
+            $url = Expand-Vars $url
+            if ($pair[0] -ne 'Index') { $url = Add-CacheBuster $url }
             $client = New-Object Net.WebClient
             $client.Encoding = [Text.Encoding]::UTF8
             $script:GuiAppTasks[$pair[0]] = $client.DownloadStringTaskAsync([uri]$url)
@@ -4773,18 +4827,134 @@ function script:Import-GuiAppFavourites {
 function script:Update-GuiAppTasks {
     # Called from the window timer: picks up a finished download of the lists.
     $changed = $false
-    foreach ($name in @('List', 'Fav')) {
+    foreach ($name in @('List', 'Fav', 'Index')) {
         $task = $script:GuiAppTasks[$name]
         if (-not $task -or -not $task.IsCompleted) { continue }
         $script:GuiAppTasks[$name] = $null
         try {
             if (-not $task.IsFaulted -and -not $task.IsCanceled) {
-                if ($name -eq 'List') { Import-GuiAppList ([string]$task.Result) } else { Import-GuiAppFavourites ([string]$task.Result) }
-                $changed = $true
+                if ($name -eq 'List') { Import-GuiAppList ([string]$task.Result); $changed = $true }
+                elseif ($name -eq 'Fav') { Import-GuiAppFavourites ([string]$task.Result); $changed = $true }
+                else { Import-GuiAppOnline ([string]$task.Result) }
             }
         } catch { Write-Log ('App list: ' + $_.Exception.Message) 'WARN' }
     }
     if ($changed -and $script:GuiAppsOn) { try { Show-GuiApps -Redraw } catch { Write-Log ('Apps refresh: ' + $_.Exception.Message) 'WARN' } }
+}
+
+function script:Import-GuiAppIndex {
+    # What winget showed during this session (kept in memory only: a PC is set up once, so nothing is saved on it).
+    if ($script:GuiAppIndex) { return }
+    $script:GuiAppIndex = @{ Apps = @{}; Queries = @{}; Icons = @{} }
+}
+
+function script:Get-GuiNowSeconds {
+    return [long][Math]::Floor(((Get-Date).ToUniversalTime() - (New-Object DateTime 1970, 1, 1)).TotalSeconds)
+}
+
+function script:Import-GuiAppOnline {
+    # The online app list (apps-index.tsv in your repository, rebuilt every week): Id <TAB> Name <TAB> website. Searching it needs no winget call at all.
+    param([string]$Text)
+    $ids = New-Object 'System.Collections.Generic.List[string]'
+    $names = New-Object 'System.Collections.Generic.List[string]'
+    $hay = New-Object 'System.Collections.Generic.List[string]'
+    $dom = @{}
+    if (-not $script:GuiAppNoHome) { $script:GuiAppNoHome = @{} }
+    foreach ($line in $Text.Split("`n")) {
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        $f = $line.TrimEnd("`r").Split("`t")
+        if ($f.Count -lt 2 -or -not $f[0]) { continue }
+        $ids.Add($f[0])
+        $names.Add($f[1])
+        $hay.Add(($f[0] + ' ' + $f[1]).ToLower())
+        if ($f.Count -gt 2 -and $f[2]) {
+            if ($f[2] -eq '-') { $script:GuiAppNoHome[$f[0]] = $true } else { $dom[$f[0]] = $f[2] }
+        }
+    }
+    if ($ids.Count -gt 0) {
+        $script:GuiAppOnline = @{ Ids = $ids; Names = $names; Hay = $hay; Dom = $dom }
+        Write-Log ('Online app list: {0} apps' -f $ids.Count)
+    }
+}
+
+function script:Find-GuiAppIndex {
+    # Searches the online list (instant): every word must be in the app's name or id. Exact and "starts with" matches come first. Sets GuiAppLocal.
+    param([string]$Query)
+    $words = @(($Query.ToLower() -split '\s+') | Where-Object { $_ })
+    $rows = New-Object System.Collections.ArrayList
+    $on = $script:GuiAppOnline
+    if ($on -and $words.Count -gt 0) {
+        $found = New-Object System.Collections.ArrayList
+        $first = [string]$words[0]
+        $whole = ($words -join ' ')
+        $n = $on.Ids.Count
+        for ($i = 0; $i -lt $n; $i++) {
+            $h = $on.Hay[$i]
+            $ok = $true
+            foreach ($wd in $words) { if (-not $h.Contains($wd)) { $ok = $false; break } }
+            if (-not $ok) { continue }
+            $nm = $on.Names[$i].ToLower()
+            $score = 4
+            if ($nm -eq $whole) { $score = 0 }
+            elseif ($nm.StartsWith($first)) { $score = 1 }
+            elseif ($on.Ids[$i].ToLower().StartsWith($first)) { $score = 2 }
+            elseif ($nm.Contains(' ' + $first)) { $score = 3 }
+            [void]$found.Add(@($score, $nm.Length, $i))
+            if ($found.Count -ge 2000) { break }
+        }
+        $top = @($found | Sort-Object @{ Expression = { $_[0] } }, @{ Expression = { $_[1] } } | Select-Object -First 30)
+        foreach ($t in $top) { [void]$rows.Add(@([string]$on.Ids[[int]$t[2]], [string]$on.Names[[int]$t[2]], '', 'winget')) }
+    }
+    $script:GuiAppLocal = $rows.ToArray()
+}
+
+function script:Start-GuiAppHomes {
+    # Finds the website of apps we do not know yet (winget has it in each app's details), in the background. The icon comes from that site.
+    param([string[]]$Ids)
+    if ([string](Get-Prop $script:Config 'AppIcons' 'On') -eq 'Off') { return }
+    if ($script:GuiAppHomeBusy -and $script:GuiAppHomeAt -and (((Get-Date) - $script:GuiAppHomeAt).TotalSeconds -lt 90)) { return }
+    Import-GuiAppIndex
+    if (-not $script:GuiAppNoHome) { $script:GuiAppNoHome = @{} }
+    $need = New-Object System.Collections.ArrayList
+    foreach ($id in $Ids) {
+        if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') { continue }
+        if ($script:GuiAppNoHome.ContainsKey($id)) { continue }
+        if (Get-GuiAppDomain $id) { continue }
+        if (-not $need.Contains($id)) { [void]$need.Add($id) }
+        if ($need.Count -ge 8) { break }
+    }
+    if ($need.Count -eq 0) { return }
+    $file = Join-Path $script:WorkDir 'apphomes.txt'
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    $script:GuiAppHomeBusy = $true
+    $script:GuiAppHomeAt = Get-Date
+    $script:GuiAppHomeIds = $need.ToArray()
+    Start-GuiAction 'WINGETHOME' ($file + '|' + ($need -join ',')) -Silent -JsonPath $file
+}
+
+function script:Import-GuiAppHomes {
+    param([string]$Path)
+    $script:GuiAppHomeBusy = $false
+    Import-GuiAppIndex
+    if (-not $script:GuiAppNoHome) { $script:GuiAppNoHome = @{} }
+    $got = @{}
+    if ($Path -and (Test-Path -LiteralPath $Path)) {
+        foreach ($line in [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)) {
+            $cut = $line.IndexOf("`t")
+            if ($cut -lt 1) { continue }
+            $id = $line.Substring(0, $cut)
+            $url = $line.Substring($cut + 1).Trim()
+            $hostName = ''
+            try { if ($url) { $hostName = ([uri]$url).Host } } catch { $hostName = '' }
+            $hostName = $hostName -replace '^www\.', ''
+            if ($hostName -and $hostName -notmatch '(^|\.)(github\.com|gitlab\.com|sourceforge\.net|bitbucket\.org|codeberg\.org)$') {
+                $script:GuiAppIndex.Icons[$id] = $hostName
+                $got[$id] = $true
+            }
+        }
+    }
+    foreach ($id in @($script:GuiAppHomeIds)) { if (-not $got.ContainsKey($id)) { $script:GuiAppNoHome[$id] = $true } }
+    if ($got.Count -gt 0 -and $script:GuiAppsOn) { $script:GuiAppsDirty = $true }
 }
 
 function script:Import-GuiAppResults {
@@ -4807,19 +4977,70 @@ function script:Import-GuiAppResults {
         [void]$list.Add(@($id, $bits[0], $ver, $src))
     }
     $script:GuiAppResults = $list.ToArray()
-    if ($list.Count -gt 0) { $script:GuiAppStatus = ('{0} result(s). Tick the ones you want to pin.' -f $list.Count) } else { $script:GuiAppStatus = $status }
+    if ($list.Count -gt 0) {
+        $script:GuiAppStatus = ('{0} result(s). Tick the ones you want to pin.' -f $list.Count)
+        try {                                                          # remember them: the next search of the same words answers at once
+            Import-GuiAppIndex
+            $qrow = New-Object System.Collections.ArrayList
+            [void]$qrow.Add([string](Get-GuiNowSeconds))
+            foreach ($r in $script:GuiAppResults) { $script:GuiAppIndex.Apps[[string]$r[0]] = @([string]$r[1], [string]$r[2], [string]$r[3]); [void]$qrow.Add([string]$r[0]) }
+            if ($script:GuiAppLastQuery) { $script:GuiAppIndex.Queries[[string]$script:GuiAppLastQuery] = $qrow.ToArray() }
+            Start-GuiAppHomes @($script:GuiAppResults | ForEach-Object { [string]$_[0] })
+        } catch { Write-Log ('App index: ' + $_.Exception.Message) 'WARN' }
+    } elseif (@($script:GuiAppLocal).Count -gt 0) {
+        $script:GuiAppResults = @($script:GuiAppLocal)
+        $script:GuiAppStatus = ('winget found nothing new - showing {0} app(s) from the online app list.' -f @($script:GuiAppLocal).Count)
+    } else { $script:GuiAppStatus = $status }
 }
 
 function script:Start-GuiAppSearch {
     $q = ([string]$script:GuiAppQuery).Trim()
     if (-not $q) { $script:GuiAppStatus = 'Type the name of an app first.'; Show-GuiApps -Redraw; return }
     if ($script:GuiAppSearching) { return }
+    $qk = $q.ToLower()
+    $script:GuiAppLastQuery = $qk
+    Import-GuiAppIndex
+    Find-GuiAppIndex $q
+    if (@($script:GuiAppLocal).Count -gt 0 -and $script:GuiAppServed -ne $qk) {         # the online list knows it: answer at once, no winget call
+        $script:GuiAppServed = $qk
+        $script:GuiAppResults = @($script:GuiAppLocal)
+        $script:GuiAppStatus = ('{0} result(s) from the online app list. Search again to ask winget live.' -f @($script:GuiAppLocal).Count)
+        Start-GuiAppHomes @($script:GuiAppResults | ForEach-Object { [string]$_[0] })
+        Show-GuiApps -Redraw
+        return
+    }
+    $entry = $null
+    if ($script:GuiAppIndex.Queries.ContainsKey($qk)) { $entry = @($script:GuiAppIndex.Queries[$qk]) }
+    if ($entry -and $entry.Count -gt 1 -and $script:GuiAppServed -ne $qk) {            # asked winget about it earlier in this session
+        $cached = New-Object System.Collections.ArrayList
+        for ($i = 1; $i -lt $entry.Count; $i++) {
+            $cid = [string]$entry[$i]
+            if ($script:GuiAppIndex.Apps.ContainsKey($cid)) {
+                $v = @($script:GuiAppIndex.Apps[$cid])
+                $ver = ''; $src = ''
+                if ($v.Count -gt 1) { $ver = [string]$v[1] }
+                if ($v.Count -gt 2) { $src = [string]$v[2] }
+                [void]$cached.Add(@($cid, [string]$v[0], $ver, $src))
+            }
+        }
+        if ($cached.Count -gt 0) {
+            $script:GuiAppServed = $qk
+            $script:GuiAppResults = $cached.ToArray()
+            $script:GuiAppStatus = ('{0} result(s) from earlier in this session. Search again to ask winget afresh.' -f $cached.Count)
+            Show-GuiApps -Redraw
+            return
+        }
+    }
+    $script:GuiAppServed = ''
     $file = Join-Path $script:WorkDir 'appsearch.txt'
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     $script:GuiAppSearching = $true
-    $script:GuiAppResults = @()
-    $script:GuiAppStatus = ('Searching for "{0}" ...' -f $q)
-    Start-GuiAction 'WINGETSEARCH' ($file + '|' + $q) -Silent -JsonPath $file
+    $script:GuiAppResults = @($script:GuiAppLocal)
+    if (@($script:GuiAppLocal).Count -gt 0) { $script:GuiAppStatus = ('Asking winget about "{0}" ... these {1} are from the online app list.' -f $q, @($script:GuiAppLocal).Count) }
+    else { $script:GuiAppStatus = ('Searching for "{0}" ...' -f $q) }
+    $srcPick = [string](Get-Prop $script:Config 'AppsSource' 'winget')
+    if ($srcPick -notmatch '^[A-Za-z0-9]+$') { $srcPick = 'winget' }
+    Start-GuiAction 'WINGETSEARCH' ($file + '|' + $srcPick + '|' + $q) -Silent -JsonPath $file
     Show-GuiApps -Redraw
 }
 
@@ -4971,11 +5192,13 @@ function script:Get-GuiAppDomain {
         }
     }
     $k = $Id.ToLower()
+    Import-GuiAppIndex
+    if ($script:GuiAppIndex.Icons.ContainsKey($Id)) { return [string]$script:GuiAppIndex.Icons[$Id] }     # found live this session (winget show)
     if ($script:GuiAppDomains.ContainsKey($k)) { return [string]$script:GuiAppDomains[$k] }
+    if ($script:GuiAppOnline -and $script:GuiAppOnline.Dom.ContainsKey($Id)) { return [string]$script:GuiAppOnline.Dom[$Id] }     # the website listed in the online app list
     $pub = ($k -split '\.')[0]
     if ($script:GuiAppPublishers.ContainsKey($pub)) { return [string]$script:GuiAppPublishers[$pub] }
-    if ($pub -match '^[a-z][a-z0-9\-]{3,}$') { return ($pub + '.com') }
-    return ''
+    return ''                                                                                           # unknown: the lookup in the background finds it, the letter shows until then
 }
 
 function script:Add-GuiAppIcon {
@@ -5016,6 +5239,7 @@ function script:Add-GuiAppIcon {
     $dom = $Domain
     $bi.Add_DownloadCompleted({
         param($sender, $e)
+        if ($sender.PixelWidth -lt 24) { $cache[$dom] = $null; $subs.Remove($dom); return }       # a tiny picture is the service's blank placeholder: keep the letter
         foreach ($x in @($subs[$dom])) { & $show $x[0] $x[1] $x[2] $sender }
         $subs.Remove($dom)
     }.GetNewClosure())
@@ -5436,6 +5660,16 @@ function script:Show-GuiApps {
     foreach ($cat in @($catalog.Keys)) { & $addGrid ([string]$cat).ToUpper() $catalog[$cat] $false }
     if ($animate) { Start-GuiFadeIn $hero 0; Start-GuiFadeIn $tools 60 }
     if ($hadFocus) { try { [void]$box.Focus(); $box.CaretIndex = $box.Text.Length } catch { } }
+    if (-not $script:GuiAppWarmed) {                                       # once per window: winget's list is brought up to date now, not at the first search
+        $script:GuiAppWarmed = $true
+        try { Start-GuiAction 'WINGETWARM' '' -Silent } catch { }
+    }
+    if (-not $Redraw) {                                                    # every time the tab is opened: the next few apps without a known website
+        $homeIds = New-Object System.Collections.ArrayList
+        foreach ($cat in @($catalog.Keys)) { foreach ($it in @($catalog[$cat])) { [void]$homeIds.Add([string]$it[0]) } }
+        foreach ($it in @($script:GuiAppFav)) { [void]$homeIds.Add([string]$it[0]) }
+        Start-GuiAppHomes $homeIds.ToArray()
+    }
 }
 
 function script:Build-GuiSidebar {
@@ -6614,6 +6848,7 @@ function script:Show-GuiMenu {
     $script:GuiAppsDirty   = $false
     $script:GuiAppPins     = [ordered]@{}                    # winget id -> name (the pinned apps)
     $script:GuiAppResults  = @()
+    $script:GuiAppLocal    = @()
     $script:GuiAppSearching = $false
     $script:GuiAppStatus   = ''
     $script:GuiAppQuery    = ''
