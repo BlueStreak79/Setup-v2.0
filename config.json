@@ -3,7 +3,7 @@
   "Title": "BLUE'S SETUP",
   "Tagline": "Windows 10 / 11 toolkit",
   "_theme": "Default theme: write its NUMBER or its NAME. Numbers: 1 Aurora, 2 Sunset, 3 Ocean, 4 Cyberpunk, 5 Mono, 6 Emerald, 7 Crimson, 8 Midnight, 9 Lavender, 10 Mint, 11 Rose, 12 Gold, 13 Forest, 14 Arctic, 15 Volcano, 16 Neon, 17 Candy, 18 Coffee, 19 Slate, 20 Sapphire, 21 Amethyst, 22 Peach, 23 Lime, 24 Ember, 25 Galaxy, 26 Colourful Candy, 27 Colourful Sunrise, 28 Colourful Ocean, 29 Colourful Mint, 30 Colourful Ocean Dark (26 to 29 are light themes, 30 is the dark twin of Colourful Ocean; all have their own backgrounds). (The window's Theme menu shows the same numbers.)",
-  "Theme": "Aurora",
+  "Theme": "Colourful Ocean",
   "_ui": "\"gui\" = the window (with theme dots, numbered cards, activity log). \"console\" = the text menu. If the window cannot open, the text menu is used automatically.",
   "Ui": "gui",
   "_activity": "Where the Live activity panel sits in the window: Right, Left, Bottom or Hidden. You can also change it any time from the 3-line menu (top right) and drag its edge to resize it.",
