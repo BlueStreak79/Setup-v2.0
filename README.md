@@ -77,6 +77,8 @@ In the window nothing waits for ENTER: `KeepOpen` only affects the text menu. Sc
 
 A `ps1` or `web` tool is normally run hidden and its output is shown in Live activity. A script that shows its own form (for example a debloater GUI) needs `"Visible": true` in its tools.json entry, otherwise its window never appears. Such a tool is only started: the one-click setup and Live activity do not wait for it to be closed. Use short Ids without spaces, for example `"Id": "DEBLOAT10"`. A tool that must run by itself in the one-click setup has to be one that needs no clicks.
 
+A `web` tool can carry a `"Patch"` list that mends a known bug in a script you do not own, without copying it: `"Patch": [ { "Find": "text in the script", "Replace": "text to use instead" } ]` (one line each). It is applied to the downloaded text just before it runs; if the text is not found (the author fixed it) nothing changes. The Sycnex debloater uses one: its "Remove all bloatware" button crashed with "Quantifier {x,y} following nothing" because the author left `*Nvidia*` (a wildcard, not valid in a regular expression) in the keep-list; the patch makes it `Nvidia`.
+
 The speed test shows a live progress bar for ping, download and upload: in the window it sits in a strip under the Live activity log, in the text menu it redraws in place. If the Ookla CLI sends no progress events, a spinner is shown and the result appears at the end.
 
 ## Folders

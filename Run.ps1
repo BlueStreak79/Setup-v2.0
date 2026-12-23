@@ -868,7 +868,7 @@ function New-RunnerScript {
     # A tiny wrapper script so PowerShell tools run in their own window and report their exit code.
     # The window closes by itself. If something failed it stays open 20 seconds so the error can be read
     # (no key press needed). KeepOpen = $true waits for ENTER instead (for tools you want to read).
-    param([string]$Target, [string]$Mode, [string]$ToolArgs, [bool]$KeepOpen, [bool]$Hidden)
+    param([string]$Target, [string]$Mode, [string]$ToolArgs, [bool]$KeepOpen, [bool]$Hidden, [object[]]$Patches = @())
     $t = $Target.Replace("'", "''")
     $lines = New-Object Collections.Generic.List[string]
     # Started from the window: copy everything the tool prints into the window's live activity too.
@@ -900,6 +900,12 @@ function New-RunnerScript {
     if ($Mode -eq 'web') {
         # "web" tools are scripts made to be run straight from a link, so they run as a script block.
         $lines.Add("    `$code = [IO.File]::ReadAllText('$t', [Text.Encoding]::UTF8)")
+        foreach ($patch in @($Patches)) {                                   # "Patch": [ { "Find": "...", "Replace": "..." } ]  mends a known bug in a script we do not own; text that is not found is simply left alone
+            $find = [string](Get-Prop $patch 'Find' '')
+            $with = [string](Get-Prop $patch 'Replace' '')
+            if (-not $find -or $find -match "[\r\n]" -or $with -match "[\r\n]") { continue }
+            $lines.Add(('    $code = $code.Replace(''{0}'', ''{1}'')' -f $find.Replace("'", "''"), $with.Replace("'", "''")))
+        }
         $lines.Add("    & ([scriptblock]::Create(`$code)) $ToolArgs$pipe")
     } else {
         $lines.Add("    & '$t' $ToolArgs$pipe")
@@ -1133,7 +1139,7 @@ function Invoke-ToolByKey {
             $sp.FilePath = $file
             if ($toolArgs) { $sp.ArgumentList = $toolArgs }
         } else {
-            $runner = New-RunnerScript -Target $file -Mode $type -ToolArgs $toolArgs -KeepOpen ($keepOpen -and -not $InGroup) -Hidden $hidden
+            $runner = New-RunnerScript -Target $file -Mode $type -ToolArgs $toolArgs -KeepOpen ($keepOpen -and -not $InGroup) -Hidden $hidden -Patches @(Get-Prop $tool 'Patch' @())
             $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
             if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
             $sp.FilePath = $psExe
