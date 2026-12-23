@@ -255,7 +255,7 @@
           "Group": "Tweaks",
           "Type": "web",
           "Url": "https://raw.githubusercontent.com/Sycnex/Windows10Debloater/master/Windows10DebloaterGUI.ps1",
-          "Patch": [ { "Find": "\"*Nvidia*\"", "Replace": "\"Nvidia\"" }, { "Find": "FixWhitelistedApps", "Replace": "$null" } ],
+          "Patch": [ { "Find": "\"*Nvidia*\"", "Replace": "\"Nvidia\"" }, { "Find": "FixWhitelistedApps", "Replace": "$null" }, { "Find": "Stop-Process Explorer.exe -Force", "Replace": "Stop-Process -Name explorer -Force" }, { "Find": "Start-Process Explorer.exe -Wait", "Replace": "if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }" } ],
           "visible": true,
           "OneClick": true,
           "OneClickArgs": "-RunDefaults -Silent",
