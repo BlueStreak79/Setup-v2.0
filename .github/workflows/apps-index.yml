@@ -1,0 +1,40 @@
+# Builds apps-index.tsv: the list of apps winget knows (id, name, website). The Apps tab downloads it, so a search on a
+# new PC is answered at once with no winget call. Runs by itself every Monday, and on demand:
+# Actions tab -> Build app list -> Run workflow.  The first run fills in the websites of the apps in your own lists
+# first; every run adds up to 3000 more, so the list gets complete over a few runs.
+name: Build app list
+
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apps-index
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the list
+        run: python3 .github/scripts/build_apps_index.py
+
+      - name: Commit the list
+        run: |
+          if [ -n "$(git status --porcelain apps-index.tsv)" ]; then
+            git config user.name  "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add apps-index.tsv
+            git commit -m "Update app list"
+            git pull --rebase
+            git push
+          else
+            echo "Nothing changed."
+          fi
