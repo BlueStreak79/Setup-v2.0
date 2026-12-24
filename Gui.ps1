@@ -1093,7 +1093,10 @@ try {
                 Write-Status ('[{0}/{1}] Installing {2} ...' -f $n, $ids.Count, $id) 'Info'
                 $code = -1
                 try {
-                    & $exe install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object {
+                    # Name the source: otherwise winget also asks msstore, and when that one fails (certificate, proxy, offline) the whole install stops
+                    $src = @('--source', 'winget')
+                    if ($id -cmatch '^[A-Z0-9]{12}$') { $src = @('--source', 'msstore') }      # a Microsoft Store product id
+                    & $exe install --id $id --exact @src --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object {
                         $s = (([string]$_) -replace '^.*\r', '').Trim()
                         if ($s -and $s -notmatch '^[\-\\|/ ]+$' -and $s -notmatch '[\u2580-\u259F]' -and $s -notmatch '^\d+(\.\d+)?\s*(KB|MB|GB)\s*/') { Write-Status ('    ' + $s) 'Dim' }
                     }
