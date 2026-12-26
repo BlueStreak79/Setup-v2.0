@@ -1,0 +1,39 @@
+# Keeps windows-builds.json up to date: the newest build number of every Windows 10 / 11 version, read from Microsoft's
+# release-health pages. The setup downloads that small file and tells you when a PC is behind. Runs by itself every day
+# (Patch Tuesday and the preview updates are picked up within a day), and on demand: Actions tab -> Windows builds -> Run workflow.
+name: Windows builds
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-builds
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the newest builds
+        run: python3 .github/scripts/build_windows_builds.py
+
+      - name: Commit the list
+        run: |
+          if [ -n "$(git status --porcelain windows-builds.json)" ]; then
+            git config user.name  "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add windows-builds.json
+            git commit -m "Update Windows build list"
+            git pull --rebase
+            git push
+          else
+            echo "Nothing changed."
+          fi
