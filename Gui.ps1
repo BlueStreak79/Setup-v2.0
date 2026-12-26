@@ -171,6 +171,13 @@ function New-InfoRow {
     param([string]$Label, $Value)
     return [pscustomobject]@{ Label = $Label; Value = (Get-OrNA $Value) }
 }
+function Format-MacText {
+    # 00-11-22-33-44-55 (empty when the adapter has none)
+    param($Address)
+    try { $b = $Address.GetAddressBytes(); if ($b.Length -ge 6) { return (($b | ForEach-Object { $_.ToString('X2') }) -join '-') } } catch { }
+    return ''
+}
+
 function Get-CpuCodename {
     # The code name of the processor family (Comet Lake, Ice Lake, Zen 3 ...), worked out from its name. Empty when it is not known.
     param([string]$Name)
@@ -329,6 +336,27 @@ function Get-QuickRows {
     $rows.Add((New-InfoRow 'Windows' $caption))
     $rows.Add((New-InfoRow 'Version' $versionText))
     $rows.Add((New-InfoRow 'Installed' $installed))
+    try {
+        $nets = New-Object System.Collections.ArrayList
+        foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            $nt = [string]$nic.NetworkInterfaceType
+            if ($nt -ne 'Ethernet' -and $nt -ne 'Wireless80211' -and $nt -ne 'GigabitEthernet' -and $nt -ne 'FastEthernetT') { continue }
+            $desc = [string]$nic.Description
+            if ($desc -match 'Virtual|VMware|VirtualBox|Hyper-V|Loopback|Pseudo|WAN Miniport|TAP-|Bluetooth|Wintun|vEthernet') { continue }
+            $mac = Format-MacText $nic.GetPhysicalAddress()
+            if (-not $mac) { continue }
+            $state = 'Not connected'
+            if ([string]$nic.OperationalStatus -eq 'Up') { $state = 'Connected' }
+            $ipText = ''
+            if ($state -eq 'Connected') {
+                try { foreach ($u in $nic.GetIPProperties().UnicastAddresses) { if ([string]$u.Address.AddressFamily -eq 'InterNetwork') { $ipText = '  ' + $u.Address.ToString(); break } } } catch { }
+            }
+            $kindName = 'Ethernet'
+            if ($nt -eq 'Wireless80211') { $kindName = 'Wi-Fi' }
+            [void]$nets.Add(('{0} {1}  MAC {2}  {3}{4}' -f $kindName, ($desc -replace '/', '-'), $mac, $state, $ipText))
+        }
+        if ($nets.Count -gt 0) { $rows.Add((New-InfoRow 'Network adapters' ($nets.ToArray() -join ' / '))) }
+    } catch { }
     try {
         $code = ''
         if ($cpus.Count -gt 0) { $code = Get-CpuCodename ([string]$cpus[0].Name) }
@@ -1904,6 +1932,13 @@ function Reset-Nets {
         }
     } catch { }
 }
+function Format-MacText {
+    # 00-11-22-33-44-55 (empty when the adapter has none)
+    param($Address)
+    try { $b = $Address.GetAddressBytes(); if ($b.Length -ge 6) { return (($b | ForEach-Object { $_.ToString('X2') }) -join '-') } } catch { }
+    return ''
+}
+
 function Get-LocalAddress {
     # the adapter that has a default gateway is the one in use
     try {
@@ -1914,7 +1949,7 @@ function Get-LocalAddress {
             $gateway = $false
             foreach ($g in $props.GatewayAddresses) { if ([string]$g.Address.AddressFamily -eq 'InterNetwork' -and $g.Address.ToString() -ne '0.0.0.0') { $gateway = $true } }
             if (-not $gateway) { continue }
-            foreach ($u in $props.UnicastAddresses) { if ([string]$u.Address.AddressFamily -eq 'InterNetwork') { return @{ Ip = $u.Address.ToString(); Name = [string]$nic.Name } } }
+            foreach ($u in $props.UnicastAddresses) { if ([string]$u.Address.AddressFamily -eq 'InterNetwork') { return @{ Ip = $u.Address.ToString(); Name = [string]$nic.Name; Mac = (Format-MacText $nic.GetPhysicalAddress()) } } }
         }
     } catch { }
     return $null
@@ -1985,7 +2020,7 @@ while ($true) {
         [void]$out.Add('rx=' + [int64]$down)
         [void]$out.Add('tx=' + [int64]$up)
     }
-    if ($addr) { [void]$out.Add('lip=' + $addr.Ip); [void]$out.Add('nic=' + $addr.Name) }
+    if ($addr) { [void]$out.Add('lip=' + $addr.Ip); [void]$out.Add('nic=' + $addr.Name); if ($addr.Mac) { [void]$out.Add('mac=' + $addr.Mac) } }
     if ($script:ext) { [void]$out.Add('ext=' + $script:ext) }
     if (($loop % 5) -eq 0) { $procs = [Diagnostics.Process]::GetProcesses().Length }
     if ($procs -gt 0) { [void]$out.Add('procs=' + $procs) }
@@ -2450,6 +2485,7 @@ function script:Update-GuiHomeLive {
     if ($m.ContainsKey('cpu')) {
         $cpu = [int]$m['cpu']
         $bits = New-Object System.Collections.ArrayList
+        if ($script:GuiSysMap.Contains('Codename')) { [void]$bits.Add([string]$script:GuiSysMap['Codename']) }
         if ($m.ContainsKey('mhz') -and [int]$m['mhz'] -gt 0) { [void]$bits.Add(('{0:N2} GHz' -f ([double]$m['mhz'] / 1000))) }
         if ($script:GuiCpuCores) { [void]$bits.Add([string]$script:GuiCpuCores) }
         if ($m.ContainsKey('procs')) { [void]$bits.Add(('{0} processes' -f $m['procs'])) }
@@ -2529,6 +2565,7 @@ function script:Update-GuiHomeLive {
         $hn = Get-GuiHealth 'H.Net'
         if ($hn) { if ($hn.Pct -lt 0) { $state = 'Offline'; $netRole = 'Bad' } else { $state = ('Online  {0} ms' -f $hn.Pct) } }
         if ($m.ContainsKey('nic')) { $state += ('  |  ' + $m['nic']) }
+        if ($m.ContainsKey('mac')) { $state += ('  |  MAC ' + $m['mac']) }
         $local = '--'; $public = '--'
         if ($m.ContainsKey('lip')) { $local = [string]$m['lip'] }
         if ($m.ContainsKey('ext')) { $public = [string]$m['ext'] }
@@ -3368,6 +3405,8 @@ function script:Show-GuiTileDetail {
         'net' {
             $m = Read-GuiMonitor
             if ($m.ContainsKey('nic')) { & $add ('Adapter: ' + $m['nic']) }
+            if ($m.ContainsKey('mac')) { & $add ('MAC address: ' + $m['mac']) }
+            if ($script:GuiSysMap.Contains('Network adapters')) { & $add 'All network adapters:'; foreach ($na in (([string]$script:GuiSysMap['Network adapters']) -split ' / ')) { & $add ('   ' + $na) } }
             if ($m.ContainsKey('lip')) { & $add ('Local address: ' + $m['lip']) }
             if ($m.ContainsKey('ext')) { & $add ('Public address: ' + $m['ext']) }
             $h = Get-GuiHealth 'H.Net';      if ($h) { & $add ('Internet: ' + $h.Text) }
@@ -3973,7 +4012,7 @@ function script:Get-GuiIconPath {
             'media' = 'M10,16.5V7.5L16,12M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z'
             'game' = 'M7,6H17A6,6 0 0,1 23,12A6,6 0 0,1 17,18C15.22,18 13.63,17.23 12.53,16H11.47C10.37,17.23 8.78,18 7,18A6,6 0 0,1 1,12A6,6 0 0,1 7,6M6,9V11H4V13H6V15H8V13H10V11H8V9H6M15.5,12A1.5,1.5 0 0,0 14,13.5A1.5,1.5 0 0,0 15.5,15A1.5,1.5 0 0,0 17,13.5A1.5,1.5 0 0,0 15.5,12M18.5,9A1.5,1.5 0 0,0 17,10.5A1.5,1.5 0 0,0 18.5,12A1.5,1.5 0 0,0 20,10.5A1.5,1.5 0 0,0 18.5,9Z'
             'remote' = 'M3,2A2,2 0 0,0 1,4V16C1,17.11 1.9,18 3,18H10V20H8V22H16V20H14V18H21A2,2 0 0,0 23,16V4A2,2 0 0,0 21,2M3,4H21V16H3M15,5L11.5,8.5L15,12L16.4,10.6L14.3,8.5L16.4,6.4M9,8L7.6,9.4L9.7,11.5L7.6,13.6L9,15L12.5,11.5'
-            'log' = 'M5,3C3.89,3 3,3.89 3,5V19C3,20.11 3.89,21 5,21H19C20.11,21 21,20.11 21,19V5C21,3.89 20.11,3 19,3H5M5,5H19V19H5V5M7,7V9H17V7H7M7,11V13H17V11H7M7,15V17H14V15H7Z'
+            'log' = 'M14,17H7V15H14M17,13H7V11H17M17,9H7V7H17M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3Z'
             'theme' = 'M17.5,12A1.5,1.5 0 0,1 16,10.5A1.5,1.5 0 0,1 17.5,9A1.5,1.5 0 0,1 19,10.5A1.5,1.5 0 0,1 17.5,12M14.5,8A1.5,1.5 0 0,1 13,6.5A1.5,1.5 0 0,1 14.5,5A1.5,1.5 0 0,1 16,6.5A1.5,1.5 0 0,1 14.5,8M9.5,8A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 9.5,5A1.5,1.5 0 0,1 11,6.5A1.5,1.5 0 0,1 9.5,8M6.5,12A1.5,1.5 0 0,1 5,10.5A1.5,1.5 0 0,1 6.5,9A1.5,1.5 0 0,1 8,10.5A1.5,1.5 0 0,1 6.5,12M12,3A9,9 0 0,0 3,12A9,9 0 0,0 12,21A1.5,1.5 0 0,0 13.5,19.5C13.5,19.11 13.35,18.76 13.11,18.5C12.88,18.23 12.73,17.88 12.73,17.5A1.5,1.5 0 0,1 14.23,16H16A5,5 0 0,0 21,11C21,6.58 16.97,3 12,3Z'
             'console' = 'M20,19V7H4V19H20M20,3A2,2 0 0,1 22,5V19A2,2 0 0,1 20,21H4A2,2 0 0,1 2,19V5C2,3.89 2.9,3 4,3H20M13,17V15H18V17H13M9.58,13L5.57,9H8.4L11.7,12.3C12.09,12.69 12.09,13.33 11.7,13.72L8.42,17H5.59L9.58,13Z'
             'tweak' = 'M22.7,19L13.6,9.9C14.5,7.6 14,4.9 12.1,3C10.1,1 7.1,0.6 4.7,1.7L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1C4.8,14 7.5,14.5 9.8,13.6L18.9,22.7C19.3,23.1 19.9,23.1 20.3,22.7L22.6,20.4C23.1,20 23.1,19.3 22.7,19Z'
@@ -3993,27 +4032,29 @@ function script:Get-GuiIconPath {
             'dleft' = 'M14,7L9,12L14,17V7Z'
             'dright' = 'M10,17L15,12L10,7V17Z'
             'ddown' = 'M7,10L12,15L17,10H7Z'
-            'hide' = 'M2,5.27L3.28,4L20,20.72L18.73,22L15.65,18.92C14.5,19.3 13.28,19.5 12,19.5C7,19.5 2.73,16.39 1,12C1.69,10.24 2.79,8.69 4.19,7.46L2,5.27M12,9A3,3 0 0,1 15,12C15,12.35 14.94,12.69 14.83,13L11,9.17C11.31,9.06 11.65,9 12,9M12,4.5C17,4.5 21.27,7.61 23,12C22.18,14.08 20.79,15.88 19,17.19L17.58,15.76C18.94,14.82 20.06,13.54 20.82,12C19.17,8.64 15.76,6.5 12,6.5C10.91,6.5 9.84,6.68 8.84,7L7.3,5.47C8.74,4.85 10.33,4.5 12,4.5M3.18,12C4.83,15.36 8.24,17.5 12,17.5C12.69,17.5 13.37,17.43 14,17.29L11.72,15C10.29,14.85 9.15,13.71 9,12.28L5.6,8.87C4.61,9.72 3.78,10.78 3.18,12Z'
+            'hide' = 'M11.83,9L15,12.16C15,12.11 15,12.05 15,12A3,3 0 0,0 12,9C11.94,9 11.89,9 11.83,9M7.53,9.8L9.08,11.35C9.03,11.56 9,11.77 9,12A3,3 0 0,0 12,15C12.22,15 12.44,14.97 12.65,14.92L14.2,16.47C13.53,16.8 12.79,17 12,17A5,5 0 0,1 7,12C7,11.21 7.2,10.47 7.53,9.8M2,4.27L4.28,6.55L4.73,7C3.08,8.3 1.78,10 1,12C2.73,16.39 7,19.5 12,19.5C13.55,19.5 15.03,19.2 16.38,18.66L16.81,19.08L19.73,22L21,20.73L3.27,3M12,7A5,5 0 0,1 17,12C17,12.64 16.87,13.26 16.64,13.82L19.57,16.75C21.07,15.5 22.27,13.86 23,12C21.27,7.61 17,4.5 12,4.5C10.6,4.5 9.26,4.75 8,5.2L10.17,7.35C10.74,7.13 11.35,7 12,7Z'
             'cog' = 'M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z'
             'bell' = 'M21,19V20H3V19L5,17V11C5,7.9 7.03,5.17 10,4.29C10,4.19 10,4.1 10,4A2,2 0 0,1 12,2A2,2 0 0,1 14,4C14,4.1 14,4.19 14,4.29C16.97,5.17 19,7.9 19,11V17L21,19M14,21A2,2 0 0,1 12,23A2,2 0 0,1 10,21M19.75,3.19L18.33,4.61C20.04,6.3 21,8.6 21,11H23C23,8.07 21.84,5.25 19.75,3.19M1,11H3C3,8.6 3.96,6.3 5.67,4.61L4.25,3.19C2.16,5.25 1,8.07 1,11Z'
             'belloff' = 'M20.84,22.73L18.11,20H3V19L5,17V11C5,9.86 5.29,8.73 5.83,7.72L1.11,3L2.39,1.73L22.11,21.46L20.84,22.73M19,15.8V11C19,7.9 16.97,5.17 14,4.29C14,4.19 14,4.1 14,4A2,2 0 0,0 12,2A2,2 0 0,0 10,4C10,4.1 10,4.19 10,4.29C9.39,4.47 8.8,4.74 8.26,5.09L19,15.8M12,23A2,2 0 0,0 14,21H10A2,2 0 0,0 12,23Z'
-            'layoutc' = 'M3,5V19H22V5H3M5,7H20V11H5V7M5,17V13H9V17H5M11,17V13H20V17H11Z'
-            'layoutm' = 'M21 13H3A1 1 0 0 0 2 14V20A1 1 0 0 0 3 21H21A1 1 0 0 0 22 20V14A1 1 0 0 0 21 13M20 19H4V15H20M21 3H3A1 1 0 0 0 2 4V10A1 1 0 0 0 3 11H21A1 1 0 0 0 22 10V4A1 1 0 0 0 21 3M20 9H4V5H20Z'
-            'clearlog' = 'M15,16H19V18H15V16M15,8H22V10H15V8M15,12H21V14H15V12M11,10V18H5V10H11M13,8H3V18A2,2 0 0,0 5,20H11A2,2 0 0,0 13,18V8M14,5H11L10,4H6L5,5H2V7H14V5Z'
-            'info' = 'M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z'
+            'layoutc' = 'M3,19H9V12H3V19M10,19H22V12H10V19M3,5V11H22V5H3Z'
+            'layoutm' = 'M21 3H3C2.4 3 2 3.4 2 4V10C2 10.6 2.4 11 3 11H21C21.6 11 22 10.6 22 10V4C22 3.4 21.6 3 21 3M21 13H3C2.4 13 2 13.4 2 14V20C2 20.6 2.4 21 3 21H21C21.6 21 22 20.6 22 20V14C22 13.4 21.6 13 21 13Z'
+            'clearlog' = 'M15,16H19V18H15V16M15,8H22V10H15V8M15,12H21V14H15V12M3,18A2,2 0 0,0 5,20H11A2,2 0 0,0 13,18V8H3V18M14,5H11L10,4H6L5,5H2V7H14V5Z'
+            'info' = 'M13,9H11V7H13M13,17H11V11H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z'
             'copy' = 'M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z'
-            'back' = 'M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z'
+            'back' = 'M20,9V15H12V19.84L4.16,12L12,4.16V9H20Z'
             'barcode' = 'M2,6H4V18H2V6M5,6H6V18H5V6M7,6H10V18H7V6M11,6H12V18H11V6M14,6H16V18H14V6M17,6H20V18H17V6M21,6H22V18H21V6Z'
             'folderopen' = 'M19,20H4C2.89,20 2,19.1 2,18V6C2,4.89 2.89,4 4,4H10L12,6H19A2,2 0 0,1 21,8H21L4,8V18L6.14,10H23.21L20.93,18.5C20.7,19.37 19.92,20 19,20Z'
             'license' = 'M9 10A3.04 3.04 0 0 1 12 7A3.04 3.04 0 0 1 15 10A3.04 3.04 0 0 1 12 13A3.04 3.04 0 0 1 9 10M12 19L16 20V16.92A7.54 7.54 0 0 1 12 18A7.54 7.54 0 0 1 8 16.92V20M12 4A5.78 5.78 0 0 0 7.76 5.74A5.78 5.78 0 0 0 6 10A5.78 5.78 0 0 0 7.76 14.23A5.78 5.78 0 0 0 12 16A5.78 5.78 0 0 0 16.24 14.23A5.78 5.78 0 0 0 18 10A5.78 5.78 0 0 0 16.24 5.74A5.78 5.78 0 0 0 12 4M20 10A8.04 8.04 0 0 1 19.43 12.8A7.84 7.84 0 0 1 18 15.28V23L12 21L6 23V15.28A7.9 7.9 0 0 1 4 10A7.68 7.68 0 0 1 6.33 4.36A7.73 7.73 0 0 1 12 2A7.73 7.73 0 0 1 17.67 4.36A7.68 7.68 0 0 1 20 10Z'
-            'about' = 'M12.3 7.29C12.5 7.11 12.74 7 13 7C13.27 7 13.5 7.11 13.71 7.29C13.9 7.5 14 7.74 14 8C14 8.27 13.9 8.5 13.71 8.71C13.5 8.9 13.27 9 13 9C12.74 9 12.5 8.9 12.3 8.71C12.11 8.5 12 8.27 12 8C12 7.74 12.11 7.5 12.3 7.29M9.8 11.97C9.8 11.97 11.97 10.25 12.76 10.18C13.5 10.12 13.35 10.97 13.28 11.41L13.27 11.47C13.13 12 12.96 12.64 12.79 13.25C12.41 14.64 12.04 16 12.13 16.25C12.23 16.59 12.85 16.16 13.3 15.86C13.36 15.82 13.41 15.78 13.46 15.75C13.46 15.75 13.54 15.67 13.62 15.78C13.64 15.81 13.66 15.84 13.68 15.86C13.77 16 13.82 16.05 13.7 16.13L13.66 16.15C13.44 16.3 12.5 16.96 12.12 17.2C11.71 17.47 10.14 18.37 10.38 16.62C10.59 15.39 10.87 14.33 11.09 13.5C11.5 12 11.68 11.32 10.76 11.91C10.39 12.13 10.17 12.27 10.04 12.36C9.93 12.44 9.92 12.44 9.85 12.31L9.82 12.25L9.77 12.17C9.7 12.07 9.7 12.06 9.8 11.97M22 12C22 17.5 17.5 22 12 22C6.5 22 2 17.5 2 12C2 6.5 6.5 2 12 2C17.5 2 22 6.5 22 12M20 12C20 7.58 16.42 4 12 4C7.58 4 4 7.58 4 12C4 16.42 7.58 20 12 20C16.42 20 20 16.42 20 12Z'
-            'notif' = 'M10 21H14C14 22.1 13.1 23 12 23S10 22.1 10 21M21 19V20H3V19L5 17V11C5 7.9 7 5.2 10 4.3V4C10 2.9 10.9 2 12 2S14 2.9 14 4V4.3C17 5.2 19 7.9 19 11V17L21 19M17 11C17 8.2 14.8 6 12 6S7 8.2 7 11V18H17V11Z'
-            'pin' = 'M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12M8.8,14L10,12.8V4H14V12.8L15.2,14H8.8Z'
-            'close' = 'M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'
-            'alert' = 'M12,2L1,21H23M12,6L19.53,19H4.47M11,10V14H13V10M11,16V18H13V16'
-            'error' = 'M11,15H13V17H11V15M11,7H13V13H11V7M12,2C6.47,2 2,6.5 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z'
-            'copyall' = 'M4 7V21H18V23H4C2.9 23 2 22.1 2 21V7H4M20 3C21.1 3 22 3.9 22 5V17C22 18.1 21.1 19 20 19H8C6.9 19 6 18.1 6 17V5C6 3.9 6.9 3 8 3H11.18C11.6 1.84 12.7 1 14 1C15.3 1 16.4 1.84 16.82 3H20M14 3C13.45 3 13 3.45 13 4C13 4.55 13.45 5 14 5C14.55 5 15 4.55 15 4C15 3.45 14.55 3 14 3M10 7V5H8V17H20V5H18V7M15 15H10V13H15M18 11H10V9H18V11Z'
+            'about' = 'M12 22C17.5 22 22 17.5 22 12C22 6.5 17.5 2 12 2C6.5 2 2 6.5 2 12C2 17.5 6.5 22 12 22M12.3 7.29C12.5 7.11 12.74 7 13 7C13.27 7 13.5 7.11 13.71 7.29C13.9 7.5 14 7.74 14 8C14 8.27 13.9 8.5 13.71 8.71C13.5 8.9 13.27 9 13 9C12.74 9 12.5 8.9 12.3 8.71C12.11 8.5 12 8.27 12 8C12 7.74 12.11 7.5 12.3 7.29M9.8 11.97C9.8 11.97 11.97 10.25 12.76 10.18C13.5 10.12 13.35 10.97 13.28 11.41L13.27 11.47C13.13 12 12.96 12.64 12.79 13.25C12.41 14.64 12.04 16 12.13 16.25C12.23 16.59 12.85 16.16 13.3 15.86C13.36 15.82 13.41 15.78 13.46 15.75C13.46 15.75 13.54 15.67 13.62 15.78C13.64 15.81 13.66 15.84 13.68 15.86C13.77 16 13.82 16.05 13.7 16.13L13.66 16.15C13.44 16.3 12.5 16.96 12.12 17.2C11.71 17.47 10.14 18.37 10.38 16.62C10.59 15.39 10.87 14.33 11.09 13.5C11.5 12 11.68 11.32 10.76 11.91C10.39 12.13 10.17 12.27 10.04 12.36C9.93 12.44 9.92 12.44 9.85 12.31L9.82 12.25L9.77 12.17C9.7 12.07 9.7 12.06 9.8 11.97Z'
+            'notif' = 'M21,19V20H3V19L5,17V11C5,7.9 7.03,5.17 10,4.29C10,4.19 10,4.1 10,4A2,2 0 0,1 12,2A2,2 0 0,1 14,4C14,4.1 14,4.19 14,4.29C16.97,5.17 19,7.9 19,11V17L21,19M14,21A2,2 0 0,1 12,23A2,2 0 0,1 10,21'
+            'pin' = 'M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z'
+            'close' = 'M20 6.91L17.09 4L12 9.09L6.91 4L4 6.91L9.09 12L4 17.09L6.91 20L12 14.91L17.09 20L20 17.09L14.91 12L20 6.91Z'
+            'alert' = 'M13 14H11V9H13M13 18H11V16H13M1 21H23L12 2L1 21Z'
+            'error' = 'M13,13H11V7H13M13,17H11V15H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z'
+            'copyall' = 'M20 3H16.8C16.4 1.8 15.3 1 14 1C12.7 1 11.6 1.8 11.2 3H8C6.9 3 6 3.9 6 5V17C6 18.1 6.9 19 8 19H20C21.1 19 22 18.1 22 17V5C22 3.9 21.1 3 20 3M14 3C14.6 3 15 3.5 15 4C15 4.5 14.5 5 14 5C13.5 5 13 4.5 13 4C13 3.5 13.4 3 14 3M16 14H9V12H16M19 10H9V8H19M4 21H18V23H4C2.9 23 2 22.1 2 21V7H4'
             'sysinfo' = 'M21,16V4H3V16H21M21,2A2,2 0 0,1 23,4V16A2,2 0 0,1 21,18H14V20H16V22H8V20H10V18H3C1.89,18 1,17.1 1,16V4C1,2.89 1.89,2 3,2H21M5,6H14V11H5V6M15,6H19V8H15V6M19,9V14H15V9H19M5,12H9V14H5V12M10,12H14V14H10V12Z'
+            'lan' = 'M10,2C8.89,2 8,2.89 8,4V7C8,8.11 8.89,9 10,9H11V11H2V13H6V15H5C3.89,15 3,15.89 3,17V20C3,21.11 3.89,22 5,22H9C10.11,22 11,21.11 11,20V17C11,15.89 10.11,15 9,15H8V13H16V15H15C13.89,15 13,15.89 13,17V20C13,21.11 13.89,22 15,22H19C20.11,22 21,21.11 21,20V17C21,15.89 20.11,15 19,15H18V13H22V11H13V9H14C15.11,9 16,8.11 16,7V4C16,2.89 15.11,2 14,2H10M10,4H14V7H10V4M5,17H9V20H5V17M15,17H19V20H15V17Z'
+            'mac' = 'M7,15H9V18H11V15H13V18H15V15H17V18H19V9H15V6H9V9H5V18H7V15M4.38,3H19.63C20.94,3 22,4.06 22,5.38V19.63A2.37,2.37 0 0,1 19.63,22H4.38C3.06,22 2,20.94 2,19.63V5.38C2,4.06 3.06,3 4.38,3Z'
         }
     }
     if ($script:GuiIconPaths.ContainsKey($Key)) { return [string]$script:GuiIconPaths[$Key] }
@@ -4076,7 +4117,7 @@ function script:New-GuiIconShape {
     $path = New-Object Windows.Shapes.Path
     $path.Data = $script:GuiIconGeo[$Key]
     $path.Width = 24; $path.Height = 24
-    $path.Stretch = 'Fill'
+    if ($Key -eq 'dot') { $path.Stretch = 'Fill' } else { $path.Stretch = 'Uniform' }       # keep each icon's own proportions (Fill squashed wide or tall ones into fat or slim shapes)
     if ($Role -eq 'White') { $path.Fill = [Windows.Media.Brushes]::White }
     elseif ($Role -match '^#[0-9A-Fa-f]{6}$') { $path.Fill = (New-Object Windows.Media.BrushConverter).ConvertFromString($Role) }
     else { $path.SetResourceReference([Windows.Shapes.Shape]::FillProperty, $Role) }
@@ -6073,7 +6114,7 @@ function script:Show-GuiSysTiles {
     # Draws the little label/value tiles under the title from what is known so far.
     $panel = $script:GuiWindow.FindName('InfoPanel')
     $panel.Children.Clear()
-    $labels = @('Model', 'Serial number', 'Processor', 'Codename', 'Memory', 'Storage', 'Graphics', 'Windows', 'Version')
+    $labels = @('Model', 'Serial number', 'Processor', 'Memory', 'Storage', 'Graphics', 'Windows', 'Version')
     if ($script:GuiInfoMode -eq 'Compact') { $labels = @('Model', 'Serial number', 'Memory', 'Windows') }      # one short row
     if ($script:GuiInfoMode -eq 'Compact') { $panel.MaxHeight = 42 } else { $panel.MaxHeight = [double]::PositiveInfinity }
     $panel.ClipToBounds = $true
@@ -6091,7 +6132,7 @@ function script:Show-GuiSysTiles {
             $line.Orientation = 'Horizontal'
 
             $name = New-Object Windows.Controls.TextBlock
-            $chipIcons = @{ 'Model' = 'laptop'; 'Serial number' = 'barcode'; 'Processor' = 'cpu'; 'Codename' = 'cpu'; 'Memory' = 'ram'; 'Storage' = 'disk'; 'Graphics' = 'screen'; 'Windows' = 'windows'; 'Version' = 'tweak' }
+            $chipIcons = @{ 'Model' = 'laptop'; 'Serial number' = 'barcode'; 'Processor' = 'cpu'; 'Memory' = 'ram'; 'Storage' = 'disk'; 'Graphics' = 'screen'; 'Windows' = 'windows'; 'Version' = 'tweak' }
             Set-GuiIconText $name ($label + '  ') ([string]$chipIcons[$label]) 14 'Group'
             $name.FontSize = 11
             $name.VerticalAlignment = 'Center'
@@ -6322,15 +6363,16 @@ function script:Set-GuiInfoMode {
     $w = $script:GuiWindow
     if ($Mode -eq 'Hidden') { $w.FindName('InfoRow').Visibility = 'Collapsed' } else { $w.FindName('InfoRow').Visibility = 'Visible' }
     $idx = [array]::IndexOf(@('Compact', 'Full', 'Hidden'), $Mode)
-    $tip = 'PC details under the title: ' + $Mode + '.  Compact = one short row.  Full = every detail.  Hidden = nothing.  Tap the one you want, anywhere on its third.'
+    $tip = 'PC details under the title: ' + $Mode + '.  Compact = one short row.  Full = every detail.  Hidden = nothing.  Tap the one you want.'
     $steps = @{ MenuInfo = 94.0; TitleInfo = 64.0 }
     foreach ($pre in 'MenuInfo', 'TitleInfo') {
         Move-GuiKnob '' ($pre + 'ThumbT') ([double]($idx * $steps[$pre])) $true
         for ($li = 0; $li -lt 3; $li++) {
             $lab = $w.FindName($pre + 'L' + $li)
             if (-not $lab) { continue }
-            if ($li -eq $idx) { $lab.Foreground = [Windows.Media.Brushes]::White; $lab.FontWeight = [Windows.FontWeights]::SemiBold }
-            else { $lab.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text'); $lab.FontWeight = [Windows.FontWeights]::Normal }
+            $role = 'Text'
+            if ($li -eq $idx) { $role = 'White' }
+            Set-GuiIconOnly $lab ([string]@('layoutc', 'layoutm', 'hide')[$li]) 18 $role
         }
     }
     $w.FindName('MenuInfoSwitch').ToolTip = $tip
@@ -6582,6 +6624,18 @@ function script:Set-GuiButtonIcon {
     param($Button, [string]$Key, [string]$Role = 'Group', [double]$Size = 18)
     $shape = New-GuiIconShape $Key $Size $Role
     if ($shape) { $shape.Margin = New-Object Windows.Thickness 0; $Button.Content = $shape }
+}
+
+function script:Set-GuiIconOnly {
+    # A text block that shows just an icon, centred (no gap on the right).
+    param($TextBlock, [string]$Key, [double]$Size = 18, [string]$Role = 'Group')
+    $TextBlock.Inlines.Clear()
+    $shape = New-GuiIconShape $Key $Size $Role
+    if (-not $shape) { return }
+    $shape.Margin = New-Object Windows.Thickness 0
+    $c = New-Object Windows.Documents.InlineUIContainer $shape
+    $c.BaselineAlignment = 'Center'
+    [void]$TextBlock.Inlines.Add($c)
 }
 
 function script:New-GuiIconButton {
@@ -7127,7 +7181,7 @@ function script:Show-GuiSystemInfo {
         @('STORAGE', 'disk', @('Storage', '@DISK')),
         @('GRAPHICS AND SCREEN', 'screen', @('Graphics', '@SCREEN')),
         @('WINDOWS', 'windows', @('Windows', 'Version', 'Installed', 'Last boot', '@UPTIME', 'User', 'Domain', 'Time zone')),
-        @('NETWORK AND BATTERY', 'wifi', @('@NET', '@BATTERY'))
+        @('NETWORK AND BATTERY', 'wifi', @('@NET', '@ADAPTERS', '@BATTERY'))
     )
     foreach ($sec in $sections) {
         $rows = New-Object System.Collections.ArrayList          # label, value pairs for this card
@@ -7150,6 +7204,13 @@ function script:Show-GuiSystemInfo {
                 }
                 '@UPTIME'   { $h = Get-GuiHealth 'H.Uptime'; if ($h) { [void]$rows.Add(@('Running for', ([string]$h.Text -replace '^Up\s*', ''))) } }
                 '@NET'      { $h = Get-GuiHealth 'H.Net'; if ($h) { [void]$rows.Add(@('Internet', [string]$h.Text)) } }
+                '@ADAPTERS' {
+                    $adText = & $get 'Network adapters'
+                    $ai = 0
+                    foreach ($na in @($adText -split '\s+/\s+' | Where-Object { $_ })) { $ai++; [void]$rows.Add(@(('Adapter ' + $ai), [string]$na)) }
+                    $mm = Read-GuiMonitor
+                    if ($mm.ContainsKey('mac') -and $mm.ContainsKey('nic')) { [void]$rows.Add(@('In use now', ('{0}   MAC {1}' -f $mm['nic'], $mm['mac']))) }
+                }
                 '@BATTERY'  {
                     $h = Get-GuiHealth 'H.Battery'
                     if ($h) {
@@ -7619,8 +7680,8 @@ $script:GuiXaml = @'
                 <Ellipse x:Name="NotifDot" Width="10" Height="10" Fill="{DynamicResource Accent}" Stroke="{DynamicResource Card}" StrokeThickness="2" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False"/>
               </Grid>
             </Button>
-            <Border x:Name="AdminBadge" CornerRadius="14" Height="40" Padding="12,0" Background="{DynamicResource Card}" VerticalAlignment="Center" Margin="0,0,10,0">
-              <TextBlock x:Name="AdminText" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <Border x:Name="AdminBadge" CornerRadius="14" Height="40" Width="40" Padding="0" Background="{DynamicResource Card}" VerticalAlignment="Center" Margin="0,0,10,0">
+              <TextBlock x:Name="AdminText" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Center"/>
             </Border>
             <Border CornerRadius="14" Height="40" Padding="12,0,5,0" BorderThickness="1" BorderBrush="{DynamicResource CardHover}" VerticalAlignment="Center" Margin="0,0,10,0">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -7908,14 +7969,15 @@ function script:Show-GuiMenu {
         $back.Add_Click({ Invoke-GuiBack })
 
         $adminText = $w.FindName('AdminText')
-        if (Test-IsAdmin) { Set-GuiIconText $adminText 'Admin' 'shield' 15 'Good'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good'); $adminText.ToolTip = 'Running as administrator' }
-        else { Set-GuiIconText $adminText 'Not admin' 'user' 15 'Warn'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn'); $adminText.ToolTip = 'Not running as administrator - some tools need it' }
-        Set-GuiIconText ($w.FindName('TitleInfoState')) 'Details' 'info' 15 'Group'
+        if (Test-IsAdmin) { Set-GuiIconOnly $adminText 'shield' 20 'Good'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good'); $adminText.ToolTip = 'Administrator - running with full rights' }
+        else { Set-GuiIconOnly $adminText 'user' 20 'Warn'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn'); $adminText.ToolTip = 'Not running as administrator - some tools need it' }
+        Set-GuiIconOnly ($w.FindName('TitleInfoState')) 'info' 18 'Group'
+        $w.FindName('TitleInfoState').ToolTip = 'PC details under the title'
 
         # ---- title bar icons: search, notifications ----
-        Set-GuiButtonIcon ($w.FindName('SearchBtn')) 'search' 'Group' 20
+        Set-GuiButtonIcon ($w.FindName('SearchBtn')) 'search' '#38BDF8' 20
         Set-GuiButtonIcon ($w.FindName('SearchCloseBtn')) 'close' 'Dim' 16
-        $notifShape = New-GuiIconShape 'notif' 20 'Group'
+        $notifShape = New-GuiIconShape 'notif' 20 '#A78BFA'
         if ($notifShape) { $notifShape.Margin = New-Object Windows.Thickness 0; $w.FindName('NotifIconHost').Content = $notifShape }
         $w.FindName('SearchBtn').ToolTip = 'Search all tools  ( / or Ctrl+F )'
         $w.FindName('SearchCloseBtn').ToolTip = 'Close search (Esc)'
@@ -7949,9 +8011,10 @@ function script:Show-GuiMenu {
         $w.FindName('MainMenuPopup').Add_Opened({ Set-GuiMenuIcon $true; Set-GuiMenuOpened })
         $w.FindName('MainMenuPopup').Add_Closed({ $script:GuiMenuClosedAt = Get-Date; Set-GuiMenuIcon $false })
         $iconOnly = @{ MenuTextBtn = 'console'; MenuReloadBtn = 'refresh'; MenuLogsBtn = 'folderopen'; MenuClearBtn = 'clearlog'; MenuNotifBtn = 'notif'; MenuSysBtn = 'sysinfo'; MenuLicenseBtn = 'license'; MenuAboutBtn = 'about' }
+        $menuColours = @{ MenuTextBtn = '#38BDF8'; MenuReloadBtn = '#22C55E'; MenuLogsBtn = '#F59E0B'; MenuClearBtn = '#F43F5E'; MenuNotifBtn = '#A78BFA'; MenuSysBtn = '#06B6D4'; MenuLicenseBtn = '#EAB308'; MenuAboutBtn = '#3B82F6' }
         foreach ($mb in @($iconOnly.Keys)) {
             $mbx = $w.FindName($mb)
-            $sh = New-GuiIconShape ([string]$iconOnly[$mb]) 20 'Group'
+            $sh = New-GuiIconShape ([string]$iconOnly[$mb]) 20 ([string]$menuColours[$mb])
             if ($mbx -and $sh) { $sh.Margin = New-Object Windows.Thickness 0; $mbx.Content = $sh; $mbx.HorizontalContentAlignment = 'Center' }
         }
         $w.FindName('MenuTextBtn').Add_Click({
