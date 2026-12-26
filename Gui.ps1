@@ -171,6 +171,117 @@ function New-InfoRow {
     param([string]$Label, $Value)
     return [pscustomobject]@{ Label = $Label; Value = (Get-OrNA $Value) }
 }
+function Get-CpuCodename {
+    # The code name of the processor family (Comet Lake, Ice Lake, Zen 3 ...), worked out from its name. Empty when it is not known.
+    param([string]$Name)
+    $n = ([string]$Name) -replace '\((R|TM|r|tm)\)', ''
+    $n = ($n -replace '\s+', ' ').Trim()
+    if (-not $n) { return '' }
+    if ($n -match 'Intel') {
+        if ($n -match 'Ultra\s*[3579]\s*(?:Processor\s*)?(\d{3})([A-Z]*)') {
+            $num = [int]$Matches[1]; $sfx = [string]$Matches[2]
+            if ($sfx -match '^V') { return 'Lunar Lake' }
+            if ($num -ge 200) {
+                if ($sfx -eq 'HX') { return 'Arrow Lake-HX' }
+                if ($sfx -eq 'H') { return 'Arrow Lake-H' }
+                if ($sfx -eq 'U') { return 'Arrow Lake-U' }
+                return 'Arrow Lake'
+            }
+            return 'Meteor Lake'
+        }
+        if ($n -match 'Core\s*i[3579]-(\d{3,5})([A-Z]\w*)?') {
+            $num = [string]$Matches[1]; $sfx = [string]$Matches[2]
+            if ($num.Length -eq 3) { return 'Nehalem / Westmere' }
+            $gen = 0
+            if ($num.Length -eq 4) {
+                $two = [int]$num.Substring(0, 2)
+                if ($two -ge 10 -and $two -le 14) {                     # 4-digit numbers that start with 10-14 are the thin-and-light 10th-13th generation
+                    if ($two -eq 10) { return 'Ice Lake' }
+                    if ($two -eq 11) { return 'Tiger Lake' }
+                    if ($two -eq 12) { return 'Alder Lake' }
+                    return 'Raptor Lake'
+                }
+                $gen = [int]$num.Substring(0, 1)
+            } else { $gen = [int]$num.Substring(0, 2) }
+            switch ($gen) {
+                2 { return 'Sandy Bridge' }
+                3 { return 'Ivy Bridge' }
+                4 { return 'Haswell' }
+                5 { return 'Broadwell' }
+                6 { return 'Skylake' }
+                7 { return 'Kaby Lake' }
+                8 { if ($sfx -match '^[UY]') { return 'Kaby Lake Refresh' } ; return 'Coffee Lake' }
+                9 { return 'Coffee Lake Refresh' }
+                10 { return 'Comet Lake' }
+                11 { if ($sfx -match '^[HG]') { return 'Tiger Lake' } ; return 'Rocket Lake' }
+                12 { return 'Alder Lake' }
+                13 { return 'Raptor Lake' }
+                14 { return 'Raptor Lake Refresh' }
+            }
+            return ''
+        }
+        if ($n -match '\bN(100|200|300|95|97)\b') { return 'Alder Lake-N' }
+        if ($n -match '(Celeron|Pentium)') {
+            if ($n -match '\bN(4500|4505|5100|5105|5095|6000)\b') { return 'Jasper Lake' }
+            if ($n -match '\b[NJ](4000|4020|4100|4120|4005|4105|4125|5000|5005|5030)\b') { return 'Gemini Lake' }
+            if ($n -match '\b[NJ](3350|3450|4200|3355|3455)\b') { return 'Apollo Lake' }
+            if ($n -match '\bG(\d)(\d{3})\b') {
+                $first = [string]$Matches[1]; $rest = [string]$Matches[2]
+                if ($first -eq '1' -or $first -eq '2') { return 'Ivy Bridge' }
+                if ($first -eq '3') { return 'Haswell' }
+                if ($first -eq '4') { if ($rest -match '^(56|60|62)') { return 'Kaby Lake' } ; return 'Skylake' }
+                if ($first -eq '5') { if ($rest -match '^9') { return 'Comet Lake' } ; return 'Coffee Lake' }
+                if ($first -eq '6') { if ($rest -match '^9') { return 'Alder Lake' } ; return 'Comet Lake' }
+                if ($first -eq '7') { return 'Alder Lake' }
+            }
+        }
+        return ''
+    }
+    if ($n -match 'AMD') {
+        $zen = @{ 'Summit Ridge' = 'Zen'; 'Pinnacle Ridge' = 'Zen+'; 'Raven Ridge' = 'Zen'; 'Picasso' = 'Zen+'; 'Matisse' = 'Zen 2'; 'Renoir' = 'Zen 2'; 'Lucienne' = 'Zen 2'
+                  'Mendocino' = 'Zen 2'; 'Cezanne' = 'Zen 3'; 'Vermeer' = 'Zen 3'; 'Barcelo' = 'Zen 3'; 'Rembrandt' = 'Zen 3+'; 'Raphael' = 'Zen 4'; 'Phoenix' = 'Zen 4'
+                  'Dragon Range' = 'Zen 4'; 'Hawk Point' = 'Zen 4'; 'Granite Ridge' = 'Zen 5'; 'Fire Range' = 'Zen 5'; 'Strix Point' = 'Zen 5'; 'Krackan Point' = 'Zen 5'; 'Strix Halo' = 'Zen 5' }
+        $code = ''
+        if ($n -match 'Ryzen\s+AI\s+Max') { $code = 'Strix Halo' }
+        elseif ($n -match 'Ryzen\s+AI\s+[3579]?\s*(?:PRO\s+)?(?:HX\s*)?(\d{3})') {
+            $num = [int]$Matches[1]
+            if ($num -in 330, 340, 350) { $code = 'Krackan Point' } else { $code = 'Strix Point' }
+        }
+        elseif ($n -match 'Ryzen\s+(?:[3579]|Threadripper)\s*(?:PRO\s+)?(\d{4})([A-Za-z0-9]*)') {
+            $num = [string]$Matches[1]; $sfx = [string]$Matches[2]
+            $g = [int]$num.Substring(0, 1)
+            $tail = $num.Substring(2, 2)
+            $mobile = ($sfx -match '^(U|H|HS|HX|C|E)')
+            $apu = ($sfx -match '^GE?$')
+            switch ($g) {
+                1 { $code = 'Summit Ridge' }
+                2 { if ($mobile -or $apu) { $code = 'Raven Ridge' } else { $code = 'Pinnacle Ridge' } }
+                3 { if ($mobile -or $apu) { $code = 'Picasso' } else { $code = 'Matisse' } }
+                4 { $code = 'Renoir' }
+                5 {
+                    if ($sfx -eq 'U' -and @('5300', '5500', '5700') -contains $num) { $code = 'Lucienne' }
+                    elseif ($mobile -or $apu) { $code = 'Cezanne' }
+                    elseif ($num -eq '5500' -or ($num -eq '5700' -and -not $sfx)) { $code = 'Cezanne' }
+                    else { $code = 'Vermeer' }
+                }
+                6 { $code = 'Rembrandt' }
+                7 {
+                    if ($sfx -match '^HX') { $code = 'Dragon Range' }
+                    elseif ($mobile) {
+                        if ($tail -eq '20') { $code = 'Mendocino' }
+                        elseif ($tail -eq '30') { $code = 'Barcelo' }
+                        elseif ($tail -eq '35' -or $tail -eq '36') { $code = 'Rembrandt' }
+                        elseif ($tail -eq '40' -or $tail -eq '45') { $code = 'Phoenix' }
+                    } else { $code = 'Raphael' }
+                }
+                8 { if ($mobile) { $code = 'Hawk Point' } else { $code = 'Phoenix' } }
+                9 { if ($sfx -match '^HX') { $code = 'Fire Range' } elseif (-not $mobile) { $code = 'Granite Ridge' } }
+            }
+        }
+        if ($code) { return ('{0} ({1})' -f $code, $zen[$code]) }
+    }
+    return ''
+}
 function Get-QuickRows {
     $cs   = Get-CimSafe Win32_ComputerSystem | Select-Object -First 1
     $bios = Get-CimSafe Win32_BIOS           | Select-Object -First 1
@@ -218,6 +329,43 @@ function Get-QuickRows {
     $rows.Add((New-InfoRow 'Windows' $caption))
     $rows.Add((New-InfoRow 'Version' $versionText))
     $rows.Add((New-InfoRow 'Installed' $installed))
+    try {
+        $code = ''
+        if ($cpus.Count -gt 0) { $code = Get-CpuCodename ([string]$cpus[0].Name) }
+        if ($code) { $rows.Add((New-InfoRow 'Codename' $code)) }
+        if ($cpus.Count -gt 0) {
+            $c0 = $cpus[0]
+            if ($c0.MaxClockSpeed) { $rows.Add((New-InfoRow 'Max speed' ('{0:N2} GHz' -f ([double]$c0.MaxClockSpeed / 1000)))) }
+            $cache = @()
+            if ($c0.L2CacheSize) { $cache += ('L2 {0:N1} MB' -f ([double]$c0.L2CacheSize / 1024)) }
+            if ($c0.L3CacheSize) { $cache += ('L3 {0:N0} MB' -f ([double]$c0.L3CacheSize / 1024)) }
+            if ($cache.Count -gt 0) { $rows.Add((New-InfoRow 'Cache' ($cache -join ',  '))) }
+            if ($c0.SocketDesignation) { $rows.Add((New-InfoRow 'Socket' $c0.SocketDesignation)) }
+            $virt = 'Unknown'
+            if ($null -ne $c0.VirtualizationFirmwareEnabled) { if ($c0.VirtualizationFirmwareEnabled) { $virt = 'On' } else { $virt = 'Off (turn it on in the BIOS if needed)' } }
+            $rows.Add((New-InfoRow 'Virtualization' $virt))
+        }
+    } catch { }
+    try {
+        $boot = ''
+        $pe = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name PEFirmwareType -ErrorAction Stop).PEFirmwareType
+        if ($pe -eq 2) { $boot = 'UEFI' } elseif ($pe -eq 1) { $boot = 'Legacy BIOS' }
+        if ($boot) { $rows.Add((New-InfoRow 'Boot mode' $boot)) }
+        $sb = 'Not available'
+        if ($boot -eq 'Legacy BIOS') { $sb = 'Not supported (Legacy BIOS)' }
+        else {
+            try { if ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name UEFISecureBootEnabled -ErrorAction Stop).UEFISecureBootEnabled -eq 1) { $sb = 'On' } else { $sb = 'Off' } } catch { }
+        }
+        $rows.Add((New-InfoRow 'Secure Boot' $sb))
+    } catch { }
+    try {
+        $rows.Add((New-InfoRow 'User' $env:USERNAME))
+        if ($cs) {
+            if ($cs.PartOfDomain) { $rows.Add((New-InfoRow 'Domain' ('Domain: ' + $cs.Domain))) } else { $rows.Add((New-InfoRow 'Domain' ('Workgroup: ' + $cs.Domain))) }
+        }
+        $rows.Add((New-InfoRow 'Time zone' ([TimeZoneInfo]::Local.DisplayName)))
+        if ($os -and $os.LastBootUpTime) { $rows.Add((New-InfoRow 'Last boot' $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm'))) }
+    } catch { }
     return $rows.ToArray()
 }
 function Get-SlowRows {
@@ -251,6 +399,16 @@ function Get-SlowRows {
     $rows.Add((New-InfoRow 'Memory' $memory))
     $rows.Add((New-InfoRow 'Storage' ($disks -join "`n")))
     $rows.Add((New-InfoRow 'Graphics' ($gpus -join "`n")))
+    try {
+        $tpmText = 'Not found'
+        $tpm = Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftTpm' -ClassName Win32_Tpm -ErrorAction Stop | Select-Object -First 1
+        if ($tpm) {
+            $ver = (([string]$tpm.SpecVersion) -split ',')[0].Trim()
+            $tpmText = ('TPM {0}' -f $ver)
+            if ($tpm.IsEnabled_InitialValue -eq $false) { $tpmText += ' (switched off)' }
+        }
+        $rows.Add((New-InfoRow 'TPM' $tpmText))
+    } catch { $rows.Add((New-InfoRow 'TPM' 'Could not be read')) }
     return $rows.ToArray()
 }
 function Format-Gb {
@@ -1200,6 +1358,11 @@ function script:Start-GuiAction {
     # Runs a tool in a helper process. -Silent = a background lookup (no "running" indicator).
     param([string]$Key, [string]$ExtraArgs = '', [switch]$Silent, [string]$JsonPath = '')
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $Silent -and $Key -ne 'SYSINFO' -and $script:Catalog.Contains($Key)) {      # the "System information" entry shows its page inside this window
+        $infoUrl = ''
+        try { $infoUrl = (@(Get-Prop $script:Catalog[$Key] 'Url' '') -join ',') } catch { }
+        if ($infoUrl -match '(?i)[\\/]SystemInfo\.ps1(\?.*)?$') { Show-GuiSystemInfo; return }
+    }
     if (-not $script:GuiWorker) { $script:GuiWorker = New-GuiWorker }          # normally already made by the start-up steps
     $label = $Key
     if ($Key -eq 'SELECTION') { $label = 'the selected tools' }
@@ -1215,7 +1378,7 @@ function script:Start-GuiAction {
             }
         }
     }
-    if (-not $Silent) { Add-GuiLogLine 'Info' ('Starting {0} ...' -f $label) }
+    if (-not $Silent) { Add-GuiLogLine 'Head' $label }
 
     try {
         $warm = $script:GuiWarm
@@ -1273,35 +1436,70 @@ function script:Update-GuiBusy {
 
 # ---------------------------------------------------------------- the activity log
 function script:Add-GuiLogLines {
-    # Adds lines to the Live activity panel with a single, cheap call.
-    # $Items = an array or ArrayList of  @{ Kind = Info | Good | Warn | Bad | Dim | Out ; Message = '...' }
+    # Adds lines to the Live activity panel with a single, cheap call. The panel is coloured: the time is dim, a dot shows the kind
+    # (green = done, amber = look at it, red = failed, blue = information), warnings and errors are tinted, and what a tool prints is indented.
+    # $Items = an array or ArrayList of  @{ Kind = Head | Info | Good | Warn | Bad | Dim | Out ; Message = '...' }
     param($Items)
     if ($null -eq $Items -or $Items.Count -eq 0) { return }
     try {
         $box = $script:GuiWindow.FindName('LogBox')
-        $time = Get-Date -Format 'HH:mm:ss'
-        $text = New-Object Text.StringBuilder
+        $doc = $box.Document
+        $atEnd = $true
+        try { $atEnd = (($box.VerticalOffset + $box.ViewportHeight + 40) -ge $box.ExtentHeight) } catch { }     # follow the new lines only while the end is in view
+        $time = (Get-Date -Format 'HH:mm:ss') + '  '
+        $dot = [string][char]0x25CF + ' '
+        $arrow = [string][char]0x25BA + ' '
+        $bar = [string][char]0x2502 + ' '
+        $fg = [Windows.Documents.TextElement]::ForegroundProperty
         for ($n = 0; $n -lt $Items.Count; $n++) {
             $item = $Items[$n]
             $kind = [string]$item.Kind
-            switch ($kind) {
-                'Good' { $tag = '[ ok ]' }
-                'Warn' { $tag = '[ !! ]' }
-                'Bad'  { $tag = '[ xx ]' }
-                'Out'  { $tag = '   |  ' }
-                default { $tag = '[ .. ]' }
+            $msg = [string]$item.Message
+            $p = New-Object Windows.Documents.Paragraph
+            $p.Margin = New-Object Windows.Thickness 0
+            if ($kind -eq 'Head') {
+                $p.Margin = New-Object Windows.Thickness 0, 8, 0, 2
+                $r = New-Object Windows.Documents.Run ($arrow + $msg)
+                $r.FontWeight = [Windows.FontWeights]::SemiBold
+                $r.SetResourceReference($fg, 'Accent')
+                [void]$p.Inlines.Add($r)
+            } elseif ($kind -eq 'Out') {
+                $p.Margin = New-Object Windows.Thickness 82, 0, 0, 0
+                $r1 = New-Object Windows.Documents.Run $bar
+                $r1.SetResourceReference($fg, 'Dim')
+                $r2 = New-Object Windows.Documents.Run $msg
+                $r2.SetResourceReference($fg, 'Text')
+                [void]$p.Inlines.Add($r1)
+                [void]$p.Inlines.Add($r2)
+            } else {
+                $dotRole = 'Dim'; $msgRole = 'Text'
+                switch ($kind) {
+                    'Good' { $dotRole = 'Good' }
+                    'Warn' { $dotRole = 'Warn'; $msgRole = 'Warn' }
+                    'Bad'  { $dotRole = 'Bad'; $msgRole = 'Bad' }
+                    'Info' { $dotRole = 'Accent' }
+                    'Dim'  { $dotRole = 'Dim'; $msgRole = 'Dim' }
+                }
+                $p.Margin = New-Object Windows.Thickness 82, 0, 0, 0
+                $p.TextIndent = -82.0
+                $r0 = New-Object Windows.Documents.Run $time
+                $r0.SetResourceReference($fg, 'Dim')
+                $r1 = New-Object Windows.Documents.Run $dot
+                $r1.SetResourceReference($fg, $dotRole)
+                $r2 = New-Object Windows.Documents.Run $msg
+                $r2.SetResourceReference($fg, $msgRole)
+                [void]$p.Inlines.Add($r0)
+                [void]$p.Inlines.Add($r1)
+                [void]$p.Inlines.Add($r2)
             }
-            if ($kind -eq 'Out') { [void]$text.Append('         ' + $tag + [string]$item.Message + "`r`n") }
-            else { [void]$text.Append($time + '  ' + $tag + '  ' + [string]$item.Message + "`r`n") }
+            [void]$doc.Blocks.Add($p)
         }
-        $box.AppendText($text.ToString())
-        $script:GuiLogChars += $text.Length
-        if ($script:GuiLogChars -gt 40000) {                                    # keep the log short so it stays quick
-            $all = $box.Text
-            $box.Text = $all.Substring($all.Length - 20000)
-            $script:GuiLogChars = 20000
+        $script:GuiLogChars += $Items.Count                                    # (counts lines now)
+        if ($script:GuiLogChars -gt 700) {                                      # keep the log short so it stays quick
+            for ($k = 0; $k -lt 250; $k++) { $first = $doc.Blocks.FirstBlock; if ($first) { [void]$doc.Blocks.Remove($first) } }
+            $script:GuiLogChars = $doc.Blocks.Count
         }
-        $box.ScrollToEnd()
+        if ($atEnd) { $box.ScrollToEnd() }
     } catch { Write-Log ('Activity lines failed: ' + $_.Exception.Message) 'WARN' }
 }
 
@@ -1400,6 +1598,7 @@ function script:Update-GuiActivity {
     # Runs every 250 ms. It does a small, fixed amount of work each time, so the window always stays responsive.
     # (Collections of tools are only ever walked by index here - never converted with @() or piped.)
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    try { Update-GuiDisplayFit } catch { }                                          # the screen changed (a graphics driver, a resolution change)? fit the window now
     if ($script:GuiBootStep -lt 3 -and (Get-Date) -ge $script:GuiBootDue) { Invoke-GuiBootStep }
     if ($script:GuiWarmDue -and (Get-Date) -ge $script:GuiWarmDue) {           # prepare the next waiting helper
         $script:GuiWarmDue = $null
@@ -1429,6 +1628,7 @@ function script:Update-GuiActivity {
                 $line = $job.Pending.Dequeue()
                 $budget--
                 $job.Lines++
+                if ($line.Trim().Length -eq 0) { continue }                  # empty lines add nothing
                 $split = $line.IndexOf('|')
                 if ($line.StartsWith('Live|')) {                           # progress bar: shown in the strip under the log, replaced each time
                     $liveSeen = $true; $liveText = $line.Substring(5); $job.HadLive = $true
@@ -1499,10 +1699,14 @@ function script:Update-GuiActivity {
                     $failedNow = @(Update-GuiRetry $job $code $failedKeys)
                     [void]$script:GuiHistory.Add(@{ Label = $job.Label; Code = $code; At = (Get-Date); Failed = $failedNow })
                     Invoke-GuiAlert (($code -eq '0') -and $failedNow.Count -eq 0) (((Get-Date) - $job.Started).TotalSeconds)
+                    $noticeKind = 'Good'
+                    if (-not (($code -eq '0') -and $failedNow.Count -eq 0)) { $noticeKind = 'Warn' }
+                    $noticeText = Get-GuiJobNotice $job $code $failedNow
+                    Add-GuiNotice $noticeKind $noticeText
                     if ($script:GuiHome) { $homeDirty = $true }
                     $healthWanted = $true
                     if ($job.Lines -eq 0 -and $code -ne '0') { [void]$batch.Add(@{ Kind = 'Warn'; Message = ('{0}: the helper ended without any message (exit code {1}). See the log in C:\ProgramData\BlueSetup\logs.' -f $job.Label, $code) }) }
-                    else { [void]$batch.Add(@{ Kind = 'Dim'; Message = ('{0}: helper finished (exit code {1}).' -f $job.Label, $code) }) }
+                    else { [void]$batch.Add(@{ Kind = $noticeKind; Message = $noticeText }) }
                 }
                 if ($job.Key -eq 'HEALTH') { if (-not $job.Got3 -and $job.Json -and (Test-Path -LiteralPath $job.Json) -and (Import-GuiSysInfoRows $job.Json)) { $script:GuiHealthAt = Get-Date }; $homeDirty = $true }
                 if ($job.Key -eq 'SYSINFO') { Update-GuiSysInfoFiles $job; if (-not $job.Got1) { Show-GuiInfoNote 'System information could not be read (see Live activity).' } }
@@ -2915,6 +3119,7 @@ function script:Show-GuiKeyHelp {
     Add-GuiLogLine 'Info' 'KEYBOARD  1-9 start the numbered cards (two digits for 10 and up).  Tab / Shift+Tab and the arrow keys move around, Enter or Space presses.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Ctrl+1..9 open the entries on the left (Ctrl+1 = Home).  F6 jumps between the left list and the page.  Esc or Backspace = back.  H = Home.  F5 = refresh checks.  M = menu.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Tick lists: Space or Enter ticks,  Ctrl+A all,  Ctrl+N none,  Ctrl+D defaults,  Ctrl+Enter starts.'
+    Add-GuiLogLine 'Info' 'KEYBOARD  / or Ctrl+F = search all tools (on the Apps tab: search winget).  N = notifications.  I = system information.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Apps tab: / or Ctrl+F opens the search, Space or Enter pins an app, Ctrl+Enter installs the pinned apps, Esc closes the search.'
     Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  L = system check,  W = apps (winget),  C = compact / comfortable layout,  E = the Extra tab (your own tools).'
 }
@@ -2928,7 +3133,7 @@ function script:Invoke-GuiKeyDown {
     $ctrl = $mods.HasFlag([Windows.Input.ModifierKeys]::Control)
     $alt = $mods.HasFlag([Windows.Input.ModifierKeys]::Alt)
     $focus = [Windows.Input.Keyboard]::FocusedElement
-    if ($focus -is [Windows.Controls.TextBox] -and (-not $focus.IsReadOnly -or $ctrl -or $name -match '^[A-Z]$')) { return $false }     # typing / copying in a text box is left alone
+    if ($focus -is [Windows.Controls.Primitives.TextBoxBase] -and (-not $focus.IsReadOnly -or $ctrl -or $name -match '^[A-Z]$')) { return $false }     # typing / copying in a text box is left alone
     $side = $w.FindName('Sidebar')
 
     if ($name -match '^(D|NumPad)([0-9])$' -and -not $alt) {
@@ -2944,7 +3149,12 @@ function script:Invoke-GuiKeyDown {
         return (Add-GuiNumberKey ([int]$Matches[2]))
     }
     if ($name -eq 'F1') { Show-GuiKeyHelp; return $true }
-    if ($script:GuiAppsOn -and (($name -eq 'F' -and $ctrl) -or ($name -eq 'OemQuestion' -and -not $ctrl -and -not $alt))) { Set-GuiAppSearchOpen $true; return $true }
+    if (($name -eq 'F' -and $ctrl) -or ($name -eq 'OemQuestion' -and -not $ctrl -and -not $alt)) {
+        if ($script:GuiAppsOn) { Set-GuiAppSearchOpen $true } else { Set-GuiSearchOpen $true }           # on the Apps tab the winget search; everywhere else the search of all tools
+        return $true
+    }
+    if (-not $ctrl -and -not $alt -and $name -eq 'N') { Show-GuiNotifications; return $true }
+    if (-not $ctrl -and -not $alt -and $name -eq 'I') { Show-GuiSystemInfo; return $true }
     if ($name -eq 'E' -and -not $alt) {                                # E or Ctrl+E = the Extra tab
         if ($script:GuiExtraKey) { Invoke-GuiNav $script:GuiExtraKey } else { Add-GuiLogLine 'Info' 'There is no Extra tab - add your own tools in extra.json.' }
         return $true
@@ -2965,6 +3175,7 @@ function script:Invoke-GuiKeyDown {
         $script:GuiNumBuf = ''; $script:GuiNumDue = $null
         $dp = $w.FindName('DetailPopup')
         if ($dp -and $dp.IsOpen) { $dp.IsOpen = $false; return $true }
+        if ($script:GuiSearchOpen) { Set-GuiSearchOpen $false; return $true }
         if ($script:GuiAppsOn -and $script:GuiAppSearchOpen) { Set-GuiAppSearchOpen $false; return $true }
         if ($w.FindName('BackBtn').Visibility -eq 'Visible') { Invoke-GuiBack; return $true }
         return $false
@@ -3794,6 +4005,15 @@ function script:Get-GuiIconPath {
             'back' = 'M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z'
             'barcode' = 'M2,6H4V18H2V6M5,6H6V18H5V6M7,6H10V18H7V6M11,6H12V18H11V6M14,6H16V18H14V6M17,6H20V18H17V6M21,6H22V18H21V6Z'
             'folderopen' = 'M19,20H4C2.89,20 2,19.1 2,18V6C2,4.89 2.89,4 4,4H10L12,6H19A2,2 0 0,1 21,8H21L4,8V18L6.14,10H23.21L20.93,18.5C20.7,19.37 19.92,20 19,20Z'
+            'license' = 'M9 10A3.04 3.04 0 0 1 12 7A3.04 3.04 0 0 1 15 10A3.04 3.04 0 0 1 12 13A3.04 3.04 0 0 1 9 10M12 19L16 20V16.92A7.54 7.54 0 0 1 12 18A7.54 7.54 0 0 1 8 16.92V20M12 4A5.78 5.78 0 0 0 7.76 5.74A5.78 5.78 0 0 0 6 10A5.78 5.78 0 0 0 7.76 14.23A5.78 5.78 0 0 0 12 16A5.78 5.78 0 0 0 16.24 14.23A5.78 5.78 0 0 0 18 10A5.78 5.78 0 0 0 16.24 5.74A5.78 5.78 0 0 0 12 4M20 10A8.04 8.04 0 0 1 19.43 12.8A7.84 7.84 0 0 1 18 15.28V23L12 21L6 23V15.28A7.9 7.9 0 0 1 4 10A7.68 7.68 0 0 1 6.33 4.36A7.73 7.73 0 0 1 12 2A7.73 7.73 0 0 1 17.67 4.36A7.68 7.68 0 0 1 20 10Z'
+            'about' = 'M12.3 7.29C12.5 7.11 12.74 7 13 7C13.27 7 13.5 7.11 13.71 7.29C13.9 7.5 14 7.74 14 8C14 8.27 13.9 8.5 13.71 8.71C13.5 8.9 13.27 9 13 9C12.74 9 12.5 8.9 12.3 8.71C12.11 8.5 12 8.27 12 8C12 7.74 12.11 7.5 12.3 7.29M9.8 11.97C9.8 11.97 11.97 10.25 12.76 10.18C13.5 10.12 13.35 10.97 13.28 11.41L13.27 11.47C13.13 12 12.96 12.64 12.79 13.25C12.41 14.64 12.04 16 12.13 16.25C12.23 16.59 12.85 16.16 13.3 15.86C13.36 15.82 13.41 15.78 13.46 15.75C13.46 15.75 13.54 15.67 13.62 15.78C13.64 15.81 13.66 15.84 13.68 15.86C13.77 16 13.82 16.05 13.7 16.13L13.66 16.15C13.44 16.3 12.5 16.96 12.12 17.2C11.71 17.47 10.14 18.37 10.38 16.62C10.59 15.39 10.87 14.33 11.09 13.5C11.5 12 11.68 11.32 10.76 11.91C10.39 12.13 10.17 12.27 10.04 12.36C9.93 12.44 9.92 12.44 9.85 12.31L9.82 12.25L9.77 12.17C9.7 12.07 9.7 12.06 9.8 11.97M22 12C22 17.5 17.5 22 12 22C6.5 22 2 17.5 2 12C2 6.5 6.5 2 12 2C17.5 2 22 6.5 22 12M20 12C20 7.58 16.42 4 12 4C7.58 4 4 7.58 4 12C4 16.42 7.58 20 12 20C16.42 20 20 16.42 20 12Z'
+            'notif' = 'M10 21H14C14 22.1 13.1 23 12 23S10 22.1 10 21M21 19V20H3V19L5 17V11C5 7.9 7 5.2 10 4.3V4C10 2.9 10.9 2 12 2S14 2.9 14 4V4.3C17 5.2 19 7.9 19 11V17L21 19M17 11C17 8.2 14.8 6 12 6S7 8.2 7 11V18H17V11Z'
+            'pin' = 'M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12M8.8,14L10,12.8V4H14V12.8L15.2,14H8.8Z'
+            'close' = 'M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'
+            'alert' = 'M12,2L1,21H23M12,6L19.53,19H4.47M11,10V14H13V10M11,16V18H13V16'
+            'error' = 'M11,15H13V17H11V15M11,7H13V13H11V7M12,2C6.47,2 2,6.5 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z'
+            'copyall' = 'M4 7V21H18V23H4C2.9 23 2 22.1 2 21V7H4M20 3C21.1 3 22 3.9 22 5V17C22 18.1 21.1 19 20 19H8C6.9 19 6 18.1 6 17V5C6 3.9 6.9 3 8 3H11.18C11.6 1.84 12.7 1 14 1C15.3 1 16.4 1.84 16.82 3H20M14 3C13.45 3 13 3.45 13 4C13 4.55 13.45 5 14 5C14.55 5 15 4.55 15 4C15 3.45 14.55 3 14 3M10 7V5H8V17H20V5H18V7M15 15H10V13H15M18 11H10V9H18V11Z'
+            'sysinfo' = 'M21,16V4H3V16H21M21,2A2,2 0 0,1 23,4V16A2,2 0 0,1 21,18H14V20H16V22H8V20H10V18H3C1.89,18 1,17.1 1,16V4C1,2.89 1.89,2 3,2H21M5,6H14V11H5V6M15,6H19V8H15V6M19,9V14H15V9H19M5,12H9V14H5V12M10,12H14V14H10V12Z'
         }
     }
     if ($script:GuiIconPaths.ContainsKey($Key)) { return [string]$script:GuiIconPaths[$Key] }
@@ -4757,6 +4977,7 @@ function script:Set-GuiCompact {
     elseif ($script:GuiLapOn) { Show-GuiLaptop -Redraw }
     elseif ($script:GuiAppsOn) { Show-GuiApps -Redraw }
     elseif ($script:GuiHome) { Show-GuiHome }
+    elseif (Restore-GuiMarkerPage (Get-GuiPageMarker)) { }
     elseif ($script:GuiApplyBtn -and $script:GuiApplyBtn.IsVisible) { }
     else { Show-GuiPage $script:GuiMenuKey }
 }
@@ -5074,7 +5295,7 @@ function script:Update-GuiAppsBar {
         $text = 'Installing ...'
         if ($script:GuiAppProgress) { $text = ('Installing  ' + $script:GuiAppProgress) }
         $script:GuiAppsBarText.Text = $text
-        $script:GuiAppsInstallBtn.Content = 'Installing ...'
+        $script:GuiAppsInstallBtn.ToolTip = 'Installing ...'
         $script:GuiAppsInstallBtn.IsEnabled = $false
         $script:GuiAppsClearBtn.IsEnabled = $false
         if ($script:GuiAppsProg) { $script:GuiAppsProg.Visibility = 'Visible' }
@@ -5089,7 +5310,7 @@ function script:Update-GuiAppsBar {
         if ($text.Length -gt 170) { $text = $text.Substring(0, 167) + '...' }
         $script:GuiAppsBarText.Text = ('{0} pinned:  {1}' -f $n, $text)
     }
-    $script:GuiAppsInstallBtn.Content = ('Install pinned ({0})' -f $n)
+    $script:GuiAppsInstallBtn.ToolTip = ('Install pinned ({0})  (Ctrl+Enter)' -f $n)
     $script:GuiAppsInstallBtn.IsEnabled = ($n -gt 0)
     $script:GuiAppsClearBtn.IsEnabled = ($n -gt 0)
     if ($script:GuiAppsCopyBtn) { $script:GuiAppsCopyBtn.IsEnabled = ($n -gt 0); $script:GuiAppsSaveBtn.IsEnabled = ($n -gt 0) }
@@ -5448,16 +5669,19 @@ function script:Show-GuiApps {
     $dock = New-Object Windows.Controls.DockPanel
     $clear = New-Object Windows.Controls.Button
     $clear.Style = $w.FindResource('NavBtn')
-    $clear.Content = 'Clear'
-    $clear.Padding = New-Object Windows.Thickness 12, 5, 12, 5
+    Set-GuiButtonIcon $clear 'clearlog' 'Group' 18
+    $clear.ToolTip = 'Un-pin everything  (Ctrl+N)'
+    $clear.Padding = New-Object Windows.Thickness 10, 8, 10, 8
     $clear.Margin = New-Object Windows.Thickness 8, 0, 0, 0
     $clear.VerticalAlignment = 'Center'
     [Windows.Controls.DockPanel]::SetDock($clear, 'Right')
     $install = New-Object Windows.Controls.Button
     $install.Style = $w.FindResource('PrimaryBtn')
     $install.FontSize = 13.5
-    $install.Padding = New-Object Windows.Thickness 18, 8, 18, 8
+    $install.Padding = New-Object Windows.Thickness 14, 9, 14, 9
     $install.Margin = New-Object Windows.Thickness 12, 0, 0, 0
+    Set-GuiButtonIcon $install 'download' 'White' 20
+    $install.ToolTip = 'Install pinned  (Ctrl+Enter)'
     $install.VerticalAlignment = 'Center'
     [Windows.Controls.DockPanel]::SetDock($install, 'Right')
     [void]$dock.Children.Add($clear)
@@ -5510,37 +5734,21 @@ function script:Show-GuiApps {
         $b.Margin = New-Object Windows.Thickness 0, 0, 8, 6
         $b
     }
-    $searchBtn = & $newTool 'Search' 'Search winget for any app (key / or Ctrl+F)'
-    $icon = New-Object Windows.Controls.Canvas
-    $icon.Width = 18; $icon.Height = 18
-    $ring = New-Object Windows.Shapes.Ellipse
-    $ring.Width = 11; $ring.Height = 11
-    $ring.StrokeThickness = 2
-    $ring.SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Accent')
-    [Windows.Controls.Canvas]::SetLeft($ring, 1); [Windows.Controls.Canvas]::SetTop($ring, 1)
-    [void]$icon.Children.Add($ring)
-    $handle = New-Object Windows.Shapes.Line
-    $handle.X1 = 10; $handle.Y1 = 10; $handle.X2 = 16; $handle.Y2 = 16
-    $handle.StrokeThickness = 2.4
-    $handle.StrokeStartLineCap = 'Round'; $handle.StrokeEndLineCap = 'Round'
-    $handle.SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Accent')
-    [void]$icon.Children.Add($handle)
-    $sc = New-Object Windows.Controls.StackPanel
-    $sc.Orientation = 'Horizontal'
-    [void]$sc.Children.Add($icon)
-    $st0 = New-Object Windows.Controls.TextBlock
-    $st0.Text = 'Search'
-    $st0.Margin = New-Object Windows.Thickness 8, 0, 0, 0
-    $st0.VerticalAlignment = 'Center'
-    [void]$sc.Children.Add($st0)
-    $searchBtn.Content = $sc
+    $newIcon = {
+        param($key, $tip)
+        $b = & $newTool '' $tip
+        Set-GuiButtonIcon $b $key 'Group' 18
+        $b.Padding = New-Object Windows.Thickness 10, 8, 10, 8
+        $b
+    }
+    $searchBtn = & $newIcon 'search' 'Search winget for any app  ( / or Ctrl+F )'
     $searchBtn.Add_Click({ Set-GuiAppSearchOpen (-not $script:GuiAppSearchOpen) })
-    $saveBtn = & $newTool 'Save list...' 'Save the pinned apps as my-apps.json (upload it to your repository to pin them every time, or keep it on a USB stick)'
+    $saveBtn = & $newIcon 'save' 'Save the pinned apps as my-apps.json (upload it to your repository to pin them every time, or keep it on a USB stick)'
     $saveBtn.Add_Click({ Save-GuiAppsFile })
-    $loadBtn = & $newTool 'Load list...' 'Load a saved list (for example from a USB stick) and pin its apps'
+    $loadBtn = & $newIcon 'folderopen' 'Load a saved list (for example from a USB stick) and pin its apps'
     $loadBtn.Add_Click({ Import-GuiAppsFile })
-    $copyBtn = & $newTool 'Copy list' 'Copy the pinned apps as a list you can paste into your repository'
-    $copyBtn.Add_Click({ param($sender, $e) if (Set-GuiClipboard (Get-GuiAppsJson)) { Show-GuiCopied $sender 'Copy list' } })
+    $copyBtn = & $newIcon 'copy' 'Copy the pinned apps as a list you can paste into your repository'
+    $copyBtn.Add_Click({ param($sender, $e) if (Set-GuiClipboard (Get-GuiAppsJson)) { Show-GuiCopied $sender '' } })
     foreach ($b in @($searchBtn, $saveBtn, $loadBtn, $copyBtn)) { [void]$tools.Children.Add($b) }
     [void]$page.Children.Add($tools)
     $script:GuiAppsSearchBtn = $searchBtn
@@ -5550,8 +5758,8 @@ function script:Show-GuiApps {
 
     # ---- the search panel (hidden until the magnifier is used) ----
     $panel = New-Object Windows.Controls.Border
-    $panel.CornerRadius = New-Object Windows.CornerRadius 12
-    $panel.Padding = New-Object Windows.Thickness 12, 10, 12, 10
+    $panel.CornerRadius = New-Object Windows.CornerRadius 20
+    $panel.Padding = New-Object Windows.Thickness 14, 6, 8, 6
     $panel.Margin = New-Object Windows.Thickness 0, 0, 0, 10
     $panel.BorderThickness = New-Object Windows.Thickness 1
     $panel.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
@@ -5561,38 +5769,39 @@ function script:Show-GuiApps {
     $searchRow = New-Object Windows.Controls.DockPanel
     $closeBtn = New-Object Windows.Controls.Button
     $closeBtn.Style = $w.FindResource('NavBtn')
-    $closeBtn.Content = [string][char]0x00D7
-    $closeBtn.FontSize = 16
-    $closeBtn.Padding = New-Object Windows.Thickness 10, 2, 10, 2
-    $closeBtn.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    Set-GuiButtonIcon $closeBtn 'close' 'Dim' 16
+    $closeBtn.Padding = New-Object Windows.Thickness 8, 7, 8, 7
+    $closeBtn.Margin = New-Object Windows.Thickness 2, 0, 0, 0
     $closeBtn.ToolTip = 'Close the search (Esc)'
     [Windows.Controls.DockPanel]::SetDock($closeBtn, 'Right')
     $pinId = New-Object Windows.Controls.Button
     $pinId.Style = $w.FindResource('NavBtn')
-    $pinId.Content = 'Pin id'
-    $pinId.Padding = New-Object Windows.Thickness 14, 7, 14, 7
-    $pinId.Margin = New-Object Windows.Thickness 8, 0, 0, 0
-    $pinId.ToolTip = 'You know the exact winget id (for example Google.Chrome)? Type it here and pin it without searching'
+    Set-GuiButtonIcon $pinId 'pin' 'Group' 17
+    $pinId.Padding = New-Object Windows.Thickness 8, 7, 8, 7
+    $pinId.Margin = New-Object Windows.Thickness 4, 0, 0, 0
+    $pinId.ToolTip = 'Pin by id: you know the exact winget id (for example Google.Chrome)? Type it here and pin it without searching'
     [Windows.Controls.DockPanel]::SetDock($pinId, 'Right')
     $go = New-Object Windows.Controls.Button
     $go.Style = $w.FindResource('PrimaryBtn')
     $go.FontSize = 13
-    $go.Content = 'Search'
-    $go.Padding = New-Object Windows.Thickness 18, 7, 18, 7
+    Set-GuiButtonIcon $go 'search' 'White' 17
+    $go.ToolTip = 'Search winget  (Enter)'
+    $go.Padding = New-Object Windows.Thickness 12, 7, 12, 7
     $go.Margin = New-Object Windows.Thickness 8, 0, 0, 0
     [Windows.Controls.DockPanel]::SetDock($go, 'Right')
     [void]$searchRow.Children.Add($closeBtn)
     [void]$searchRow.Children.Add($pinId)
     [void]$searchRow.Children.Add($go)
+    $lead = New-GuiIconShape 'search' 18 'Accent'
+    if ($lead) { $lead.Margin = New-Object Windows.Thickness 0, 0, 10, 0; $lead.VerticalAlignment = 'Center'; [Windows.Controls.DockPanel]::SetDock($lead, 'Left'); [void]$searchRow.Children.Add($lead) }
     $box = New-Object Windows.Controls.TextBox
+    $box.Style = $w.FindResource('PillBox')
     $box.Text = [string]$script:GuiAppQuery
     $box.FontSize = 14
-    $box.Padding = New-Object Windows.Thickness 10, 7, 10, 7
-    $box.BorderThickness = New-Object Windows.Thickness 1
+    $box.VerticalContentAlignment = 'Center'
+    $box.VerticalAlignment = 'Center'
     $box.ToolTip = 'Search winget by name, then press Enter'
-    $box.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Bg')
     $box.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Text')
-    $box.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty, 'CardHover')
     $box.SetResourceReference([Windows.Controls.Primitives.TextBoxBase]::CaretBrushProperty, 'Accent')
     [void]$searchRow.Children.Add($box)
     [void]$pstack.Children.Add($searchRow)
@@ -5812,12 +6021,17 @@ function script:Set-GuiClipboard {
 }
 
 function script:Show-GuiCopied {
-    # Flips a button's label to "Copied!" for a moment.
+    # Flips a button to "Copied!" (or, for an icon-only button, to a tick) for a moment.
     param($Button, [string]$Original)
     $keep = $Button.Content
-    $role = 'Good'
-    if ($Button.Name -eq 'CopySerialBtn') { $role = 'White' }
-    $Button.Content = (New-GuiIconBlock 'Copied!' 'check' 15 $role)
+    if ($keep -is [Windows.Controls.Viewbox]) {
+        $size = [double]$keep.Width
+        if ($size -lt 8) { $size = 16 }
+        $tick = New-GuiIconShape 'check' $size 'Good'
+        if ($tick) { $tick.Margin = New-Object Windows.Thickness 0; $Button.Content = $tick }
+    } else {
+        $Button.Content = (New-GuiIconBlock 'Copied!' 'check' 15 'Good')
+    }
     $timer = New-Object Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(1400)
     $timer.Add_Tick({ param($s, $e) $s.Stop(); $Button.Content = $keep }.GetNewClosure())
@@ -5859,7 +6073,7 @@ function script:Show-GuiSysTiles {
     # Draws the little label/value tiles under the title from what is known so far.
     $panel = $script:GuiWindow.FindName('InfoPanel')
     $panel.Children.Clear()
-    $labels = @('Model', 'Serial number', 'Processor', 'Memory', 'Storage', 'Graphics', 'Windows', 'Version')
+    $labels = @('Model', 'Serial number', 'Processor', 'Codename', 'Memory', 'Storage', 'Graphics', 'Windows', 'Version')
     if ($script:GuiInfoMode -eq 'Compact') { $labels = @('Model', 'Serial number', 'Memory', 'Windows') }      # one short row
     if ($script:GuiInfoMode -eq 'Compact') { $panel.MaxHeight = 42 } else { $panel.MaxHeight = [double]::PositiveInfinity }
     $panel.ClipToBounds = $true
@@ -5877,7 +6091,7 @@ function script:Show-GuiSysTiles {
             $line.Orientation = 'Horizontal'
 
             $name = New-Object Windows.Controls.TextBlock
-            $chipIcons = @{ 'Model' = 'laptop'; 'Serial number' = 'barcode'; 'Processor' = 'cpu'; 'Memory' = 'ram'; 'Storage' = 'disk'; 'Graphics' = 'screen'; 'Windows' = 'windows'; 'Version' = 'tweak' }
+            $chipIcons = @{ 'Model' = 'laptop'; 'Serial number' = 'barcode'; 'Processor' = 'cpu'; 'Codename' = 'cpu'; 'Memory' = 'ram'; 'Storage' = 'disk'; 'Graphics' = 'screen'; 'Windows' = 'windows'; 'Version' = 'tweak' }
             Set-GuiIconText $name ($label + '  ') ([string]$chipIcons[$label]) 14 'Group'
             $name.FontSize = 11
             $name.VerticalAlignment = 'Center'
@@ -5897,6 +6111,16 @@ function script:Show-GuiSysTiles {
             }
             [void]$line.Children.Add($name)
             [void]$line.Children.Add($text)
+            if ($label -eq 'Serial number' -and $value -and $value -ne 'N/A') {              # the copy icon sits right beside the serial number
+                $cb = New-Object Windows.Controls.Button
+                $cb.Style = $script:GuiWindow.FindResource('SegBtn')
+                $cb.Width = 26; $cb.Height = 22
+                $cb.Margin = New-Object Windows.Thickness 6, 0, -4, 0
+                $cb.ToolTip = 'Copy the serial number'
+                Set-GuiButtonIcon $cb 'copy' 'Accent' 14
+                $cb.Add_Click({ param($sender, $e) if (Set-GuiClipboard $script:GuiSerial) { Show-GuiCopied $sender '' } })
+                [void]$line.Children.Add($cb)
+            }
             $tile.Child = $line
             [void]$panel.Children.Add($tile)
         } catch { Write-Log ('Tile {0}: {1}' -f $label, $_.Exception.Message) 'WARN' }
@@ -5913,9 +6137,8 @@ function script:Show-GuiSysTiles {
     $script:GuiSerial = ''
     if ($script:GuiSysMap.Contains('Serial number')) { $script:GuiSerial = [string]$script:GuiSysMap['Serial number'] }
     $script:GuiAllText = (($script:GuiSysMap.Keys | Where-Object { -not ([string]$_).StartsWith('H.') } | ForEach-Object { '{0,-14}: {1}' -f $_, (([string]$script:GuiSysMap[$_]) -replace '\s*\r?\n\s*', ', ') }) -join "`r`n")
-    $script:GuiWindow.FindName('CopySerialBtn').IsEnabled = ($script:GuiSerial -and $script:GuiSerial -ne 'N/A')
-    $script:GuiWindow.FindName('CopyAllBtn').IsEnabled = ($script:GuiSysMap.Count -gt 0)
     if ($script:GuiHome) { try { Show-GuiHome } catch { Write-Log ('Home refresh: ' + $_.Exception.Message) 'WARN' } }
+    elseif (Test-GuiPageIs '__SYS') { try { Show-GuiSystemInfo } catch { Write-Log ('System information refresh: ' + $_.Exception.Message) 'WARN' } }
 }
 
 function script:Update-GuiSysInfoFiles {
@@ -5925,7 +6148,7 @@ function script:Update-GuiSysInfoFiles {
         if (Import-GuiSysInfoRows $Job.Json) { $Job.Got1 = $true; Show-GuiSysTiles }
     }
     if (-not $Job.Got3 -and (Test-Path -LiteralPath ($Job.Json + '.3'))) {
-        if (Import-GuiSysInfoRows ($Job.Json + '.3')) { $Job.Got3 = $true; $script:GuiHealthAt = Get-Date; if ($script:GuiHome) { Show-GuiHome } }
+        if (Import-GuiSysInfoRows ($Job.Json + '.3')) { $Job.Got3 = $true; $script:GuiHealthAt = Get-Date; if ($script:GuiHome) { Show-GuiHome } elseif (Test-GuiPageIs '__SYS') { Show-GuiSystemInfo } }
     }
     if (-not $Job.Got2 -and (Test-Path -LiteralPath ($Job.Json + '.2'))) {
         if (Import-GuiSysInfoRows ($Job.Json + '.2')) { $Job.Got2 = $true; $script:GuiSysPending = $false; Show-GuiSysTiles }
@@ -5971,6 +6194,7 @@ function script:Update-GuiReload {
         if ($script:GuiHome) { Show-GuiHome } else { Show-GuiPage $script:GuiRoot }
         Set-GuiIconText ($script:GuiWindow.FindName('SubText')) ('{0}   |   {1} tools' -f (Get-OsLabel), $script:Catalog.Count) 'windows' 14 'Dim'
         Add-GuiLogLine 'Good' ('Lists reloaded - {0} tools.' -f $script:Catalog.Count)
+        Add-GuiNotice 'Good' ('Tool lists reloaded - {0} tools.' -f $script:Catalog.Count)
         if ($script:CatalogProblems) { foreach ($problem in @($script:CatalogProblems)) { Add-GuiLogLine 'Warn' $problem } }
     } catch { Add-GuiLogLine 'Bad' ('Reload failed: ' + $_.Exception.Message) }
 }
@@ -6178,6 +6402,7 @@ function script:Set-GuiActivityPosition {
     }
     $script:GuiActivityPos = $Position
     Set-GuiDpad $Position
+    try { Update-GuiLayoutForSize } catch { }
 }
 
 # ============================================================================
@@ -6348,6 +6573,719 @@ function script:Show-GuiOptions {
 # ============================================================================
 # 4. THE WINDOW
 # ============================================================================
+# ============================================================================
+# 3g. PAGES INSIDE THE WINDOW  (notifications, search results, system information, licence, about)
+#     and the little helpers they share. None of them runs anything in the background: they only draw what is already known.
+# ============================================================================
+function script:Set-GuiButtonIcon {
+    # Puts only an icon on a button (the words go in its tooltip).
+    param($Button, [string]$Key, [string]$Role = 'Group', [double]$Size = 18)
+    $shape = New-GuiIconShape $Key $Size $Role
+    if ($shape) { $shape.Margin = New-Object Windows.Thickness 0; $Button.Content = $shape }
+}
+
+function script:New-GuiIconButton {
+    # A button with only an icon. Style: NavBtn (quiet) or PrimaryBtn (the coloured one).
+    param([string]$Key, [string]$Tip, [double]$Size = 18, [string]$Role = 'Group', [string]$Style = 'NavBtn')
+    $b = New-Object Windows.Controls.Button
+    $b.Style = $script:GuiWindow.FindResource($Style)
+    Set-GuiButtonIcon $b $Key $Role $Size
+    $b.ToolTip = $Tip
+    $b.Padding = New-Object Windows.Thickness 10, 7, 10, 7
+    $b.HorizontalContentAlignment = 'Center'
+    return $b
+}
+
+function script:Open-GuiLink {
+    param([string]$Url)
+    try { Start-Process -FilePath $Url } catch { Add-GuiLogLine 'Warn' ('Could not open ' + $Url + ' : ' + $_.Exception.Message) }
+}
+
+function script:Get-GuiPageMarker {
+    # The pages made here start with an empty marker; this tells which one is showing ('' for any other page).
+    try {
+        $page = $script:GuiWindow.FindName('Page')
+        if ($page.Children.Count -gt 0) { return [string]$page.Children[0].Tag }
+    } catch { }
+    return ''
+}
+
+function script:Test-GuiPageIs {
+    param([string]$Marker)
+    return ((Get-GuiPageMarker) -eq $Marker)
+}
+
+function script:Enter-GuiInfoPage {
+    # The common start of these pages: the flags of the other pages are switched off, the page is cleared and titled.
+    param([string]$Title, [string]$Icon, [string]$Marker)
+    $w = $script:GuiWindow
+    $script:GuiHome = $false
+    $script:GuiChecklistOn = $false
+    $script:GuiAppsOn = $false
+    $script:GuiLapOn = $false
+    Stop-GuiMonitor
+    $script:GuiStack.Clear()
+    $script:GuiMenuKey = [string]$script:GuiRoot
+    $script:GuiPageKeys = New-Object Collections.Generic.List[string]
+    $page = $w.FindName('Page')
+    $page.Children.Clear()
+    $mark = New-Object Windows.Controls.Border
+    $mark.Height = 0
+    $mark.Tag = $Marker
+    [void]$page.Children.Add($mark)
+    Set-GuiPageTitle $Title $Icon
+    $w.FindName('BackBtn').Visibility = 'Collapsed'
+    foreach ($navKey in @($script:GuiNav.Keys)) { $script:GuiNav[$navKey].SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Card') }
+    return $page
+}
+
+function script:Restore-GuiMarkerPage {
+    # Draws the page with this marker again. Returns $true when the marker was one of ours.
+    param([string]$Marker)
+    switch ($Marker) {
+        '__SYS'    { Show-GuiSystemInfo; return $true }
+        '__NOTES'  { Show-GuiNotifications; return $true }
+        '__LIC'    { Show-GuiLicense; return $true }
+        '__ABOUT'  { Show-GuiAbout; return $true }
+        '__SEARCH' { Show-GuiSearchResults; return $true }
+    }
+    return $false
+}
+
+function script:Add-GuiInfoCard {
+    # A rounded card with a small heading; returns the panel to put the rows in.
+    param($Page, [string]$Title, [string]$Icon)
+    $card = New-Object Windows.Controls.Border
+    $card.CornerRadius = New-Object Windows.CornerRadius 12
+    $card.Padding = New-Object Windows.Thickness 16, 12, 16, 10
+    $card.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $card.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $stack = New-Object Windows.Controls.StackPanel
+    $head = New-Object Windows.Controls.TextBlock
+    Set-GuiIconText $head $Title $Icon 16 'Group'
+    $head.FontSize = 11.5
+    $head.FontWeight = [Windows.FontWeights]::SemiBold
+    $head.Margin = New-Object Windows.Thickness 0, 0, 0, 6
+    $head.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Group')
+    [void]$stack.Children.Add($head)
+    $card.Child = $stack
+    [void]$Page.Children.Add($card)
+    return $stack
+}
+
+function script:Add-GuiInfoRow {
+    # "Label   value   [copy]" - the copy icon copies just that value.
+    param($Parent, [string]$Label, [string]$Value, [bool]$Copy = $true)
+    if (-not $Value) { return }
+    $g = New-Object Windows.Controls.Grid
+    $g.Margin = New-Object Windows.Thickness 0, 3, 0, 3
+    $c0 = New-Object Windows.Controls.ColumnDefinition
+    $c0.Width = New-Object Windows.GridLength 150
+    $c1 = New-Object Windows.Controls.ColumnDefinition
+    $c1.Width = New-Object Windows.GridLength 1, ([Windows.GridUnitType]::Star)
+    $c2 = New-Object Windows.Controls.ColumnDefinition
+    $c2.Width = [Windows.GridLength]::Auto
+    [void]$g.ColumnDefinitions.Add($c0); [void]$g.ColumnDefinitions.Add($c1); [void]$g.ColumnDefinitions.Add($c2)
+    $name = New-Object Windows.Controls.TextBlock
+    $name.Text = $Label
+    $name.FontSize = 12.5
+    $name.Margin = New-Object Windows.Thickness 0, 2, 8, 0
+    $name.VerticalAlignment = 'Top'
+    $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [Windows.Controls.Grid]::SetColumn($name, 0)
+    [void]$g.Children.Add($name)
+    $val = New-Object Windows.Controls.TextBlock
+    $val.Text = $Value
+    $val.FontSize = 13.5
+    $val.TextWrapping = 'Wrap'
+    $val.VerticalAlignment = 'Top'
+    $val.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [Windows.Controls.Grid]::SetColumn($val, 1)
+    [void]$g.Children.Add($val)
+    if ($Copy) {
+        $cb = New-Object Windows.Controls.Button
+        $cb.Style = $script:GuiWindow.FindResource('SegBtn')
+        $cb.Width = 28; $cb.Height = 24
+        $cb.VerticalAlignment = 'Top'
+        $cb.Tag = $Value
+        $cb.ToolTip = ('Copy: ' + $Label)
+        Set-GuiButtonIcon $cb 'copy' 'Dim' 14
+        $cb.Add_Click({ param($sender, $e) if (Set-GuiClipboard ([string]$sender.Tag)) { Show-GuiCopied $sender '' } })
+        [Windows.Controls.Grid]::SetColumn($cb, 2)
+        [void]$g.Children.Add($cb)
+    }
+    [void]$Parent.Children.Add($g)
+}
+
+function script:Add-GuiPageText {
+    # A paragraph of plain text on a page.
+    param($Parent, [string]$Text, [double]$Size = 13.5, [string]$Role = 'Text', [double]$Top = 0, [double]$Bottom = 6)
+    $t = New-Object Windows.Controls.TextBlock
+    $t.Text = $Text
+    $t.FontSize = $Size
+    $t.TextWrapping = 'Wrap'
+    $t.Margin = New-Object Windows.Thickness 0, $Top, 0, $Bottom
+    $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $Role)
+    [void]$Parent.Children.Add($t)
+}
+
+# ---------------------------------------------------------------- notices: a 3-second pop-up, and the Notifications page that keeps them
+function script:Get-GuiNoticeLook {
+    param([string]$Kind)
+    switch ($Kind) {
+        'Good' { return @('Good', 'check') }
+        'Warn' { return @('Warn', 'alert') }
+        'Bad'  { return @('Bad', 'error') }
+    }
+    return @('Accent', 'info')
+}
+
+function script:Update-GuiToasts {
+    # Every 300 ms while a pop-up is on screen: fade out the ones that are 3 seconds old, remove the faded ones, stop when none is left.
+    $panel = $script:GuiWindow.FindName('ToastHost')
+    $now = Get-Date
+    for ($i = $panel.Children.Count - 1; $i -ge 0; $i--) {
+        $c = $panel.Children[$i]
+        if (-not ($c.Tag -is [datetime])) { $panel.Children.RemoveAt($i); continue }
+        if ($c.Uid -eq 'fading') {
+            if ($now -ge $c.Tag) { $panel.Children.RemoveAt($i) }
+        } elseif ($now -ge $c.Tag) {
+            $c.Uid = 'fading'
+            $a = New-Object Windows.Media.Animation.DoubleAnimation
+            $a.From = 1.0; $a.To = 0.0
+            $a.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(250))
+            $c.BeginAnimation([Windows.UIElement]::OpacityProperty, $a)
+            $c.Tag = $now.AddMilliseconds(380)
+        }
+    }
+    if ($panel.Children.Count -eq 0 -and $script:GuiToastTimer) { $script:GuiToastTimer.Stop() }
+}
+
+function script:Show-GuiToast {
+    # The small pop-up in the corner of the page. It cannot be clicked, never takes the keyboard focus and goes away by itself.
+    param([string]$Kind, [string]$Text)
+    $panel = $script:GuiWindow.FindName('ToastHost')
+    if (-not $panel) { return }
+    $look = Get-GuiNoticeLook $Kind
+    $role = [string]$look[0]
+    $card = New-Object Windows.Controls.Border
+    $card.CornerRadius = New-Object Windows.CornerRadius 12
+    $card.Padding = New-Object Windows.Thickness 12, 9, 16, 9
+    $card.Margin = New-Object Windows.Thickness 0, 6, 0, 0
+    $card.BorderThickness = New-Object Windows.Thickness 1
+    $card.HorizontalAlignment = 'Right'
+    $card.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Panel')
+    $card.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, $role)
+    $row = New-Object Windows.Controls.StackPanel
+    $row.Orientation = 'Horizontal'
+    $icon = New-GuiIconShape ([string]$look[1]) 18 $role
+    if ($icon) { $icon.Margin = New-Object Windows.Thickness 0, 0, 10, 0; $icon.VerticalAlignment = 'Center'; [void]$row.Children.Add($icon) }
+    $tb = New-Object Windows.Controls.TextBlock
+    $tb.Text = $Text
+    $tb.TextWrapping = 'Wrap'
+    $tb.MaxWidth = 330
+    $tb.FontSize = 13
+    $tb.VerticalAlignment = 'Center'
+    $tb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$row.Children.Add($tb)
+    $card.Child = $row
+    $card.Tag = (Get-Date).AddSeconds(3)
+    [void]$panel.Children.Add($card)
+    while ($panel.Children.Count -gt 3) { $panel.Children.RemoveAt(0) }
+    Start-GuiFadeIn $card 0
+    if (-not $script:GuiToastTimer) {
+        $t = New-Object Windows.Threading.DispatcherTimer
+        $t.Interval = [TimeSpan]::FromMilliseconds(300)
+        $t.Add_Tick({ try { Update-GuiToasts } catch { } })
+        $script:GuiToastTimer = $t
+    }
+    if (-not $script:GuiToastTimer.IsEnabled) { $script:GuiToastTimer.Start() }
+}
+
+function script:Update-GuiNoticeDot {
+    $w = $script:GuiWindow
+    $dot = $w.FindName('NotifDot')
+    $n = [int]$script:GuiNotesUnread
+    if ($dot) { if ($n -gt 0) { $dot.Visibility = 'Visible' } else { $dot.Visibility = 'Collapsed' } }
+    $tip = 'Notifications (N)'
+    if ($n -gt 0) { $tip = ('Notifications (N) - {0} new' -f $n) }
+    foreach ($nm in 'NotifBtn', 'MenuNotifBtn') { $b = $w.FindName($nm); if ($b) { $b.ToolTip = $tip } }
+}
+
+function script:Add-GuiNotice {
+    # A message for the person: it pops up for 3 seconds (when Alerts is on) and is always kept in the Notifications page.
+    param([string]$Kind, [string]$Text)
+    try {
+        if (-not $script:GuiNotes) { $script:GuiNotes = New-Object System.Collections.ArrayList }
+        [void]$script:GuiNotes.Add(@{ At = (Get-Date); Kind = $Kind; Text = $Text })
+        while ($script:GuiNotes.Count -gt 200) { $script:GuiNotes.RemoveAt(0) }
+        if (Test-GuiPageIs '__NOTES') { Show-GuiNotifications }
+        else { $script:GuiNotesUnread = [int]$script:GuiNotesUnread + 1; Update-GuiNoticeDot }
+        if ($script:GuiAlerts) { Show-GuiToast $Kind $Text }
+    } catch { Write-Log ('Notice: ' + $_.Exception.Message) 'WARN' }
+}
+
+function script:Get-GuiJobNotice {
+    # The one-line message for a tool that has just finished.
+    param($Job, [string]$Code, $Failed)
+    $name = [string]$Job.Label
+    if ($name -eq 'the selected tools') { $name = 'Selected tools' }
+    elseif ($name.Length -gt 0) { $name = $name.Substring(0, 1).ToUpper() + $name.Substring(1) }
+    $secs = ((Get-Date) - $Job.Started).TotalSeconds
+    $took = ''
+    if ($secs -ge 60) { $took = ('{0}m {1:00}s' -f [int][Math]::Floor($secs / 60), [int]($secs % 60)) }
+    elseif ($secs -ge 3) { $took = ('{0}s' -f [int]$secs) }
+    $failedCount = @($Failed).Count
+    if ($Code -eq '0' -and $failedCount -eq 0) {
+        $t = $name + ' finished'
+        if ($took) { $t += ' (took ' + $took + ')' }
+        return $t
+    }
+    if ($failedCount -gt 0) { return ('{0} finished - {1} item(s) failed' -f $name, $failedCount) }
+    return ('{0} finished with a problem (code {1})' -f $name, $Code)
+}
+
+function script:Show-GuiNotifications {
+    $page = Enter-GuiInfoPage 'Notifications' 'notif' '__NOTES'
+    $script:GuiNotesUnread = 0
+    Update-GuiNoticeDot
+    $notes = $script:GuiNotes
+    $count = 0
+    if ($notes) { $count = $notes.Count }
+    $bar = New-Object Windows.Controls.DockPanel
+    $bar.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $clear = New-Object Windows.Controls.Button
+    $clear.Style = $script:GuiWindow.FindResource('NavBtn')
+    $clear.Content = (New-GuiIconBlock 'Clear all' 'clearlog' 16 'Group')
+    $clear.Padding = New-Object Windows.Thickness 12, 6, 12, 6
+    $clear.ToolTip = 'Remove every notification from this list'
+    $clear.IsEnabled = ($count -gt 0)
+    [Windows.Controls.DockPanel]::SetDock($clear, 'Right')
+    $clear.Add_Click({ if ($script:GuiNotes) { $script:GuiNotes.Clear() }; Show-GuiNotifications })
+    [void]$bar.Children.Add($clear)
+    $info = New-Object Windows.Controls.TextBlock
+    $info.VerticalAlignment = 'Center'
+    $info.FontSize = 13
+    $info.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    if ($count -eq 0) { $info.Text = 'Nothing yet. A message appears here after its pop-up has gone away (finished tools, reloads, problems).' }
+    else { $info.Text = ('{0} notification(s), newest first' -f $count) }
+    $info.TextWrapping = 'Wrap'
+    [void]$bar.Children.Add($info)
+    [void]$page.Children.Add($bar)
+    for ($i = $count - 1; $i -ge 0; $i--) {
+        $n = $notes[$i]
+        $look = Get-GuiNoticeLook ([string]$n.Kind)
+        $role = [string]$look[0]
+        $row = New-Object Windows.Controls.Border
+        $row.CornerRadius = New-Object Windows.CornerRadius 10
+        $row.Padding = New-Object Windows.Thickness 12, 8, 12, 8
+        $row.Margin = New-Object Windows.Thickness 0, 0, 0, 6
+        $row.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+        $g = New-Object Windows.Controls.Grid
+        $c0 = New-Object Windows.Controls.ColumnDefinition; $c0.Width = [Windows.GridLength]::Auto
+        $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = New-Object Windows.GridLength 1, ([Windows.GridUnitType]::Star)
+        $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = [Windows.GridLength]::Auto
+        [void]$g.ColumnDefinitions.Add($c0); [void]$g.ColumnDefinitions.Add($c1); [void]$g.ColumnDefinitions.Add($c2)
+        $icon = New-GuiIconShape ([string]$look[1]) 18 $role
+        if ($icon) { $icon.Margin = New-Object Windows.Thickness 0, 0, 10, 0; $icon.VerticalAlignment = 'Center'; [Windows.Controls.Grid]::SetColumn($icon, 0); [void]$g.Children.Add($icon) }
+        $msg = New-Object Windows.Controls.TextBlock
+        $msg.Text = [string]$n.Text
+        $msg.TextWrapping = 'Wrap'
+        $msg.VerticalAlignment = 'Center'
+        $msg.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+        [Windows.Controls.Grid]::SetColumn($msg, 1)
+        [void]$g.Children.Add($msg)
+        $when = New-Object Windows.Controls.TextBlock
+        $when.Text = ([datetime]$n.At).ToString('HH:mm:ss')
+        $when.FontSize = 12
+        $when.Margin = New-Object Windows.Thickness 12, 0, 0, 0
+        $when.VerticalAlignment = 'Center'
+        $when.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        [Windows.Controls.Grid]::SetColumn($when, 2)
+        [void]$g.Children.Add($when)
+        $row.Child = $g
+        [void]$page.Children.Add($row)
+    }
+}
+
+# ---------------------------------------------------------------- search: one icon in the title bar that opens up
+function script:Get-GuiSearchMatches {
+    # Every tool whose name, description, group or key holds all the words typed. Best matches first.
+    param([string]$Query)
+    $q = $Query.Trim().ToLower()
+    $tokens = @($q -split '\s+' | Where-Object { $_ })
+    $found = New-Object System.Collections.ArrayList
+    if ($tokens.Count -eq 0) { return @() }
+    foreach ($key in @($script:Catalog.Keys)) {
+        $tool = $script:Catalog[$key]
+        $name = ([string]$tool.Name).ToLower()
+        $desc = ([string](Get-Prop $tool 'Desc' '')).ToLower()
+        $grp = ([string](Get-Prop $tool 'Group' '')).ToLower()
+        $hay = $name + ' ' + $desc + ' ' + $grp + ' ' + ([string]$key).ToLower()
+        $all = $true
+        foreach ($t in $tokens) { if ($hay.IndexOf($t) -lt 0) { $all = $false; break } }
+        if (-not $all) { continue }
+        $score = 20
+        if ($name -eq $q) { $score = 100 }
+        elseif ($name.StartsWith($q)) { $score = 90 }
+        elseif ($name.Contains($q)) { $score = 70 }
+        else {
+            $inName = $true
+            foreach ($t in $tokens) { if ($name.IndexOf($t) -lt 0) { $inName = $false } }
+            if ($inName) { $score = 50 } elseif ($grp.Contains($q)) { $score = 30 }
+        }
+        [void]$found.Add(@{ Key = [string]$key; Score = $score; Name = $name })
+    }
+    return @($found | Sort-Object @{ Expression = { $_.Score }; Descending = $true }, @{ Expression = { $_.Name } })
+}
+
+function script:Show-GuiSearchResults {
+    param([string]$Query = '')
+    $w = $script:GuiWindow
+    if (-not $Query) { $Query = ([string]$w.FindName('SearchText').Text).Trim() }
+    $page = Enter-GuiInfoPage 'Search' 'search' '__SEARCH'
+    $hits = @(Get-GuiSearchMatches $Query)
+    $shown = [Math]::Min($hits.Count, 36)
+    $head = New-Object Windows.Controls.TextBlock
+    $head.FontSize = 13
+    $head.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $head.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    if ($hits.Count -eq 0) { $head.Text = ('No tool matches "{0}". Try fewer or different words.' -f $Query) }
+    elseif ($hits.Count -gt $shown) { $head.Text = ('{0} tools match "{1}" - the first {2} are shown. Type more to narrow it down.' -f $hits.Count, $Query, $shown) }
+    else { $head.Text = ('{0} tool(s) match "{1}"' -f $hits.Count, $Query) }
+    [void]$page.Children.Add($head)
+    if ($shown -gt 0) {
+        $wrap = New-Object Windows.Controls.WrapPanel
+        for ($i = 0; $i -lt $shown; $i++) {
+            $key = [string]$hits[$i].Key
+            $script:GuiPageKeys.Add($key)
+            [void]$wrap.Children.Add((New-GuiCard $key ($i + 1)))
+        }
+        [void]$page.Children.Add($wrap)
+    }
+    # the setup's own pages, and a winget search for the same words
+    $tokens = @($Query.ToLower() -split '\s+' | Where-Object { $_ })
+    $pages = @(
+        @('__HOME', 'Home', 'home', 'dashboard pc health quick start'),
+        @('__APPS', 'Apps (winget)', 'apps', 'winget apps install pin'),
+        @('__LAP', 'System Check', 'check', 'laptop test screen keyboard battery camera wifi bluetooth sound'),
+        @('__CHECK', 'Post-setup checklist', 'checklist', 'checklist after setup'),
+        @('__SYS', 'System information', 'sysinfo', 'serial model cpu processor codename ram memory storage graphics bios windows'),
+        @('__NOTES', 'Notifications', 'notif', 'messages alerts history'),
+        @('__LIC', 'Licence', 'license', 'license licence copyright terms'),
+        @('__ABOUT', 'About', 'about', 'version author website github')
+    )
+    $extra = New-Object System.Collections.ArrayList
+    foreach ($p in $pages) {
+        $hay = (([string]$p[1]) + ' ' + ([string]$p[3])).ToLower()
+        $all = $true
+        foreach ($t in $tokens) { if ($hay.IndexOf($t) -lt 0) { $all = $false; break } }
+        if ($all -and $tokens.Count -gt 0) { [void]$extra.Add($p) }
+    }
+    [void]$extra.Add(@('__WGSEARCH', ('Search winget for "{0}"' -f $Query), 'search', ''))
+    Add-GuiHomeHeading $page 'PAGES AND APPS'
+    $wrap2 = New-Object Windows.Controls.WrapPanel
+    foreach ($p in $extra) {
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $w.FindResource('NavBtn')
+        $b.Content = (New-GuiIconBlock ([string]$p[1]) ([string]$p[2]) 17 'Group')
+        $b.Tag = [string]$p[0]
+        $b.Padding = New-Object Windows.Thickness 14, 8, 14, 8
+        $b.Margin = New-Object Windows.Thickness 0, 0, 10, 8
+        $b.Add_Click({ param($sender, $e) Invoke-GuiPageTag ([string]$sender.Tag) })
+        [void]$wrap2.Children.Add($b)
+    }
+    [void]$page.Children.Add($wrap2)
+}
+
+function script:Invoke-GuiPageTag {
+    # A page button in the search results: close the search, then go there.
+    param([string]$Tag)
+    $q = ([string]$script:GuiWindow.FindName('SearchText').Text).Trim()
+    Set-GuiSearchOpen $false $false
+    switch ($Tag) {
+        '__HOME'     { Show-GuiHome }
+        '__APPS'     { Show-GuiApps }
+        '__LAP'      { Show-GuiLaptop }
+        '__CHECK'    { Show-GuiChecklist -Fresh }
+        '__SYS'      { Show-GuiSystemInfo }
+        '__NOTES'    { Show-GuiNotifications }
+        '__LIC'      { Show-GuiLicense }
+        '__ABOUT'    { Show-GuiAbout }
+        '__WGSEARCH' { $script:GuiAppQuery = $q; $script:GuiAppSearchOpen = $true; Show-GuiApps; Start-GuiAppSearch }
+    }
+}
+
+function script:Restore-GuiSearchReturn {
+    # The search was closed (or emptied): the page that was open before comes back.
+    $r = $script:GuiSearchReturn
+    if (-not $r) { Show-GuiHome; return }
+    if ($r.Marker -and $r.Marker -ne '__SEARCH' -and (Restore-GuiMarkerPage ([string]$r.Marker))) { return }
+    if ($r.Home) { Show-GuiHome }
+    elseif ($r.Apps) { Show-GuiApps -Redraw }
+    elseif ($r.Lap) { Show-GuiLaptop -Redraw }
+    elseif ($r.Check) { Show-GuiChecklist -Redraw }
+    else { Show-GuiPage ([string]$r.Menu) }
+}
+
+function script:Update-GuiSearch {
+    # Runs a moment after the last key typed in the search box.
+    $q = ([string]$script:GuiWindow.FindName('SearchText').Text).Trim()
+    if (-not $q) { if (Test-GuiPageIs '__SEARCH') { Restore-GuiSearchReturn }; return }
+    Show-GuiSearchResults $q
+}
+
+function script:Start-GuiSearchDelay {
+    if (-not $script:GuiSearchTimer) {
+        $t = New-Object Windows.Threading.DispatcherTimer
+        $t.Interval = [TimeSpan]::FromMilliseconds(150)
+        $t.Add_Tick({ $script:GuiSearchTimer.Stop(); try { Update-GuiSearch } catch { Write-Log ('Search: ' + $_.Exception.Message) 'WARN' } })
+        $script:GuiSearchTimer = $t
+    }
+    $script:GuiSearchTimer.Stop()
+    $script:GuiSearchTimer.Start()
+}
+
+function script:Set-GuiSearchOpen {
+    # The magnifier in the title bar grows into a search box (and shrinks back).
+    param([bool]$On, [bool]$Restore = $true)
+    $w = $script:GuiWindow
+    $pill = $w.FindName('SearchPill')
+    $text = $w.FindName('SearchText')
+    $close = $w.FindName('SearchCloseBtn')
+    if (-not $pill -or -not $text) { return }
+    if ($On -eq [bool]$script:GuiSearchOpen) {
+        if ($On) { [void]$text.Focus(); $text.SelectAll() }
+        return
+    }
+    $script:GuiSearchOpen = $On
+    $from = [double]$pill.Width
+    if ($On) {
+        $script:GuiSearchReturn = @{ Marker = (Get-GuiPageMarker); Home = [bool]$script:GuiHome; Apps = [bool]$script:GuiAppsOn; Check = [bool]$script:GuiChecklistOn; Lap = [bool]$script:GuiLapOn; Menu = [string]$script:GuiMenuKey }
+        $to = [Math]::Max(190.0, [Math]::Min(360.0, [double]$w.ActualWidth - 760.0))
+        $text.Text = ''
+        $text.Visibility = 'Visible'
+        $close.Visibility = 'Visible'
+        $pill.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, 'Accent')
+    } else {
+        $to = 40.0
+        if ($script:GuiSearchTimer) { $script:GuiSearchTimer.Stop() }
+        $text.Visibility = 'Collapsed'
+        $close.Visibility = 'Collapsed'
+        $pill.BorderBrush = [Windows.Media.Brushes]::Transparent
+    }
+    $pill.Width = $to
+    try {
+        $a = New-Object Windows.Media.Animation.DoubleAnimation
+        $a.From = $from; $a.To = $to
+        $a.Duration = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(160))
+        $a.FillBehavior = [Windows.Media.Animation.FillBehavior]::Stop
+        $pill.BeginAnimation([Windows.FrameworkElement]::WidthProperty, $a)
+    } catch { }
+    if ($On) { try { $pill.UpdateLayout(); [void]$text.Focus() } catch { } }
+    else {
+        if ($Restore -and (Test-GuiPageIs '__SEARCH')) { Restore-GuiSearchReturn }
+        $text.Text = ''
+    }
+}
+
+# ---------------------------------------------------------------- system information, inside the window
+function script:Show-GuiSystemInfo {
+    $w = $script:GuiWindow
+    $page = Enter-GuiInfoPage 'System information' 'sysinfo' '__SYS'
+    $map = $script:GuiSysMap
+    $bar = New-Object Windows.Controls.DockPanel
+    $bar.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $refresh = New-GuiIconButton 'refresh' 'Read the details again' 18
+    $refresh.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    [Windows.Controls.DockPanel]::SetDock($refresh, 'Right')
+    $refresh.Add_Click({ Start-GuiSysInfo; Show-GuiSystemInfo })
+    $copyAll = New-GuiIconButton 'copyall' 'Copy everything as plain text' 18
+    [Windows.Controls.DockPanel]::SetDock($copyAll, 'Right')
+    $copyAll.IsEnabled = ($map -and $map.Count -gt 0)
+    $copyAll.Add_Click({ param($sender, $e) if (Set-GuiClipboard $script:GuiAllText) { Show-GuiCopied $sender '' } })
+    [void]$bar.Children.Add($refresh)
+    [void]$bar.Children.Add($copyAll)
+    $state = New-Object Windows.Controls.TextBlock
+    $state.VerticalAlignment = 'Center'
+    $state.FontSize = 13
+    $state.TextWrapping = 'Wrap'
+    $state.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    if (-not $map -or $map.Count -eq 0) { $state.Text = 'Reading this PC''s details ...' }
+    elseif ($script:GuiSysPending) { $state.Text = 'More details are still loading ...' }
+    else { $state.Text = 'Every detail of this PC. The icon next to a line copies that line.' }
+    [void]$bar.Children.Add($state)
+    [void]$page.Children.Add($bar)
+    if (-not $map -or $map.Count -eq 0) { return }
+
+    $get = { param($k) if ($map.Contains($k)) { ([string]$map[$k]).Trim() } else { '' } }
+    $lines = { param($v) ($v -replace '\s+/\s+', "`n") }
+    $sections = @(
+        @('THIS PC', 'laptop', @('Computer name', 'Model', 'Serial number', 'BIOS', 'Boot mode', 'Secure Boot', 'TPM', 'Motherboard')),
+        @('PROCESSOR', 'cpu', @('Processor', 'Codename', 'Max speed', 'Cache', 'Socket', 'Virtualization')),
+        @('MEMORY', 'ram', @('Memory', '@RAMNOW', '@RAMSLOTS')),
+        @('STORAGE', 'disk', @('Storage', '@DISK')),
+        @('GRAPHICS AND SCREEN', 'screen', @('Graphics', '@SCREEN')),
+        @('WINDOWS', 'windows', @('Windows', 'Version', 'Installed', 'Last boot', '@UPTIME', 'User', 'Domain', 'Time zone')),
+        @('NETWORK AND BATTERY', 'wifi', @('@NET', '@BATTERY'))
+    )
+    foreach ($sec in $sections) {
+        $rows = New-Object System.Collections.ArrayList          # label, value pairs for this card
+        foreach ($label in @($sec[2])) {
+            $label = [string]$label
+            switch ($label) {
+                '@RAMNOW'   { $h = Get-GuiHealth 'H.RAM'; if ($h) { [void]$rows.Add(@('In use now', [string]$h.Text)) } }
+                '@RAMSLOTS' { $rv = Get-GuiRamView; if ($rv) { [void]$rows.Add(@('Slots', [string]$rv.Value)); if ($rv.Line2) { [void]$rows.Add(@('', [string]$rv.Line2)) } } }
+                '@DISK'     { $h = Get-GuiHealth 'H.Disk'; if ($h) { [void]$rows.Add(@('System drive', [string]$h.Text)) } }
+                '@SCREEN'   {
+                    $dv = Get-GuiDisplayView
+                    if ($dv) {
+                        $scr = ('{0} x {1}   {2} Hz' -f $dv.Width, $dv.Height, $dv.Hz)
+                        if ($dv.Kind) { $scr += ('   ' + $dv.Kind) }
+                        [void]$rows.Add(@('Screen', $scr))
+                        if ($dv.Monitor) { [void]$rows.Add(@('Monitor', [string]$dv.Monitor)) }
+                        if ($dv.ExtraLine) { [void]$rows.Add(@('Scaling and colour', [string]$dv.ExtraLine)) }
+                        if ($dv.RateLine) { [void]$rows.Add(@('Refresh rates', [string]$dv.RateLine)) }
+                    }
+                }
+                '@UPTIME'   { $h = Get-GuiHealth 'H.Uptime'; if ($h) { [void]$rows.Add(@('Running for', ([string]$h.Text -replace '^Up\s*', ''))) } }
+                '@NET'      { $h = Get-GuiHealth 'H.Net'; if ($h) { [void]$rows.Add(@('Internet', [string]$h.Text)) } }
+                '@BATTERY'  {
+                    $h = Get-GuiHealth 'H.Battery'
+                    if ($h) {
+                        $bp = ([string]$h.Text) -split '\|', 2
+                        if ([int]$h.Pct -ge 0) { [void]$rows.Add(@('Battery health', ('{0} %   {1}' -f [int]$h.Pct, [string]$bp[0]).Trim())); if ($bp.Count -gt 1 -and $bp[1]) { [void]$rows.Add(@('', [string]$bp[1])) } }
+                        elseif ($bp.Count -gt 1) { [void]$rows.Add(@('Battery', [string]$bp[1])) }
+                    }
+                }
+                default {
+                    $v = & $get $label
+                    if ($v) {
+                        if ($label -eq 'Storage' -or $label -eq 'Graphics') { $v = & $lines $v }
+                        [void]$rows.Add(@($label, $v))
+                    }
+                }
+            }
+        }
+        if ($rows.Count -eq 0) { continue }
+        $card = Add-GuiInfoCard $page ([string]$sec[0]) ([string]$sec[1])
+        foreach ($r in $rows) { Add-GuiInfoRow $card ([string]$r[0]) ([string]$r[1]) ([bool]([string]$r[0])) }
+    }
+}
+
+# ---------------------------------------------------------------- licence and about
+function script:Show-GuiLicense {
+    $page = Enter-GuiInfoPage 'Licence' 'license' '__LIC'
+    $repo = [string](Get-Prop $script:Config 'RepoUrl' 'https://github.com/BlueStreak79/Setup-v2.0')
+    $card = Add-GuiInfoCard $page 'BLUE''S SETUP - USE-ONLY LICENCE' 'license'
+    Add-GuiPageText $card 'Copyright (c) 2026 Mustafa Merchant. All rights reserved.' 15 'Text' 0 8
+    Add-GuiPageText $card 'In short:' 12 'Dim' 0 4
+    Add-GuiPageText $card '- You may run it, unchanged, as published by the copyright holder, for your own use on computers you are allowed to work on. Running it from the owner''s own link is the intended way.' 13.5 'Text' 0 4
+    Add-GuiPageText $card '- You may not copy it, change it, merge it with other software, or publish, upload, host, share, sell or hand out any part of it, remove its notice or name, or present it as your own - unless the copyright holder agrees in writing.' 13.5 'Text' 0 4
+    Add-GuiPageText $card '- The programs it starts (Ninite, Microsoft tools and others) belong to their makers and have their own terms. They are not covered by this licence.' 13.5 'Text' 0 4
+    Add-GuiPageText $card '- It is provided as it is, without any warranty. It changes system settings and installs or removes programs, so use it at your own risk.' 13.5 'Text' 0 10
+    Add-GuiPageText $card 'This is a summary. The full text in the repository is what applies.' 12 'Dim' 0 4
+    $row = New-Object Windows.Controls.WrapPanel
+    $links = @(@('Read the full licence', 'license', ($repo + '/blob/main/LICENSE')), @('Third-party notices', 'doc', ($repo + '/blob/main/THIRD-PARTY-NOTICES.md')))
+    foreach ($l in $links) {
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $script:GuiWindow.FindResource('NavBtn')
+        $b.Content = (New-GuiIconBlock ([string]$l[0]) ([string]$l[1]) 17 'Group')
+        $b.Tag = [string]$l[2]
+        $b.Padding = New-Object Windows.Thickness 14, 8, 14, 8
+        $b.Margin = New-Object Windows.Thickness 0, 0, 10, 6
+        $b.ToolTip = [string]$l[2]
+        $b.Add_Click({ param($sender, $e) Open-GuiLink ([string]$sender.Tag) })
+        [void]$row.Children.Add($b)
+    }
+    [void]$card.Children.Add($row)
+}
+
+function script:Show-GuiAbout {
+    $page = Enter-GuiInfoPage 'About' 'about' '__ABOUT'
+    $repo = [string](Get-Prop $script:Config 'RepoUrl' 'https://github.com/BlueStreak79/Setup-v2.0')
+    $site = [string](Get-Prop $script:Config 'WebsiteUrl' 'https://bluestreak79.github.io/Setup-v2.0/')
+    $card = Add-GuiInfoCard $page ([string]$script:Config.Title).ToUpper() 'cog'
+    Add-GuiPageText $card 'Sets up freshly formatted Windows 10 and 11 PCs in a few clicks. Everything runs from GitHub: nothing is installed on the PC, and what it downloads is deleted when the window closes.' 13.5 'Text' 0 10
+    Add-GuiInfoRow $card 'Made by' 'Mustafa Merchant' $false
+    Add-GuiInfoRow $card 'Tools' ('{0} tools   (lists: {1})' -f $script:Catalog.Count, $script:CatalogState) $false
+    Add-GuiInfoRow $card 'This PC' (Get-OsLabel) $false
+    Add-GuiInfoRow $card 'PowerShell' ([string]$PSVersionTable.PSVersion) $false
+    Add-GuiInfoRow $card 'Log folder' (Join-Path $script:AppFolder 'logs') $true
+    $row = New-Object Windows.Controls.WrapPanel
+    $row.Margin = New-Object Windows.Thickness 0, 8, 0, 0
+    $links = @(@('Website', 'web', $site), @('GitHub', 'doc', $repo), @('Licence', 'license', '__LIC'))
+    foreach ($l in $links) {
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $script:GuiWindow.FindResource('NavBtn')
+        $b.Content = (New-GuiIconBlock ([string]$l[0]) ([string]$l[1]) 17 'Group')
+        $b.Tag = [string]$l[2]
+        $b.Padding = New-Object Windows.Thickness 14, 8, 14, 8
+        $b.Margin = New-Object Windows.Thickness 0, 0, 10, 6
+        $b.Add_Click({ param($sender, $e) if ([string]$sender.Tag -eq '__LIC') { Show-GuiLicense } else { Open-GuiLink ([string]$sender.Tag) } })
+        [void]$row.Children.Add($b)
+    }
+    [void]$card.Children.Add($row)
+}
+
+# ---------------------------------------------------------------- fitting the window to the screen
+function script:Update-GuiLayoutForSize {
+    # Keeps the three columns usable on small screens: a narrower left list, and an activity panel that never pushes the page out.
+    $w = $script:GuiWindow
+    if (-not $w) { return }
+    $ww = [double]$w.ActualWidth
+    $hh = [double]$w.ActualHeight
+    if ($ww -lt 100 -or $hh -lt 100) { return }
+    $grid = $w.FindName('BodyGrid')
+    $cols = $grid.ColumnDefinitions
+    $side = 250.0
+    $pageMin = 380.0
+    if ($ww -lt 1000) { $side = 206.0; $pageMin = 300.0 }
+    if ([double]$cols[0].Width.Value -ne $side) { $cols[0].Width = [Windows.GridLength]::new($side) }
+    if ([double]$cols[3].MinWidth -ne $pageMin) { $cols[3].MinWidth = $pageMin }
+    $room = [Math]::Max(200.0, $ww - $side - $pageMin - 12.0)
+    foreach ($ci in 1, 5) {
+        $gl = $cols[$ci].Width
+        if ($gl.IsAbsolute -and $gl.Value -gt 0 -and $gl.Value -gt $room) {
+            $cols[$ci].MinWidth = [Math]::Min([double]$cols[$ci].MinWidth, $room)
+            $cols[$ci].Width = [Windows.GridLength]::new($room)
+        }
+    }
+    $rows = $grid.RowDefinitions
+    $rh = [double]$rows[2].Height.Value
+    if ($rh -gt 0 -and $rh -gt $hh * 0.45) { $rows[2].Height = [Windows.GridLength]::new([Math]::Max(110.0, [Math]::Floor($hh * 0.4))) }
+}
+
+function script:Set-GuiWindowFit {
+    # Sizes the window to the usable part of the screen (above the taskbar) and centres it.
+    $w = $script:GuiWindow
+    $area = [Windows.SystemParameters]::WorkArea
+    $w.MaxWidth = $area.Width
+    $w.MaxHeight = $area.Height
+    $w.MinWidth = [Math]::Min(900.0, $area.Width)
+    $w.MinHeight = [Math]::Min(560.0, $area.Height)
+    if ([string]$w.WindowState -eq 'Normal') {
+        $w.Width = [Math]::Min(1200.0, [Math]::Floor($area.Width * 0.94))
+        $w.Height = [Math]::Min(820.0, [Math]::Floor($area.Height * 0.94))
+        $w.Left = $area.Left + [Math]::Floor(($area.Width - $w.Width) / 2)
+        $w.Top = $area.Top + [Math]::Floor(($area.Height - $w.Height) / 2)
+    }
+    $script:GuiAreaKey = ('{0},{1},{2},{3}' -f [int]$area.Left, [int]$area.Top, [int]$area.Width, [int]$area.Height)
+    try { Update-GuiLayoutForSize } catch { }
+}
+
+function script:Update-GuiDisplayFit {
+    # Runs on every refresh (4 times a second) and costs one comparison: when the usable screen area has changed (a graphics driver
+    # was installed, the resolution or the scaling was changed, a monitor was plugged in or out) the window is fitted to it at once.
+    $w = $script:GuiWindow
+    if (-not $w) { return }
+    $area = [Windows.SystemParameters]::WorkArea
+    $key = ('{0},{1},{2},{3}' -f [int]$area.Left, [int]$area.Top, [int]$area.Width, [int]$area.Height)
+    if ($key -eq $script:GuiAreaKey) { return }
+    Set-GuiWindowFit
+    Write-Log ('Screen changed: usable area is now {0} x {1}; the window was fitted to it.' -f [int]$area.Width, [int]$area.Height) 'INFO'
+}
+
 $script:GuiXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -6533,6 +7471,23 @@ $script:GuiXaml = @'
       </Setter>
     </Style>
 
+    <!-- A text box without its own frame: the rounded frame is drawn by the control around it (the search bars). -->
+    <Style x:Key="PillBox" TargetType="TextBox">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Accent}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <ScrollViewer x:Name="PART_ContentHost" Background="Transparent" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- Scroll bars: slim and quiet at rest, wider and lit up in the theme's accent colour when the mouse is near.
          Every colour is a theme brush, so it changes with the theme. Applies to every scroll bar in the window. -->
     <Style x:Key="ScrollPage" TargetType="RepeatButton">
@@ -6638,29 +7593,54 @@ $script:GuiXaml = @'
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
 
-    <!-- title bar -->
+    <!-- title bar: the name on the left; search, notifications, who is running it, the details switch and the menu on the right -->
     <Border Grid.Row="0" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Grad}" BorderThickness="0,0,0,3" Padding="24,12,20,10">
       <StackPanel>
-        <DockPanel>
-          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-            <Border x:Name="AdminBadge" CornerRadius="10" Padding="11,4" Background="{DynamicResource Card}" VerticalAlignment="Center">
-              <TextBlock x:Name="AdminText" FontSize="12" FontWeight="SemiBold"/>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+            <TextBlock x:Name="TitleText" FontSize="27" FontWeight="Bold" Foreground="{DynamicResource Grad}" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="SubText" FontSize="13" Foreground="{DynamicResource Dim}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <Border x:Name="SearchPill" Width="40" Height="40" CornerRadius="14" Background="{DynamicResource Card}" BorderThickness="1" BorderBrush="Transparent" Margin="0,0,10,0" ClipToBounds="True">
+              <DockPanel>
+                <Button x:Name="SearchBtn" DockPanel.Dock="Left" Style="{StaticResource SegBtn}" Width="38" Height="38" ToolTip="Search every tool  (/ or Ctrl+F)"/>
+                <Button x:Name="SearchCloseBtn" DockPanel.Dock="Right" Style="{StaticResource SegBtn}" Width="30" Height="30" Margin="0,0,4,0" Visibility="Collapsed" ToolTip="Close the search (Esc)"/>
+                <TextBox x:Name="SearchText" Style="{StaticResource PillBox}" Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="14" ToolTip="Type to search every tool.  Enter or Down = go to the results.  Esc = close."/>
+              </DockPanel>
             </Border>
-            <TextBlock x:Name="TitleInfoState" VerticalAlignment="Center" Margin="12,0,8,0" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Dim}"/>
-            <Button x:Name="InfoModeBtn" Style="{StaticResource SegBtn}" Background="Transparent" Padding="0" Width="198" HorizontalAlignment="Left" Margin="0" ToolTip="PC details under the title">
-                      <Grid x:Name="TitleInfoBox" Width="198" Height="30">
-                        <Border CornerRadius="10" Background="{DynamicResource Card}"/>
-                        <Border CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="64">
-                          <Border.RenderTransform><TranslateTransform x:Name="TitleInfoThumbT" X="0"/></Border.RenderTransform>
-                        </Border>
-                        <UniformGrid Columns="3" Margin="3" IsHitTestVisible="False">
-                          <TextBlock x:Name="TitleInfoL0" Text="Compact" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11.5"/>
-                          <TextBlock x:Name="TitleInfoL1" Text="Full" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11.5"/>
-                          <TextBlock x:Name="TitleInfoL2" Text="Hidden" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11.5"/>
-                        </UniformGrid>
-                      </Grid>
-                    </Button>
-            <Button x:Name="MenuBtn" Style="{StaticResource NavBtn}" Padding="13,11" Margin="14,0,0,0" ToolTip="Menu (M)">
+            <Button x:Name="NotifBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Width="40" Height="40" Margin="0,0,10,0" ToolTip="Notifications (N)">
+              <Grid Width="24" Height="24">
+                <ContentControl x:Name="NotifIconHost" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <Ellipse x:Name="NotifDot" Width="10" Height="10" Fill="{DynamicResource Accent}" Stroke="{DynamicResource Card}" StrokeThickness="2" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False"/>
+              </Grid>
+            </Button>
+            <Border x:Name="AdminBadge" CornerRadius="14" Height="40" Padding="12,0" Background="{DynamicResource Card}" VerticalAlignment="Center" Margin="0,0,10,0">
+              <TextBlock x:Name="AdminText" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </Border>
+            <Border CornerRadius="14" Height="40" Padding="12,0,5,0" BorderThickness="1" BorderBrush="{DynamicResource CardHover}" VerticalAlignment="Center" Margin="0,0,10,0">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="TitleInfoState" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Dim}"/>
+                <Button x:Name="InfoModeBtn" Style="{StaticResource SegBtn}" Background="Transparent" Padding="0" Width="198" HorizontalAlignment="Left" Margin="0" ToolTip="PC details under the title">
+                  <Grid x:Name="TitleInfoBox" Width="198" Height="30">
+                    <Border CornerRadius="10" Background="{DynamicResource Card}"/>
+                    <Border CornerRadius="8" Background="{DynamicResource Grad}" HorizontalAlignment="Left" Margin="3" Width="64">
+                      <Border.RenderTransform><TranslateTransform x:Name="TitleInfoThumbT" X="0"/></Border.RenderTransform>
+                    </Border>
+                    <UniformGrid Columns="3" Margin="3" IsHitTestVisible="False">
+                      <TextBlock x:Name="TitleInfoL0" Text="Compact" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11.5"/>
+                      <TextBlock x:Name="TitleInfoL1" Text="Full" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11.5"/>
+                      <TextBlock x:Name="TitleInfoL2" Text="Hidden" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11.5"/>
+                    </UniformGrid>
+                  </Grid>
+                </Button>
+              </StackPanel>
+            </Border>
+            <Button x:Name="MenuBtn" Style="{StaticResource NavBtn}" Padding="13,0" Height="40" Margin="0" ToolTip="Menu (M)">
               <Grid Width="20" Height="16">
                 <Border x:Name="MenuBar1" Height="2.4" VerticalAlignment="Top" CornerRadius="1.2" Background="{DynamicResource Text}" RenderTransformOrigin="0.5,0.5">
                   <Border.RenderTransform><TransformGroup><RotateTransform x:Name="MenuR1"/><TranslateTransform x:Name="MenuT1"/></TransformGroup></Border.RenderTransform>
@@ -6687,6 +7667,12 @@ $script:GuiXaml = @'
                       <Button x:Name="MenuTextBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="Switch to the text menu"/>
                       <Button x:Name="MenuReloadBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="Reload the tool lists"/>
                       <Button x:Name="MenuLogsBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="Open the log folder"/>
+                    </UniformGrid>
+                    <UniformGrid Columns="6" Margin="0,0,0,4">
+                      <Button x:Name="MenuNotifBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="Notifications (N)"/>
+                      <Button x:Name="MenuSysBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="System information (I)"/>
+                      <Button x:Name="MenuLicenseBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="Licence"/>
+                      <Button x:Name="MenuAboutBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="About Blue's Setup"/>
                     </UniformGrid>
 
                     <TextBlock Text="PC DETAILS UNDER THE TITLE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" Margin="4,10,0,6"/>
@@ -6732,16 +7718,8 @@ $script:GuiXaml = @'
               </Border>
             </Popup>
           </StackPanel>
-          <StackPanel>
-            <TextBlock x:Name="TitleText" FontSize="27" FontWeight="Bold" Foreground="{DynamicResource Grad}"/>
-            <TextBlock x:Name="SubText" FontSize="13" Foreground="{DynamicResource Dim}" Margin="0,2,0,0"/>
-          </StackPanel>
-        </DockPanel>
+        </Grid>
         <DockPanel x:Name="InfoRow" Margin="0,8,0,0">
-          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-            <Button x:Name="CopySerialBtn" Style="{StaticResource PrimaryBtn}" Padding="14,6" FontSize="12.5" Margin="8,6,0,0" Content="Copy serial" IsEnabled="False"/>
-            <Button x:Name="CopyAllBtn" Style="{StaticResource NavBtn}" Padding="14,6" FontSize="12.5" Margin="8,6,0,0" Content="Copy all" IsEnabled="False"/>
-          </StackPanel>
           <WrapPanel x:Name="InfoPanel"/>
         </DockPanel>
       </StackPanel>
@@ -6781,6 +7759,7 @@ $script:GuiXaml = @'
         <ScrollViewer Background="Transparent" PanningMode="VerticalOnly" Grid.Row="1" VerticalScrollBarVisibility="Auto">
           <StackPanel x:Name="Page" Margin="0,8,12,10"/>
         </ScrollViewer>
+        <StackPanel x:Name="ToastHost" Grid.Row="0" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,14" MaxWidth="420" IsHitTestVisible="False"/>
       </Grid>
 
       <GridSplitter x:Name="SplitLeft" Grid.Column="2" Grid.Row="0" Width="6" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
@@ -6802,9 +7781,14 @@ $script:GuiXaml = @'
           </DockPanel>
           <TextBlock x:Name="LiveLine" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,8,0,0" FontFamily="Consolas" FontSize="12"
                      FontWeight="SemiBold" Foreground="{DynamicResource Accent}" TextTrimming="CharacterEllipsis" ToolTip="Live progress of the running tool"/>
-          <TextBox x:Name="LogBox" ScrollViewer.PanningMode="VerticalOnly" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Padding="0"
-                   FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Text}"
-                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"/>
+          <RichTextBox x:Name="LogBox" ScrollViewer.PanningMode="VerticalOnly" IsReadOnly="True" Background="Transparent" BorderThickness="0" Padding="0"
+                       FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Text}" IsDocumentEnabled="False"
+                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <RichTextBox.Resources>
+              <Style TargetType="Paragraph"><Setter Property="Margin" Value="0"/></Style>
+            </RichTextBox.Resources>
+            <FlowDocument PagePadding="0"/>
+          </RichTextBox>
         </DockPanel>
       </Border>
     </Grid>
@@ -6882,6 +7866,13 @@ function script:Show-GuiMenu {
     $script:GuiReloadPending = $false
     $script:GuiOptionIsGroup = $false
     $script:GuiLogChars    = 0
+    $script:GuiNotes       = New-Object System.Collections.ArrayList
+    $script:GuiNotesUnread = 0
+    $script:GuiSearchOpen  = $false
+    $script:GuiSearchReturn = $null
+    $script:GuiSearchTimer = $null
+    $script:GuiToastTimer  = $null
+    $script:GuiAreaKey     = ''
     $script:GuiWarmDue     = $null
     $script:GuiBootStep    = 0
     $script:GuiBootDue     = [datetime]::MaxValue          # set when the window is on screen
@@ -6905,15 +7896,9 @@ function script:Show-GuiMenu {
             $e.Handled = $true
         })
 
-        # fit the window to this screen's usable area (above the taskbar) and centre it
-        $area = [Windows.SystemParameters]::WorkArea
+        # fit the window to this screen's usable area (above the taskbar) and centre it (it is fitted again by itself whenever the screen changes)
         $w.WindowStartupLocation = 'Manual'
-        $w.MaxWidth  = $area.Width
-        $w.MaxHeight = $area.Height
-        $w.Width  = [Math]::Min(1200, [Math]::Floor($area.Width * 0.94))
-        $w.Height = [Math]::Min(820,  [Math]::Floor($area.Height * 0.94))
-        $w.Left = $area.Left + [Math]::Floor(($area.Width - $w.Width) / 2)
-        $w.Top  = $area.Top + [Math]::Floor(($area.Height - $w.Height) / 2)
+        Set-GuiWindowFit
         $w.Title = [string]$script:Config.Title
         Set-GuiIconText ($w.FindName('TitleText')) ([string]$script:Config.Title) 'cog' 30 '#3B82F6'
         Set-GuiIconText ($w.FindName('SubText')) ('{0}   |   {1} tools   |   F1 = keyboard help' -f (Get-OsLabel), $script:Catalog.Count) 'windows' 14 'Dim'
@@ -6923,11 +7908,34 @@ function script:Show-GuiMenu {
         $back.Add_Click({ Invoke-GuiBack })
 
         $adminText = $w.FindName('AdminText')
-        if (Test-IsAdmin) { Set-GuiIconText $adminText 'Administrator' 'shield' 15 'Good'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good') }
-        else { Set-GuiIconText $adminText 'Not administrator' 'user' 15 'Warn'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn') }
+        if (Test-IsAdmin) { Set-GuiIconText $adminText 'Admin' 'shield' 15 'Good'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Good'); $adminText.ToolTip = 'Running as administrator' }
+        else { Set-GuiIconText $adminText 'Not admin' 'user' 15 'Warn'; $adminText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn'); $adminText.ToolTip = 'Not running as administrator - some tools need it' }
         Set-GuiIconText ($w.FindName('TitleInfoState')) 'Details' 'info' 15 'Group'
-        $w.FindName('CopySerialBtn').Content = (New-GuiIconBlock 'Copy serial' 'copy' 15 'White')
-        $w.FindName('CopyAllBtn').Content = (New-GuiIconBlock 'Copy all' 'copy' 15 'Group')
+
+        # ---- title bar icons: search, notifications ----
+        Set-GuiButtonIcon ($w.FindName('SearchBtn')) 'search' 'Group' 20
+        Set-GuiButtonIcon ($w.FindName('SearchCloseBtn')) 'close' 'Dim' 16
+        $notifShape = New-GuiIconShape 'notif' 20 'Group'
+        if ($notifShape) { $notifShape.Margin = New-Object Windows.Thickness 0; $w.FindName('NotifIconHost').Content = $notifShape }
+        $w.FindName('SearchBtn').ToolTip = 'Search all tools  ( / or Ctrl+F )'
+        $w.FindName('SearchCloseBtn').ToolTip = 'Close search (Esc)'
+        $w.FindName('SearchBtn').Add_Click({ Set-GuiSearchOpen $true })
+        $w.FindName('SearchCloseBtn').Add_Click({ Set-GuiSearchOpen $false })
+        $w.FindName('NotifBtn').Add_Click({ Show-GuiNotifications })
+        $w.FindName('SearchText').Add_TextChanged({ if ($script:GuiSearchOpen) { Start-GuiSearchDelay } })
+        $w.FindName('SearchText').Add_KeyDown({
+            param($sender, $e)
+            $k = [string]$e.Key
+            if ($k -eq 'Escape') { Set-GuiSearchOpen $false; $e.Handled = $true }
+            elseif ($k -eq 'Return' -or $k -eq 'Down') {
+                if ($script:GuiSearchTimer) { $script:GuiSearchTimer.Stop() }
+                Update-GuiSearch
+                Set-GuiPageFocus
+                $e.Handled = $true
+            }
+        })
+        $w.Add_SizeChanged({ try { Update-GuiLayoutForSize } catch { } })
+        Update-GuiNoticeDot
 
         # ---- the 3-line menu ----
         $w.FindName('MenuBtn').Add_Click({
@@ -6940,7 +7948,7 @@ function script:Show-GuiMenu {
         $w.FindName('MenuBtn').Add_MouseLeave({ Set-GuiMenuHover $false })
         $w.FindName('MainMenuPopup').Add_Opened({ Set-GuiMenuIcon $true; Set-GuiMenuOpened })
         $w.FindName('MainMenuPopup').Add_Closed({ $script:GuiMenuClosedAt = Get-Date; Set-GuiMenuIcon $false })
-        $iconOnly = @{ MenuTextBtn = 'console'; MenuReloadBtn = 'refresh'; MenuLogsBtn = 'folderopen'; MenuClearBtn = 'clearlog' }
+        $iconOnly = @{ MenuTextBtn = 'console'; MenuReloadBtn = 'refresh'; MenuLogsBtn = 'folderopen'; MenuClearBtn = 'clearlog'; MenuNotifBtn = 'notif'; MenuSysBtn = 'sysinfo'; MenuLicenseBtn = 'license'; MenuAboutBtn = 'about' }
         foreach ($mb in @($iconOnly.Keys)) {
             $mbx = $w.FindName($mb)
             $sh = New-GuiIconShape ([string]$iconOnly[$mb]) 20 'Group'
@@ -6959,6 +7967,22 @@ function script:Show-GuiMenu {
             $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
             try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f (Join-Path $script:AppFolder 'logs')) } catch { Add-GuiLogLine 'Warn' 'The log folder could not be opened.' }
         })
+        foreach ($mp in @(@('MenuNotifBtn', 'Notifications  (N)', 'N'), @('MenuSysBtn', 'System information  (I)', 'I'), @('MenuLicenseBtn', 'Licence', 'L'), @('MenuAboutBtn', 'About', 'A'))) {
+            $mbn = $w.FindName([string]$mp[0])
+            if (-not $mbn) { continue }
+            $mbn.ToolTip = [string]$mp[1]
+            $mbn.Tag = [string]$mp[0]
+            $mbn.Add_Click({
+                param($sender, $e)
+                $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
+                switch ([string]$sender.Tag) {
+                    'MenuNotifBtn'   { Show-GuiNotifications }
+                    'MenuSysBtn'     { Show-GuiSystemInfo }
+                    'MenuLicenseBtn' { Show-GuiLicense }
+                    'MenuAboutBtn'   { Show-GuiAbout }
+                }
+            })
+        }
         foreach ($pair in @(@('InfoModeBtn', 'TitleInfoBox'), @('MenuInfoSwitch', 'MenuInfoBox'))) {      # a tap anywhere on the control picks the third that was tapped
             $swBtn = $w.FindName([string]$pair[0])
             $swBtn.Tag = [string]$pair[1]
@@ -6985,7 +8009,7 @@ function script:Show-GuiMenu {
             $positionButton.Add_Click({ param($sender, $e) Set-GuiActivityPosition ([string]$sender.Tag) })
         }
         $clearLog = {
-            $script:GuiWindow.FindName('LogBox').Clear()
+            $script:GuiWindow.FindName('LogBox').Document.Blocks.Clear()
             $script:GuiLogChars = 0
         }
         $w.FindName('MenuClearBtn').Add_Click($clearLog)
@@ -7004,14 +8028,6 @@ function script:Show-GuiMenu {
         $w.FindName('MenuThemeBtn').Add_Click({
             $scroll = $script:GuiWindow.FindName('ThemeScroll')
             if ([string]$scroll.Visibility -eq 'Visible') { $scroll.Visibility = 'Collapsed' } else { $scroll.Visibility = 'Visible' }
-        })
-        $w.FindName('CopySerialBtn').Add_Click({
-            param($sender, $e)
-            if (Set-GuiClipboard $script:GuiSerial) { Show-GuiCopied $sender 'Copy serial' }
-        })
-        $w.FindName('CopyAllBtn').Add_Click({
-            param($sender, $e)
-            if (Set-GuiClipboard $script:GuiAllText) { Show-GuiCopied $sender 'Copy all' }
         })
 
         Build-GuiThemeList

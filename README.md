@@ -42,7 +42,7 @@ The main screen: **F** one-click setup, **1-4** the menus, **I** system informat
 
 - **3-line menu (top right):** switch to the text menu, reload the tool lists, open the log folder, move the Live activity panel (Right / Left / Bottom / Hide), clear it, and pick a theme (30, numbered).
   The panel's edge can be dragged to make it bigger or smaller; the **Move** button on the panel cycles its position.
-- **Title bar:** this PC's model, serial, CPU, RAM, storage, graphics and Windows version with **Copy serial** / **Copy all**. The quick facts appear first, memory / drives / graphics a moment later.
+- **Title bar:** this PC's model, serial, CPU, RAM, storage, graphics and Windows version with a small copy icon beside the serial number (the full **Copy all** is on the System information page). It also shows the processor's code name (for example Comet Lake, Tiger Lake, Zen 4). The quick facts appear first, memory / drives / graphics a moment later.
 - **Live activity** is a plain, fast PowerShell-style log (a text box, so it stays quick even when a tool prints a lot) of everything that runs: the commands started, steps, process IDs and whatever the PowerShell tools print. PowerShell tools run hidden - this panel is where you watch them.
 - **One-click setup** opens a tick-list: every tool, one section per menu, your defaults pre-ticked. Untick, tick extras, press Start (or "Run defaults now"). **Settings: choose** shows each Windows setting as a tick-box.
 - **Slow or busy PC:** the window runs at a slightly higher priority than its helpers, and the helpers start one at a time after the window is on screen. If a PC is very slow, set `"WarmHelper": false` in config.json.
@@ -118,6 +118,9 @@ The whole window works without a mouse. Press F1 in the window for this list.
 | K | Open the post-setup checklist |
 | L | Open the System Check |
 | C | Compact / comfortable layout |
+| / or Ctrl+F | Search all tools (the magnifier in the title bar expands). On the Apps tab it opens the winget search instead |
+| N | Notifications: finished tools pop up for 3 seconds, then are kept in this list (it has a Clear all button) |
+| I | System information, inside the window |
 | E (or Ctrl+E) | Open the Extra tab (your own tools from extra.json); its button on the left shows the letter E |
 
 A bright ring shows which button has the keyboard focus. It only appears while you use the keyboard, not after a mouse click.
