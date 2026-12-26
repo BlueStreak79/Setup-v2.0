@@ -1626,7 +1626,9 @@ function script:Update-GuiActivity {
     # Runs every 250 ms. It does a small, fixed amount of work each time, so the window always stays responsive.
     # (Collections of tools are only ever walked by index here - never converted with @() or piped.)
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    try { Update-GuiDisplayFit } catch { }                                          # the screen changed (a graphics driver, a resolution change)? fit the window now
+    try { Update-GuiDisplayFit } catch { }
+    if ($script:GuiBuildTask) { Update-GuiBuildTask }
+    elseif (-not $script:GuiBuildTried -and $script:GuiBootStep -ge 3) { Start-GuiBuildFetch }                                          # the screen changed (a graphics driver, a resolution change)? fit the window now
     if ($script:GuiBootStep -lt 3 -and (Get-Date) -ge $script:GuiBootDue) { Invoke-GuiBootStep }
     if ($script:GuiWarmDue -and (Get-Date) -ge $script:GuiWarmDue) {           # prepare the next waiting helper
         $script:GuiWarmDue = $null
@@ -2873,6 +2875,13 @@ function script:Show-GuiHome {
             else { [void]$tiles.Add((New-GuiHomeTile 'Restart' 'Not needed' ($h.Text + '  ' + $up).Trim() -1 'Good')) }
         } else { [void]$tiles.Add((New-GuiHomeTile 'Restart' '...' 'checking' -1 'Dim')) }
 
+        $bs = Get-GuiBuildStatus
+        if ($bs) {
+            $bRole = 'Good'; if ($bs.Level -eq 0) { $bRole = 'Warn' } elseif ($bs.Level -eq 2) { $bRole = 'Dim' }
+            $bTitle = $bs.Short; if ($bs.Level -eq 0 -and $bs.Newest) { $bTitle = ('-> ' + $bs.Newest) }
+            [void]$tiles.Add((New-GuiHomeTile 'Windows build' $bTitle $bs.Detail -1 $bRole))
+        }
+
         $h = Get-GuiHealth 'H.Drivers'
         if ($h) {
             if ($h.Pct -eq 0) { [void]$tiles.Add((New-GuiHomeTile 'Drivers' 'All good' 'No device is missing its driver' -1 'Good')) }
@@ -3476,6 +3485,8 @@ function script:Get-GuiChecklistItems {
     & $fromRow 'Antivirus' 'C.Defender' 'checking ...'
     & $fromRow 'BitLocker' 'C.BitLocker' 'checking ...'
     $h = Get-GuiHealth 'H.Net';     if ($h) { if ($h.Pct -ge 0) { [void]$items.Add(@('Internet', 1, $h.Text)) } else { [void]$items.Add(@('Internet', 0, $h.Text)) } }
+    $bs = Get-GuiBuildStatus
+    if ($bs) { [void]$items.Add(@('Windows build', [int]$bs.Level, $bs.Detail)) }
     $h = Get-GuiHealth 'H.Winget';  if ($h) { if ($h.Pct -eq 1) { [void]$items.Add(@('Winget', 1, $h.Text)) } else { [void]$items.Add(@('Winget', 0, $h.Text)) } }
     $h = Get-GuiHealth 'H.Disk';    if ($h) { if ($h.Pct -lt 90) { [void]$items.Add(@('System drive space', 1, $h.Text)) } else { [void]$items.Add(@('System drive space', 0, ('Almost full: ' + $h.Text))) } }
     $h = Get-GuiHealth 'H.Battery'
@@ -6144,7 +6155,16 @@ function script:Show-GuiSysTiles {
             $text.MaxWidth = 330
             $text.TextTrimming = 'CharacterEllipsis'
             $text.VerticalAlignment = 'Center'
-            if ($label -eq 'Serial number') {
+            $chipBuild = $null
+            if ($label -eq 'Version') { $chipBuild = Get-GuiBuildStatus }
+            if ($chipBuild) {
+                $tile.ToolTip = ('{0}: {1}{2}{3}: {4}' -f $label, $value, [Environment]::NewLine, $chipBuild.Short, $chipBuild.Detail)
+                if ($chipBuild.Level -eq 0) { $text.Text = ($value + '   ->  ' + $(if ($chipBuild.Newest) { $chipBuild.Newest } else { $chipBuild.NewestOs })) }
+            }
+            if ($chipBuild -and $chipBuild.Level -eq 0) {
+                $text.FontWeight = [Windows.FontWeights]::SemiBold
+                $text.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Warn')
+            } elseif ($label -eq 'Serial number') {
                 $text.FontWeight = [Windows.FontWeights]::Bold
                 $text.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Accent')
             } else {
@@ -7180,7 +7200,7 @@ function script:Show-GuiSystemInfo {
         @('MEMORY', 'ram', @('Memory', '@RAMNOW', '@RAMSLOTS')),
         @('STORAGE', 'disk', @('Storage', '@DISK')),
         @('GRAPHICS AND SCREEN', 'screen', @('Graphics', '@SCREEN')),
-        @('WINDOWS', 'windows', @('Windows', 'Version', 'Installed', 'Last boot', '@UPTIME', 'User', 'Domain', 'Time zone')),
+        @('WINDOWS', 'windows', @('Windows', 'Version', '@BUILD', 'Installed', 'Last boot', '@UPTIME', 'User', 'Domain', 'Time zone')),
         @('NETWORK AND BATTERY', 'wifi', @('@NET', '@ADAPTERS', '@BATTERY'))
     )
     foreach ($sec in $sections) {
@@ -7204,6 +7224,14 @@ function script:Show-GuiSystemInfo {
                 }
                 '@UPTIME'   { $h = Get-GuiHealth 'H.Uptime'; if ($h) { [void]$rows.Add(@('Running for', ([string]$h.Text -replace '^Up\s*', ''))) } }
                 '@NET'      { $h = Get-GuiHealth 'H.Net'; if ($h) { [void]$rows.Add(@('Internet', [string]$h.Text)) } }
+                '@BUILD'    {
+                    $bs = Get-GuiBuildStatus
+                    if ($bs) {
+                        [void]$rows.Add(@('Build check', ('{0}   {1}' -f $bs.Short, $bs.Detail).Trim()))
+                        if ($bs.Newest) { [void]$rows.Add(@('Latest for this version', [string]$bs.Newest)) }
+                        [void]$rows.Add(@(('Newest ' + $bs.OsName), [string]$bs.NewestOs))
+                    } elseif (-not $script:GuiBuilds) { [void]$rows.Add(@('Build check', 'Loading the newest build list ...')) }
+                }
                 '@ADAPTERS' {
                     $adText = & $get 'Network adapters'
                     $ai = 0
@@ -7345,6 +7373,82 @@ function script:Update-GuiDisplayFit {
     if ($key -eq $script:GuiAreaKey) { return }
     Set-GuiWindowFit
     Write-Log ('Screen changed: usable area is now {0} x {1}; the window was fitted to it.' -f [int]$area.Width, [int]$area.Height) 'INFO'
+}
+
+# ---------------------------------------------------------------- is Windows on the newest build?
+function script:Start-GuiBuildFetch {
+    # Downloads windows-builds.json (your repository, refreshed daily by GitHub) in the background. Nothing waits for it.
+    if ($script:GuiBuildTried) { return }
+    $script:GuiBuildTried = $true
+    try {
+        $url = [string](Get-Prop $script:Config 'BuildList' '{Base}/windows-builds.json')
+        if (-not $url) { return }
+        $url = Add-CacheBuster (Expand-Vars $url)
+        $client = New-Object Net.WebClient
+        $client.Encoding = [Text.Encoding]::UTF8
+        $script:GuiBuildTask = $client.DownloadStringTaskAsync([uri]$url)
+    } catch { Write-Log ('Build list: ' + $_.Exception.Message) 'WARN' }
+}
+
+function script:Update-GuiBuildTask {
+    # Called from the window timer: picks up the finished download.
+    $task = $script:GuiBuildTask
+    if (-not $task -or -not $task.IsCompleted) { return }
+    $script:GuiBuildTask = $null
+    try {
+        if ($task.IsFaulted -or $task.IsCanceled) { Write-Log 'Build list: could not be downloaded (offline?).' 'WARN'; return }
+        $obj = ([string]$task.Result).TrimStart([char]0xFEFF) | ConvertFrom-Json
+        $map = @{}
+        foreach ($prop in $obj.Builds.PSObject.Properties) {
+            $b = [string]$prop.Value.Build
+            if ($b -match '^\d{5}\.\d+$') { $map[[string]$prop.Name] = @{ Name = [string]$prop.Value.Name; Build = $b; Kb = [string]$prop.Value.Kb; Date = [string]$prop.Value.Date } }
+        }
+        if ($map.Count -eq 0) { return }
+        $script:GuiBuilds = @{ Map = $map; Latest10 = [string]$obj.Latest.'10'; Latest11 = [string]$obj.Latest.'11'; Updated = [string]$obj.Updated }
+        Write-Log ('Build list: {0} versions (updated {1})' -f $map.Count, $script:GuiBuilds.Updated)
+        if ($script:GuiHome) { Show-GuiHome }
+        elseif (Test-GuiPageIs '__SYS') { Show-GuiSystemInfo }
+        if ($script:GuiSysMap -and $script:GuiSysMap.Count -gt 0) { Show-GuiSysTiles }
+    } catch { Write-Log ('Build list: ' + $_.Exception.Message) 'WARN' }
+}
+
+function script:Get-GuiBuildStatus {
+    # Compares this PC's build with the newest one. Returns $null until both are known, otherwise
+    #   Level 1 = up to date, 0 = an update is available (or the version is old), 2 = up to date but a newer version of Windows exists
+    #   Short (a word or two), Detail (one line), Current, Newest (for this version), NewestOs (newest Windows 10 / 11 build)
+    $b = $script:GuiBuilds
+    if (-not $b -or -not $script:GuiSysMap -or -not $script:GuiSysMap.Contains('Version')) { return $null }
+    if (([string]$script:GuiSysMap['Version']) -notmatch 'build (\d{5})\.(\d+)') { return $null }
+    $major = [string]$Matches[1]
+    $rev = [int]$Matches[2]
+    $current = '{0}.{1}' -f $major, $rev
+    $osName = 'Windows 10'; $newestOs = [string]$b.Latest10
+    if ([int]$major -ge 22000) { $osName = 'Windows 11'; $newestOs = [string]$b.Latest11 }
+    if (-not $newestOs) { return $null }
+    $osMajor = ($newestOs -split '\.')[0]
+    $r = @{ Current = $current; NewestOs = $newestOs; OsName = $osName; Newest = ''; Level = 1; Short = 'Up to date'; Detail = '' }
+    if ($b.Map.ContainsKey($major)) {
+        $newest = [string]$b.Map[$major].Build
+        $r.Newest = $newest
+        $newestRev = [int](($newest -split '\.')[1])
+        $kb = [string]$b.Map[$major].Kb
+        $vname = [string]$b.Map[$major].Name
+        if ($rev -lt $newestRev) {
+            $r.Level = 0; $r.Short = 'Update available'
+            $r.Detail = ('This PC {0}  ->  latest {1}' -f $current, $newest)
+            if ($kb) { $r.Detail += ('  ({0})' -f $kb) }
+            if ($major -ne $osMajor) { $r.Detail += ('.  Newest {0}: {1}' -f $osName, $newestOs) }
+        } elseif ($major -ne $osMajor) {
+            $r.Level = 2; $r.Short = 'Latest for its version'
+            $r.Detail = ('{0} is the latest for {1}.  Newest {2}: {3}' -f $current, $vname, $osName, $newestOs)
+        } else {
+            $r.Detail = ('{0} is the latest {1} build' -f $current, $osName)
+        }
+    } else {
+        $r.Level = 0; $r.Short = 'Old version'
+        $r.Detail = ('Build {0} is not a current {1} version.  Newest {1}: {2}' -f $current, $osName, $newestOs)
+    }
+    return $r
 }
 
 $script:GuiXaml = @'
