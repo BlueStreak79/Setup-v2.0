@@ -334,6 +334,39 @@
           "Args": "-Mode Restore",
           "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
+        },
+        {
+          "Id": "DEFSTATUS",
+          "Name": "Defender status",
+          "Desc": "Shows whether real-time protection is on (changes nothing)",
+          "Group": "Defender",
+          "Type": "ps1",
+          "Url": "{Scripts}/Defender.ps1",
+          "Args": "-Mode Status",
+          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
+          "InOneClick": false
+        },
+        {
+          "Id": "DEFOFF",
+          "Name": "Defender: real-time off",
+          "Desc": "Turns real-time protection off (blocked if Tamper Protection is on)",
+          "Group": "Defender",
+          "Type": "ps1",
+          "Url": "{Scripts}/Defender.ps1",
+          "Args": "-Mode Off",
+          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
+          "InOneClick": false
+        },
+        {
+          "Id": "DEFON",
+          "Name": "Defender: real-time on",
+          "Desc": "Turns real-time protection back on",
+          "Group": "Defender",
+          "Type": "ps1",
+          "Url": "{Scripts}/Defender.ps1",
+          "Args": "-Mode On",
+          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
+          "InOneClick": false
         }
       ]
     },
