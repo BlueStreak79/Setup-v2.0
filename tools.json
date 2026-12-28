@@ -354,9 +354,10 @@
           "Type": "ps1",
           "Url": "{Scripts}/Defender.ps1",
           "Args": "-Mode Off",
-          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
           "InOneClick": true,
-          "Step": 1
+          "OneClick": true,
+          "Step": 1,
+          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976"
         },
         {
           "Id": "DEFON",
@@ -366,9 +367,10 @@
           "Type": "ps1",
           "Url": "{Scripts}/Defender.ps1",
           "Args": "-Mode On",
-          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
           "InOneClick": true,
-          "Step": 2
+          "OneClick": true,
+          "Step": 2,
+          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976"
         },
         {
           "Id": "TOADD",
