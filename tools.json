@@ -246,7 +246,7 @@
           ],
           "OneClick": false,
           "OneClickArgs": "-RunDefaults -Silent",
-          -
+          "Step": 2
         },
         {
           "Id": "DEBLOAT10",
