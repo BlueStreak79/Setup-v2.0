@@ -367,6 +367,28 @@
           "Args": "-Mode On",
           "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
           "InOneClick": false
+        },
+        {
+          "Id": "TOADD",
+          "Name": "Right-click: add Take Ownership",
+          "Desc": "Adds \"Take Ownership\" to the menu of files and folders",
+          "Group": "Right-click menu",
+          "Type": "ps1",
+          "Url": "{Scripts}/TakeOwnership.ps1",
+          "Args": "-Mode Add",
+          "Sha256": "c5ae9f684cc2e200a36940308b92d511ff73797656d3186ce96fed107507e15b",
+          "InOneClick": false
+        },
+        {
+          "Id": "TOREMOVE",
+          "Name": "Right-click: remove Take Ownership",
+          "Desc": "Removes it again",
+          "Group": "Right-click menu",
+          "Type": "ps1",
+          "Url": "{Scripts}/TakeOwnership.ps1",
+          "Args": "-Mode Remove",
+          "Sha256": "c5ae9f684cc2e200a36940308b92d511ff73797656d3186ce96fed107507e15b",
+          "InOneClick": false
         }
       ]
     },
