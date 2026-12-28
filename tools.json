@@ -49,7 +49,7 @@
           "Sha256": "b6bc60612503cd6896c4bca10e1410a16c87b6295d0fb351097cdc00e77dde6b",
           "OneClick": true,
           "OneClickArgs": "-All -NoElevate -NoRestartExplorer",
-          "Step": 2
+          "Step": 1
         },
         {
           "Id": "SETTINGSPICK",
@@ -246,7 +246,7 @@
           ],
           "OneClick": false,
           "OneClickArgs": "-RunDefaults -Silent",
-          "Step": 2
+          -
         },
         {
           "Id": "DEBLOAT10",
@@ -355,7 +355,8 @@
           "Url": "{Scripts}/Defender.ps1",
           "Args": "-Mode Off",
           "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
-          "InOneClick": false
+          "InOneClick": true,
+          "Step": 1
         },
         {
           "Id": "DEFON",
@@ -366,7 +367,8 @@
           "Url": "{Scripts}/Defender.ps1",
           "Args": "-Mode On",
           "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
-          "InOneClick": false
+          "InOneClick": true,
+          "Step": 2
         },
         {
           "Id": "TOADD",
