@@ -19,8 +19,7 @@
           "Desc": "Multi-Product Activator",
           "Type": "ps1",
           "Url": "https://get.activated.win",
-          "OneClick": true,
-          "Step": 1,
+          "OneClick": false,
           "Enabled": true
         },
         {
@@ -65,8 +64,9 @@
           "Type": "ps1",
           "Url": "https://github.com/BlueStreak79/Setup-v2.0/raw/refs/heads/main/scripts/Run_Off.ps1",
           "Icon": "key",
-          "OneClick": false,
+          "OneClick": true,
           "Enabled": true,
+          "Step": 2,
           "Sha256": "c281daf4aa977862b6d05f9b1f618c69771b9b375101d549ee6bbb9df1c436b1"
         }
       ]
