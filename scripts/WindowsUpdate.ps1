@@ -9,6 +9,10 @@
     -Mode Block      no automatic updates, but the Microsoft Store, Defender and winget keep working (the services stay available)
     -Mode BlockAll   hard block: the update services are switched off. The Store and some app installs will fail too
     -Mode Drivers    Windows Update stops offering drivers (everything else carries on)
+    -Mode Delay      big feature updates wait 365 days, quality updates wait 30 days (updates still arrive, just later)
+    -Mode Ask        Windows asks before it downloads or installs anything (nothing happens by itself; you can still update by hand)
+    -Mode NoRestart  Windows never restarts the PC by itself while someone is signed in
+    -Mode CheckNow   opens Windows Update and starts a check for updates right now (changes no settings)
     -Mode Restore    removes everything this script set and puts Windows Update back to its defaults
 
     The modes add up (for example Security then Drivers). Restore always undoes all of them.
@@ -16,7 +20,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Status', 'Security', 'Block', 'BlockAll', 'Drivers', 'Restore')]
+    [ValidateSet('Status', 'Security', 'Block', 'BlockAll', 'Drivers', 'Delay', 'Ask', 'NoRestart', 'CheckNow', 'Restore')]
     [string]$Mode = 'Status'
 )
 
@@ -144,12 +148,19 @@ function Show-Status {
     $lockTo = Get-PolicyValue $WuPolicy 'TargetReleaseVersionInfo'
     $noAuto = Get-PolicyValue $AuPolicy 'NoAutoUpdate'
     $drv = Get-PolicyValue $WuPolicy 'ExcludeWUDriversInQualityUpdate'
+    $defFeat = Get-PolicyValue $WuPolicy 'DeferFeatureUpdates'
+    $defQual = Get-PolicyValue $WuPolicy 'DeferQualityUpdates'
+    $auOpt = Get-PolicyValue $AuPolicy 'AUOptions'
+    $noReboot = Get-PolicyValue $AuPolicy 'NoAutoRebootWithLoggedOnUsers'
     $wuStart = Get-StartType 'wuauserv'
     $usoStart = Get-StartType 'UsoSvc'
     $medStart = Get-StartType 'WaaSMedicSvc'
     if ($lock -eq 1) { Write-Log ('Feature updates: held back - staying on {0}' -f $lockTo) 'WARN' } else { Write-Log 'Feature updates: normal' 'OK' }
     if ($noAuto -eq 1) { Write-Log 'Automatic updates: switched off by policy' 'WARN' } else { Write-Log 'Automatic updates: normal' 'OK' }
     if ($drv -eq 1) { Write-Log 'Drivers from Windows Update: not offered' 'WARN' } else { Write-Log 'Drivers from Windows Update: normal' 'OK' }
+    if ($defFeat -eq 1 -or $defQual -eq 1) { Write-Log ('Updates are delayed: feature updates {0} days, quality updates {1} days' -f (Get-PolicyValue $WuPolicy 'DeferFeatureUpdatesPeriodInDays'), (Get-PolicyValue $WuPolicy 'DeferQualityUpdatesPeriodInDays')) 'WARN' } else { Write-Log 'Update delay: none' 'OK' }
+    if ($noAuto -ne 1 -and $auOpt -eq 2) { Write-Log 'Updates: Windows asks before it downloads or installs' 'WARN' }
+    if ($noReboot -eq 1) { Write-Log 'Restarts: never by itself while someone is signed in' 'WARN' } else { Write-Log 'Restarts: normal' 'OK' }
     $names = @{ 2 = 'automatic'; 3 = 'manual'; 4 = 'DISABLED'; -1 = 'not found' }
     Write-Log ('Services: Windows Update = {0}, Update Orchestrator = {1}, Update Medic = {2}' -f $names[$wuStart], $names[$usoStart], $names[$medStart])
     $off = 0; $all = 0
@@ -159,7 +170,10 @@ function Show-Status {
     if ($wuStart -eq 4) { $verdict = 'HARD BLOCK: the update services are disabled (the Store and app installs may fail).' }
     elseif ($noAuto -eq 1) { $verdict = 'BLOCKED: no automatic updates. The Store, Defender and winget still work.' }
     elseif ($lock -eq 1) { $verdict = ('LOCKED to {0}: security updates continue, no new feature version.' -f $lockTo) }
+    elseif ($auOpt -eq 2) { $verdict = 'ASK FIRST: Windows asks before it downloads or installs updates.' }
+    elseif ($defFeat -eq 1 -or $defQual -eq 1) { $verdict = 'DELAYED: updates still come, but later than normal.' }
     elseif ($drv -eq 1) { $verdict = 'Windows Update works, but it does not offer drivers.' }
+    elseif ($noReboot -eq 1) { $verdict = 'Windows Update works, but it will not restart the PC by itself.' }
     Write-Log $verdict 'OK'
 }
 
@@ -211,10 +225,40 @@ switch ($Mode) {
         Show-Status
     }
 
+    'Delay' {
+        [void](Set-PolicyValue $WuPolicy 'DeferFeatureUpdates' 1)
+        [void](Set-PolicyValue $WuPolicy 'DeferFeatureUpdatesPeriodInDays' 365)
+        [void](Set-PolicyValue $WuPolicy 'DeferQualityUpdates' 1)
+        [void](Set-PolicyValue $WuPolicy 'DeferQualityUpdatesPeriodInDays' 30)
+        Write-Log 'Big feature updates now wait 365 days and quality updates wait 30 days. Updates are not stopped, only delayed.' 'OK'
+        Show-Status
+    }
+
+    'Ask' {
+        [void](Set-PolicyValue $AuPolicy 'NoAutoUpdate' 0)
+        [void](Set-PolicyValue $AuPolicy 'AUOptions' 2)
+        Write-Log 'Windows now asks before it downloads or installs updates. You can still update by hand from Settings. The Store keeps working.' 'OK'
+        Show-Status
+    }
+
+    'NoRestart' {
+        [void](Set-PolicyValue $AuPolicy 'NoAutoRebootWithLoggedOnUsers' 1)
+        Write-Log 'Windows will not restart the PC by itself while someone is signed in. Updates that need a restart wait for you.' 'OK'
+        Show-Status
+    }
+
+    'CheckNow' {
+        try { Start-Process 'ms-settings:windowsupdate-action' -ErrorAction Stop; Write-Log 'Windows Update is open and checking for updates now.' 'OK' }
+        catch {
+            try { Start-Process 'ms-settings:windowsupdate' -ErrorAction Stop; Write-Log 'Windows Update is open. Press "Check for updates".' 'OK' }
+            catch { Write-Log ('Could not open Windows Update: {0}' -f $_.Exception.Message) 'ERROR'; exit 1 }
+        }
+    }
+
     'Restore' {
         $removed = 0
-        foreach ($n in @('TargetReleaseVersion', 'TargetReleaseVersionInfo', 'ProductVersion', 'ExcludeWUDriversInQualityUpdate')) { if (Remove-PolicyValue $WuPolicy $n) { $removed++ } }
-        foreach ($n in @('NoAutoUpdate', 'AUOptions')) { if (Remove-PolicyValue $AuPolicy $n) { $removed++ } }
+        foreach ($n in @('TargetReleaseVersion', 'TargetReleaseVersionInfo', 'ProductVersion', 'ExcludeWUDriversInQualityUpdate', 'DeferFeatureUpdates', 'DeferFeatureUpdatesPeriodInDays', 'DeferQualityUpdates', 'DeferQualityUpdatesPeriodInDays')) { if (Remove-PolicyValue $WuPolicy $n) { $removed++ } }
+        foreach ($n in @('NoAutoUpdate', 'AUOptions', 'NoAutoRebootWithLoggedOnUsers')) { if (Remove-PolicyValue $AuPolicy $n) { $removed++ } }
         Write-Log ('{0} policy value(s) removed.' -f $removed) 'OK'
         Reset-Services
         $t = Set-UpdateTasks $true
