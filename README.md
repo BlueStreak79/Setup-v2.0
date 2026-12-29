@@ -65,6 +65,35 @@ The window times its own work and writes any slow moment to the log as a `PERF:`
 
 Downloads are retried, can have backup links and are cached; files with a `Sha256` are checked before running (run Update-ToolHashes.ps1 after changing one - for extra.json: `.\Update-ToolHashes.ps1 -CatalogFile extra.json`). Logs: `C:\ProgramData\BlueSetup\logs`.
 
+## Tweaks menu: Windows Update, Defender and Take Ownership
+
+Each of these is a small standalone script in `scripts/` with its own cards in the Tweaks menu (cards are grouped under a heading). All of them need administrator rights, print `[OK]` / `[WARN]` / `[ERROR]` lines in Live activity, and none of them is part of the one-click list unless you turn that on.
+
+**Windows Update** (`WindowsUpdate.ps1 -Mode ...`). The modes can be combined, and **Update: back to normal** undoes every one of them.
+
+| Card | `-Mode` | What it does |
+|---|---|---|
+| Update: show status | `Status` | Shows what is set now. Changes nothing |
+| Update: check now | `CheckNow` | Opens Windows Update and starts a check. Changes no setting |
+| Update: keep this version | `Security` | Stays on this Windows version: security fixes keep coming, no big new version |
+| Update: delay | `Delay` | New versions wait 365 days, quality updates wait 30 days |
+| Update: ask first | `Ask` | Windows asks before it downloads or installs anything |
+| Update: no auto restart | `NoRestart` | No restart by itself while someone is signed in |
+| Update: no drivers | `Drivers` | Windows Update stops offering drivers |
+| Update: stop, Store works | `Block` | No automatic updates; the Microsoft Store, Defender and winget keep working (the services stay on manual) |
+| Update: stop completely | `BlockAll` | Hard block: the update services are disabled, so the Store and app installs fail |
+| Update: back to normal | `Restore` | Removes every setting above and puts the services back as they were |
+
+The scripts use the standard Windows Update policy keys under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`. The original start type of each update service is remembered in `HKLM\SOFTWARE\BlueSetup\WindowsUpdate` so Restore puts it back exactly. Windows can re-enable some update scheduled tasks by itself after a feature update.
+
+**Defender** (`Defender.ps1 -Mode Status|Off|On`). **Defender OFF** and **Defender ON** switch real-time protection. If Tamper Protection is on, Windows refuses; the script says so and opens the Windows Security page. It never tries to bypass Tamper Protection. On Home, the **DEFENDER** tile shows the live state (read every couple of seconds, with the Tamper Protection state) and has an on/off switch that runs the same two tools. The switch always shows what Windows reports, and is greyed out when the PC is not run as administrator or another antivirus is in charge. In `tools.json` the two cards are ticked in the one-click list as step 1 (off) and step 2 (on); change `"OneClick"` or `"Step"` to suit.
+
+**Take Ownership** (`TakeOwnership.ps1 -Mode Status|Add|Remove`). Adds or removes the "Take Ownership" entry in the right-click menu of files and folders. Remove also clears copies of the entry made by other tools, but only entries whose menu text is exactly "Take Ownership".
+
+## Windows build check
+
+Home shows a **Windows build** tile, and the Version chip in the title bar gets an arrow when a newer build exists. The newest build numbers for Windows 10 and Windows 11 come from `windows-builds.json`, which the workflow `windows-builds.yml` rebuilds every day from Microsoft's release-health pages (the file is then used by every PC, so nothing is stored on the PC). `config.json` has the link as `"BuildList"`. Preview versions that are not an upgrade path (for example 26H1) are left out of "newest Windows 11".
+
 ## Network menu (NetDoctor.ps1)
 
 `NetDoctor.ps1` is switch-driven and never asks questions: `-Report`, `-AutoFix`, `-QuickRepair`, `-FullRepair`, `-SpeedTest`, `-DnsCloudflare`, `-Sfc`, `-Dism` and more (see the top of the file). The Network menu has ready cards for the common jobs and a tick-list ("Network doctor: choose") for any mix. Run it with no switch and it only shows the connection report. To add your own card, copy one of the Network entries in tools.json and change `Args`.
@@ -88,10 +117,11 @@ Run.ps1, Gui.ps1            the launcher and the window (these two stay at the t
 config.json, tools.json,    settings and tool lists (extra.json is yours)
 extra.json, extra.example.json
 Update-ToolHashes.ps1       local hash updater (the GitHub Action does the same online)
-scripts/                    the helper scripts: NetDoctor, OemActivate, Settings, SystemInfo, Winget
+scripts/                    the helper scripts: NetDoctor, OemActivate, Settings, SystemInfo, Winget, WindowsUpdate, Defender, TakeOwnership
 apps/                       the programs: Ninite, the Office installers, LCDtest, MemTest64 ...
 docs/                       notes and charts
-.github/workflows/          pin-hashes.yml (keeps the pinned hashes right); organize-files.yml (one-time mover)
+.github/workflows/          pin-hashes.yml (keeps the pinned hashes right); apps-index.yml (app list, weekly); windows-builds.yml (newest Windows builds, daily)
+.github/scripts/            the Python helpers those workflows run
 ```
 
 Tool links use `{Scripts}` and `{Apps}`, which `config.json` points at `scripts/` and `apps/`. To move a folder later, change those two lines and nothing else. A link to a file at the top of the repository uses `{Base}/name`.
@@ -135,7 +165,7 @@ The HARDWARE row on Home shows the total storage (SSD / HDD / NVMe), the memory,
 
 The window opens on a Home page that behaves like a small Task Manager.
 
-- **LIVE tiles** update in place every second, with a 60-second graph: CPU (percentage, speed, cores, process count), Memory (used, type and speed, slots), Disk (activity of all disks together, plus space on every fixed or removable drive, with each disk's type and health on hover), Network (download and upload speed on one graph, local and public IP address, internet check) and Battery (percentage, charging state, time left, type and health in one tile). A desktop PC shows "None" for the battery.
+- **LIVE tiles** update in place every second, with a 60-second graph: CPU (percentage, speed, cores, process count), Memory (used, type and speed, slots), Disk (activity of all disks together, plus space on every fixed or removable drive, with each disk's type and health on hover), Network (download and upload speed on one graph, local and public IP address, internet check) Battery (percentage, charging state, time left, type and health in one tile) and Defender (real-time protection on or off, Tamper Protection, with a switch to turn it on or off). A desktop PC shows "None" for the battery.
 - **CHECKS** (Windows licence, winget, pending restart) are read by a helper in the background. **Refresh** reads them again, and they also refresh after every tool finishes.
 - **Needs attention** appears only when something is wrong, with fix buttons (for example "Auto fix connection" when there is no internet).
 - **Quick start** buttons and a list of what has run in this session.

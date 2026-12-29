@@ -20,9 +20,13 @@ you accept that tool's own terms.
 | Win11Debloat | Raphire | Run from the author's own link | MIT; see the author's repository |
 | Chris Titus Tech WinUtil | Chris Titus Tech | Run from the author's own link | MIT; see the author's repository |
 | Speedtest CLI | Ookla | Downloaded from Ookla at run time into a temp folder and deleted afterwards; never stored in this repository | Ookla's licence and privacy terms, which the tool shows when accepted |
-| Windows10Debloater (Sycnex) | Sycnex | Only if you add it yourself | See the author's repository |
+| Windows10Debloater (Sycnex) | Sycnex | Run from the author's own link (Windows10DebloaterGUI.ps1) | MIT; see the author's repository |
+| Windows Update, Microsoft Defender and Take Ownership cards (`scripts/WindowsUpdate.ps1`, `Defender.ps1`, `TakeOwnership.ps1`) | Microsoft | Only change settings that are built into Windows (update policies, Defender preferences, a right-click menu entry). Nothing is downloaded | Microsoft's Windows terms. Defender's Tamper Protection is respected and never bypassed |
+| Newest Windows build numbers (`windows-builds.json`) | Microsoft | A daily GitHub workflow reads the public release-health pages and keeps only the version and build numbers | Microsoft's website terms; no Microsoft text or logos are copied |
+| Public IP address on Home | ipify.org, ifconfig.me, icanhazip.com | Asked for this PC's public address, at most every 5 minutes and only while Home is open. Nothing is stored | Each service's own terms |
+| App icons on the Apps tab | Google (favicon service) and each app's own website | The icon of an app's website is fetched in the background and not stored | Icons belong to their owners; Google's terms for the favicon service |
 | Small utilities in `Apps/` (LCDtest, Camera, AquaKeyTest, MemTest64, BatteryInfoView, OemKey, ShowKeyPlus, lusrmgr, Office installers) | Their own authors | Starts the program | See the table below |
-| Small icons in the window (`Gui.ps1`) | Pictogrammers (Material Design Icons) | The outline shapes of about 45 icons are built into `Gui.ps1` | Apache License 2.0 (https://github.com/Templarian/MaterialDesign). Copyright the Pictogrammers contributors. |
+| Small icons in the window (`Gui.ps1`) | Pictogrammers (Material Design Icons) | The shapes of about 70 icons are built into `Gui.ps1` | Apache License 2.0 (https://github.com/Templarian/MaterialDesign). Copyright the Pictogrammers contributors. |
 
 ## Programs stored in this repository (`Apps/`)
 

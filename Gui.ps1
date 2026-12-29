@@ -1830,14 +1830,18 @@ function script:New-GuiCard {
     $name = New-Object Windows.Controls.TextBlock
     Set-GuiIconText $name ([string]$tool.Name) (Get-GuiToolIconKey $Key 'dot') 17 'Group'
     $name.FontWeight = [Windows.FontWeights]::SemiBold
-    $name.TextTrimming = 'CharacterEllipsis'
+    $name.TextWrapping = 'Wrap'                      # a long name goes on a second line instead of being cut off
+    $name.MaxHeight = 40
+    $name.ToolTip = [string]$tool.Name
     $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
     [void]$stack.Children.Add($name)
 
     $desc = New-Object Windows.Controls.TextBlock
     $desc.Text = [string](Get-Prop $tool 'Desc' '')
     $desc.FontSize = 12
-    $desc.TextTrimming = 'CharacterEllipsis'
+    $desc.TextWrapping = 'Wrap'                      # the description sits under the title, up to three lines
+    $desc.MaxHeight = 50
+    $desc.ToolTip = [string](Get-Prop $tool 'Desc' '')
     $desc.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
     [void]$stack.Children.Add($desc)
     if ($script:GuiCompact) { $desc.Visibility = 'Collapsed'; $card.ToolTip = [string](Get-Prop $tool 'Desc' '') }
@@ -2001,6 +2005,8 @@ try { $baseMhz = [double]((Get-CimInstance -ClassName Win32_Processor | Select-O
 $loop = 0
 $procs = 0
 $addr = $null
+$defState = ''
+$defTamper = ''
 while ($true) {
     if ($ParentPid -gt 0 -and ($loop % 5) -eq 0) {
         if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }      # the window is gone: stop
@@ -2026,6 +2032,22 @@ while ($true) {
     if ($script:ext) { [void]$out.Add('ext=' + $script:ext) }
     if (($loop % 5) -eq 0) { $procs = [Diagnostics.Process]::GetProcesses().Length }
     if ($procs -gt 0) { [void]$out.Add('procs=' + $procs) }
+    if (($loop % 2) -eq 1) {                                   # Windows Defender: real-time protection and Tamper Protection (about 2 seconds old at most)
+        try {
+            $mp = Get-CimInstance -Namespace 'root/Microsoft/Windows/Defender' -ClassName MSFT_MpComputerStatus -ErrorAction Stop | Select-Object -First 1
+            if ($mp) {
+                $mode = ''
+                try { $mode = [string]$mp.AMRunningMode } catch { }
+                if ($mode -and $mode -notmatch '^Normal') { $defState = 'other' }
+                elseif ($mp.RealTimeProtectionEnabled) { $defState = 'on' }
+                else { $defState = 'off' }
+                $defTamper = ''
+                try { if ($null -ne $mp.IsTamperProtected) { $defTamper = [string][int][bool]$mp.IsTamperProtected } } catch { }
+            } else { $defState = 'none' }
+        } catch { $defState = 'none' }
+    }
+    if ($defState) { [void]$out.Add('def=' + $defState) }
+    if ($defTamper -ne '') { [void]$out.Add('tamper=' + $defTamper) }
     try {
         $tmp = $OutFile + '.tmp'
         [IO.File]::WriteAllLines($tmp, [string[]]$out.ToArray())
@@ -2185,6 +2207,124 @@ function script:New-GuiHomeTile {
     }
     $tile.Child = $stack
     return $tile
+}
+
+function script:Set-GuiDefSwitch {
+    # The little on/off switch on the Defender tile: green and to the right = real-time protection on.
+    param([bool]$On, [bool]$Enabled, [string]$Tip)
+    $ui = $script:GuiDefUi
+    if (-not $ui) { return }
+    if ($ui.On -ne $On -or $null -eq $ui.On) {
+        if ($On) { $ui.Track.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Good'); $ui.Knob.HorizontalAlignment = 'Right' }
+        else { $ui.Track.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Dim'); $ui.Knob.HorizontalAlignment = 'Left' }
+        $ui.On = $On
+    }
+    if ($ui.Enabled -ne $Enabled -or $null -eq $ui.Enabled) {
+        if ($Enabled) { $ui.Track.Opacity = 1.0; $ui.Track.Cursor = [Windows.Input.Cursors]::Hand } else { $ui.Track.Opacity = 0.4; $ui.Track.Cursor = [Windows.Input.Cursors]::Arrow }
+        $ui.Enabled = $Enabled
+    }
+    if ($ui.Track.ToolTip -ne $Tip) { $ui.Track.ToolTip = $Tip }
+}
+
+function script:New-GuiDefenderTile {
+    # The DEFENDER tile on Home: real-time protection (read live by the helper) and a switch that turns it on or off.
+    $tile = New-Object Windows.Controls.Border
+    $tile.Width = 196
+    $tile.CornerRadius = New-Object Windows.CornerRadius 10
+    $tile.Padding = New-Object Windows.Thickness 10, 7, 10, 8
+    $tile.Margin = New-Object Windows.Thickness 0, 0, 8, 8
+    $tile.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card')
+    $stack = New-Object Windows.Controls.StackPanel
+
+    $t = New-Object Windows.Controls.TextBlock
+    Set-GuiIconText $t 'DEFENDER' 'shield' 13 'Group'
+    $t.FontSize = 10
+    $t.FontWeight = [Windows.FontWeights]::SemiBold
+    $t.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($t)
+
+    $row = New-Object Windows.Controls.DockPanel
+    $row.LastChildFill = $true
+    $row.Margin = New-Object Windows.Thickness 0, 1, 0, 0
+
+    $track = New-Object Windows.Controls.Border
+    $track.Width = 44; $track.Height = 22
+    $track.CornerRadius = New-Object Windows.CornerRadius 11
+    $track.VerticalAlignment = 'Center'
+    $track.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Dim')
+    $knob = New-Object Windows.Shapes.Ellipse
+    $knob.Width = 16; $knob.Height = 16
+    $knob.Margin = New-Object Windows.Thickness 3, 0, 3, 0
+    $knob.VerticalAlignment = 'Center'
+    $knob.HorizontalAlignment = 'Left'
+    $knob.Fill = [Windows.Media.Brushes]::White
+    $track.Child = $knob
+    $track.Add_MouseLeftButtonUp({ param($s, $e) $e.Handled = $true; try { Invoke-GuiDefenderToggle } catch { Write-Log ('Defender switch: ' + $_.Exception.Message) 'WARN' } })
+    [Windows.Controls.DockPanel]::SetDock($track, 'Right')
+    [void]$row.Children.Add($track)
+
+    $v = New-Object Windows.Controls.TextBlock
+    $v.Text = '...'
+    $v.FontSize = 22
+    $v.FontWeight = [Windows.FontWeights]::Bold
+    $v.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+    [void]$row.Children.Add($v)
+    [void]$stack.Children.Add($row)
+
+    $s = New-Object Windows.Controls.TextBlock
+    $s.Text = ' '
+    $s.FontSize = 11
+    $s.TextTrimming = 'CharacterEllipsis'
+    $s.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$stack.Children.Add($s)
+
+    Set-GuiTileClick $tile 'def'
+    $tile.Child = $stack
+    $script:GuiLive['def'] = @{ Value = $v; Sub = $s; Line = $null; Line2 = $null; Fill = $null; Bar = $null; Role = 'Text'; W = 0; H = 0; Tile = $tile }
+    $script:GuiDefUi = @{ Track = $track; Knob = $knob; On = $null; Enabled = $null }
+    if ($script:GuiDefLastM) { Update-GuiDefenderTile $script:GuiDefLastM }          # a redraw never flashes empty
+    return $tile
+}
+
+function script:Update-GuiDefenderTile {
+    # Called every second with the helper's values. The switch always shows what Windows reports, never a guess.
+    param($M)
+    if (-not $script:GuiLive['def'] -or -not $script:GuiDefUi) { return }
+    $script:GuiDefLastM = $M
+    $state = ''; $tamper = ''
+    if ($M.ContainsKey('def')) { $state = [string]$M['def'] }
+    if ($M.ContainsKey('tamper')) { $tamper = [string]$M['tamper'] }
+    $script:GuiDefState = $state
+    $script:GuiDefTamper = $tamper
+    $busy = $false
+    for ($i = 0; $i -lt $script:GuiJobs.Count; $i++) { $k = [string]$script:GuiJobs[$i].Key; if ($k -eq 'DEFOFF' -or $k -eq 'DEFON') { $busy = $true } }
+    if ($null -eq $script:GuiDefAdmin) { $script:GuiDefAdmin = [bool](Test-IsAdmin) }
+
+    $tamperLine = ''
+    if ($tamper -eq '1') { $tamperLine = "`nTamper Protection is on" } elseif ($tamper -eq '0') { $tamperLine = "`nTamper Protection is off" }
+    $value = '--'; $sub = 'Reading ...'; $role = 'Dim'; $on = $false; $enabled = $false; $tip = 'Reading the Defender status ...'
+    if ($state -eq 'on') { $value = 'ON'; $sub = 'Real-time protection' + $tamperLine; $role = 'Good'; $on = $true; $enabled = $true; $tip = 'Real-time protection is ON. Click to turn it off.' }
+    elseif ($state -eq 'off') { $value = 'OFF'; $sub = 'Real-time protection' + $tamperLine; $role = 'Warn'; $enabled = $true; $tip = 'Real-time protection is OFF. Click to turn it on.' }
+    elseif ($state -eq 'other') { $value = 'Other AV'; $sub = "Another antivirus is in charge`nDefender is passive"; $tip = 'Another antivirus is in charge, so Defender is passive.' }
+    elseif ($state -eq 'none') { $value = 'N/A'; $sub = "Defender is not available`non this PC"; $tip = 'Windows Defender is not available on this PC.' }
+    if ($enabled -and -not $script:GuiDefAdmin) { $enabled = $false; $tip = 'Needs administrator rights. Start the setup as administrator.' }
+    if ($enabled -and (-not $script:Catalog.Contains('DEFOFF') -or -not $script:Catalog.Contains('DEFON'))) { $enabled = $false; $tip = 'The Defender tools are not in the tool list (press Reload tool lists).' }
+    if ($busy) { $enabled = $false; $sub = "Working ...`nsee Live activity"; $tip = 'Working ...' }
+    Set-GuiLive 'def' $value $sub $role
+    $script:GuiLive['def'].Tile.ToolTip = $tip
+    $script:GuiDefWhy = ''
+    if (-not $enabled) { $script:GuiDefWhy = $tip }
+    Set-GuiDefSwitch $on $enabled $tip
+    $script:GuiDefUi.Enabled = $enabled
+}
+
+function script:Invoke-GuiDefenderToggle {
+    # The switch was clicked: run the same tool as the Defender ON / OFF cards (so the log, the notice and Tamper Protection handling are the same).
+    if (-not $script:GuiDefUi -or -not $script:GuiDefUi.Enabled) {
+        if ($script:GuiDefWhy -and $script:GuiDefWhy -ne 'Working ...') { Add-GuiNotice 'Warn' ('Defender: ' + $script:GuiDefWhy) }
+        return
+    }
+    if ($script:GuiDefState -eq 'on') { Start-GuiAction 'DEFOFF' } else { Start-GuiAction 'DEFON' }
 }
 
 function script:New-GuiInfoTile {
@@ -2611,6 +2751,9 @@ function script:Update-GuiHomeLive {
         }
     } catch { }
 
+    # Defender: real-time protection from the helper; the switch on the tile turns it on or off
+    try { Update-GuiDefenderTile $m } catch { }
+
     # a change the attention list depends on: redraw the page once
     $signature = Get-GuiHomeSignature
     if ($null -eq $script:GuiHomeSig) { $script:GuiHomeSig = $signature }
@@ -2755,6 +2898,7 @@ function script:Show-GuiHome {
         [void]$liveWrap.Children.Add((New-GuiLiveTile 'net' 'NETWORK  download / upload' $true $true))
         $script:GuiLive['net'].Value.FontSize = 17
         [void]$liveWrap.Children.Add((New-GuiLiveTile 'bat' $batTitle $false))
+        [void]$liveWrap.Children.Add((New-GuiDefenderTile))
     } catch { Write-Log ('Home live tiles: ' + $_.Exception.Message) 'WARN' }
     [void]$page.Children.Add($liveWrap)
 
@@ -3430,6 +3574,16 @@ function script:Show-GuiTileDetail {
             }
             $h = Get-GuiHealth 'H.BatCycles'; if ($h) { & $add ('Charge cycles: ' + $h.Text) }
         }
+        'def' {
+            $st = [string]$script:GuiDefState
+            if ($st -eq 'on') { & $add 'Real-time protection: ON' } elseif ($st -eq 'off') { & $add 'Real-time protection: OFF' }
+            elseif ($st -eq 'other') { & $add 'Another antivirus is in charge; Windows Defender is passive.' }
+            elseif ($st -eq 'none') { & $add 'Windows Defender is not available on this PC.' }
+            if ($script:GuiDefTamper -eq '1') { & $add 'Tamper Protection: on (Windows will not let a script switch real-time protection off)' }
+            elseif ($script:GuiDefTamper -eq '0') { & $add 'Tamper Protection: off' }
+            $h = Get-GuiHealth 'C.Defender'; if ($h) { & $add ('Antivirus: ' + $h.Text) }
+            & $add 'Use the switch on the tile, or the Defender cards in the Tweaks menu.'
+        }
         'Windows licence' { $h = Get-GuiHealth 'H.Activation'; if ($h) { & $add $h.Text } }
         'Winget'          { $h = Get-GuiHealth 'H.Winget';     if ($h) { & $add $h.Text } }
         'Restart' {
@@ -3458,7 +3612,7 @@ function script:Show-GuiTileDetail {
     }
     if ($lines.Count -eq 0) { & $add 'No details yet - they appear when the PC check has finished (press Refresh).' }
     $title = $kind
-    if ($kind -eq 'cpu') { $title = 'Processor' } elseif ($kind -eq 'ram') { $title = 'Memory' } elseif ($kind -eq 'disk') { $title = 'Disks' } elseif ($kind -eq 'net') { $title = 'Network' } elseif ($kind -eq 'bat') { $title = 'Battery' }
+    if ($kind -eq 'cpu') { $title = 'Processor' } elseif ($kind -eq 'ram') { $title = 'Memory' } elseif ($kind -eq 'disk') { $title = 'Disks' } elseif ($kind -eq 'net') { $title = 'Network' } elseif ($kind -eq 'bat') { $title = 'Battery' } elseif ($kind -eq 'def') { $title = 'Defender' }
     Show-GuiDetail $Tile $title $lines.ToArray()
 }
 
