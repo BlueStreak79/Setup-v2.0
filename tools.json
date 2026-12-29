@@ -369,7 +369,7 @@
           "Args": "-Mode On",
           "InOneClick": true,
           "OneClick": true,
-          "Step": 2,
+          "Step": 3,
           "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976"
         },
         {
