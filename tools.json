@@ -255,7 +255,24 @@
           "Group": "Tweaks",
           "Type": "web",
           "Url": "https://raw.githubusercontent.com/Sycnex/Windows10Debloater/master/Windows10DebloaterGUI.ps1",
-          "Patch": [ { "Find": "\"*Nvidia*\"", "Replace": "\"Nvidia\"" }, { "Find": "FixWhitelistedApps", "Replace": "$null" }, { "Find": "Stop-Process Explorer.exe -Force", "Replace": "Stop-Process -Name explorer -Force" }, { "Find": "Start-Process Explorer.exe -Wait", "Replace": "if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }" } ],
+          "Patch": [
+            {
+              "Find": "\"*Nvidia*\"",
+              "Replace": "\"Nvidia\""
+            },
+            {
+              "Find": "FixWhitelistedApps",
+              "Replace": "$null"
+            },
+            {
+              "Find": "Stop-Process Explorer.exe -Force",
+              "Replace": "Stop-Process -Name explorer -Force"
+            },
+            {
+              "Find": "Start-Process Explorer.exe -Wait",
+              "Replace": "if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }"
+            }
+          ],
           "visible": true,
           "OneClick": true,
           "OneClickArgs": "-RunDefaults -Silent",
@@ -278,7 +295,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Status",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -290,7 +307,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode CheckNow",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -302,7 +319,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Security",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -314,7 +331,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Delay",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -326,7 +343,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Ask",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -338,7 +355,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode NoRestart",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -350,7 +367,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Drivers",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -362,7 +379,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Block",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -374,7 +391,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode BlockAll",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
@@ -386,7 +403,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Restore",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "a51faac87ecf0c1b0c1ab60a87c9e954925a69390ecff7728396364a98b85181",
           "InOneClick": false
         },
         {
