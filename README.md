@@ -36,7 +36,7 @@ A tool needs only four things:
 
 ## Menus
 
-The main screen: **F** one-click setup, **1-4** the menus, **I** system information. Inside a menu the tools are numbered 1, 2, 3 ... automatically - type the number. Menus are numbered by their order in tools.json.
+The main screen: **F** one-click setup, **1-4** the menus, **I** system information, **D** disk health. Inside a menu the tools are numbered 1, 2, 3 ... automatically - type the number. Menus are numbered by their order in tools.json.
 
 ## The window
 
@@ -89,6 +89,17 @@ The scripts use the standard Windows Update policy keys under `HKLM\SOFTWARE\Pol
 **Defender** (`Defender.ps1 -Mode Status|Off|On`). **Defender OFF** and **Defender ON** switch real-time protection. If Tamper Protection is on, Windows refuses; the script says so and opens the Windows Security page. It never tries to bypass Tamper Protection. On Home, the **DEFENDER** tile shows the live state (read every couple of seconds, with the Tamper Protection state) and has an on/off switch that runs the same two tools. The switch always shows what Windows reports, and is greyed out when the PC is not run as administrator or another antivirus is in charge. In `tools.json` the two cards are ticked in the one-click list as step 1 (off) and step 2 (on); change `"OneClick"` or `"Step"` to suit.
 
 **Take Ownership** (`TakeOwnership.ps1 -Mode Status|Add|Remove`). Adds or removes the "Take Ownership" entry in the right-click menu of files and folders. Remove also clears copies of the entry made by other tools, but only entries whose menu text is exactly "Take Ownership".
+
+## Disk health (menu, or the D key)
+
+A themed page with one card per drive. It is read in the background when you open the page (nothing runs at start-up, and nothing is ever written to a drive). Each card shows a verdict (Good, Fair, Poor, Bad) with a percentage, the reasons in plain words, the temperature, hours powered on, life left, data written and read, power cycles and unsafe shutdowns, and a button that opens the full SMART table.
+
+- **SATA drives:** the SMART table that Windows exposes (reallocated, pending and uncorrectable sectors, spin retries, wear and so on), with the drive's own failure limits and the "drive predicts failure" flag.
+- **NVMe drives:** the NVMe health log asked straight from the drive (percentage used, spare capacity, media errors, critical warnings, data units written and read, unsafe shutdowns).
+- **Everything else:** Windows' own storage counters and health status. USB cases and RAID controllers often hide the data; the card then says so and shows only the basic status.
+- **The percentage is an estimate:** it is made by this tool from the rules in `Get-DiskScore` (inside `Gui.ps1`), so it is not the same number as another disk program shows. It is not a performance score, and there is no surface scan.
+
+The Home Disks tile (click it) lists the drive verdicts once the page has been read, and the handover report includes them. If the page was never opened, the report says "not checked yet".
 
 ## Windows build check
 

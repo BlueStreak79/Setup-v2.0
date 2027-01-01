@@ -1056,6 +1056,344 @@ function Save-LaptopRows {
 }
 '@
 
+$script:GuiDiskCode = @'
+# ---- Disk health: SATA SMART (through WMI), the NVMe health log, and the counters Windows keeps. Read-only: nothing is ever written to a drive.
+$script:GuiSmartNames = @{
+    1 = 'Raw read error rate'; 2 = 'Throughput performance'; 3 = 'Spin-up time'; 4 = 'Start/stop count'; 5 = 'Reallocated sectors'
+    7 = 'Seek error rate'; 8 = 'Seek time performance'; 9 = 'Power-on hours'; 10 = 'Spin retry count'; 11 = 'Calibration retry count'
+    12 = 'Power cycle count'; 13 = 'Soft read error rate'; 171 = 'Program fail count'; 172 = 'Erase fail count'; 173 = 'Wear levelling count'
+    174 = 'Unexpected power loss count'; 175 = 'Program fail count (chip)'; 176 = 'Erase fail count (chip)'; 177 = 'Wear range delta'
+    179 = 'Used reserved blocks'; 180 = 'Unused reserved blocks'; 181 = 'Program fail count'; 182 = 'Erase fail count'; 183 = 'SATA downshift errors'
+    184 = 'End-to-end error'; 187 = 'Reported uncorrectable errors'; 188 = 'Command timeout'; 189 = 'High fly writes'; 190 = 'Airflow temperature'
+    191 = 'G-sense error rate'; 192 = 'Power-off retract count'; 193 = 'Load/unload cycle count'; 194 = 'Temperature'; 195 = 'Hardware ECC recovered'
+    196 = 'Reallocation events'; 197 = 'Pending sectors'; 198 = 'Offline uncorrectable sectors'; 199 = 'Interface CRC errors'
+    200 = 'Write error rate'; 201 = 'Soft read error rate'; 202 = 'Percent lifetime used'; 206 = 'Flying height'; 220 = 'Disk shift'
+    222 = 'Loaded hours'; 223 = 'Load retry count'; 224 = 'Load friction'; 225 = 'Load cycle count'; 226 = 'Load-in time'
+    231 = 'SSD life left'; 232 = 'Available reserved space'; 233 = 'Media wearout indicator'; 234 = 'Total erase count'
+    240 = 'Head flying hours'; 241 = 'Total LBAs written'; 242 = 'Total LBAs read'
+}
+
+function ConvertFrom-SmartTable {
+    # Turns the 512 bytes Windows gives for one SATA drive into a list of attributes (id, name, value, worst, limit, raw, state).
+    param($Data, $Limits)
+    $list = New-Object System.Collections.ArrayList
+    if (-not $Data -or $Data.Length -lt 362) { return ,$list }
+    $limit = @{}
+    if ($Limits -and $Limits.Length -ge 362) {
+        for ($o = 2; $o + 12 -le 362; $o += 12) { $lid = [int]$Limits[$o]; if ($lid -ne 0) { $limit[$lid] = [int]$Limits[$o + 1] } }
+    }
+    for ($o = 2; $o + 12 -le 362; $o += 12) {
+        $id = [int]$Data[$o]
+        if ($id -eq 0) { continue }
+        $raw = [uint64]0
+        for ($b = 5; $b -ge 0; $b--) { $raw = ($raw * 256) + [uint64]$Data[$o + 5 + $b] }
+        $cur = [int]$Data[$o + 3]
+        $worst = [int]$Data[$o + 4]
+        $thr = 0
+        if ($limit.ContainsKey($id)) { $thr = [int]$limit[$id] }
+        $pre = (([int]$Data[$o + 1]) -band 1) -eq 1
+        $name = 'Attribute ' + $id
+        if ($script:GuiSmartNames.ContainsKey($id)) { $name = [string]$script:GuiSmartNames[$id] }
+        $state = ''
+        if ($thr -gt 0 -and $cur -gt 0 -and $cur -le $thr) { $state = 'bad' }
+        elseif ($pre -and $thr -gt 0 -and $cur -gt 0 -and ($cur - $thr) -le 10) { $state = 'warn' }
+        if (($id -eq 5 -or $id -eq 196 -or $id -eq 197 -or $id -eq 198 -or $id -eq 10 -or $id -eq 184 -or $id -eq 187) -and $raw -gt 0 -and $state -ne 'bad') { $state = 'warn' }
+        [void]$list.Add(@{ Id = $id; Name = $name; Cur = $cur; Worst = $worst; Thr = $thr; Raw = $raw; State = $state })
+    }
+    return ,$list
+}
+
+function ConvertFrom-NvmeLog {
+    # The 512-byte NVMe "SMART / health" log page (NVMe standard, log id 2).
+    param($Log)
+    if (-not $Log -or $Log.Length -lt 200) { return $null }
+    $u64 = { param($off) [BitConverter]::ToUInt64($Log, $off) }
+    $kelvin = [int][BitConverter]::ToUInt16($Log, 1)
+    $tempC = $null
+    if ($kelvin -gt 0) { $tempC = $kelvin - 273 }
+    return @{
+        Critical = [int]$Log[0]; TempC = $tempC; Spare = [int]$Log[3]; SpareLimit = [int]$Log[4]; Used = [int]$Log[5]
+        Read = (& $u64 32); Written = (& $u64 48); Cycles = (& $u64 112); Hours = (& $u64 128); Unsafe = (& $u64 144)
+        MediaErrors = (& $u64 160); WarnTempMin = [int][BitConverter]::ToUInt32($Log, 192); CritTempMin = [int][BitConverter]::ToUInt32($Log, 196)
+    }
+}
+
+function Format-DiskBytes {
+    param($Bytes)
+    try {
+        $b = [double]$Bytes
+        if ($b -le 0) { return '' }
+        if ($b -ge 1e12) { return ('{0:0.#} TB' -f ($b / 1e12)) }
+        return ('{0:0} GB' -f ($b / 1e9))
+    } catch { return '' }
+}
+
+function Get-DiskScore {
+    # Our own 0-100 estimate of how healthy a drive is, and the reasons in plain words. It is a rule of thumb, not the number another program would show.
+    # Kind: 'HDD' / 'SSD' / 'NVMe'.  Notes are "severity|text" with severity bad / warn / ok / info.
+    param([string]$Kind, [string]$WinHealth, [bool]$PredictFail, $Smart, $Nvme, $WearUsed, $TempC, $Hours)
+    $notes = New-Object System.Collections.ArrayList
+    $score = 100
+    $cap = 100
+    $haveData = $false
+    $lifeLeft = $null
+    if ($WinHealth -eq 'Unhealthy') { $cap = [Math]::Min($cap, 10); [void]$notes.Add('bad|Windows reports this drive as Unhealthy.'); $haveData = $true }
+    elseif ($WinHealth -eq 'Warning') { $cap = [Math]::Min($cap, 50); [void]$notes.Add('warn|Windows reports a warning for this drive.'); $haveData = $true }
+    elseif ($WinHealth -eq 'Healthy') { $haveData = $true }
+    if ($PredictFail) { $cap = [Math]::Min($cap, 5); [void]$notes.Add('bad|The drive itself predicts that it will fail (SMART). Back up the data and replace the drive.'); $haveData = $true }
+
+    if ($Smart -and $Smart.Count -gt 0) {
+        $haveData = $true
+        $raw = @{}; $cur = @{}
+        foreach ($a in $Smart) { $raw[[int]$a.Id] = [uint64]$a.Raw; $cur[[int]$a.Id] = [int]$a.Cur }
+        $n = 0
+        if ($raw.ContainsKey(5)) {
+            $n = [uint64]$raw[5]
+            if ($n -ge 100) { $score -= 60; $cap = [Math]::Min($cap, 40) } elseif ($n -ge 20) { $score -= 40 } elseif ($n -ge 5) { $score -= 25 } elseif ($n -ge 1) { $score -= 10 }
+            if ($n -gt 0) { [void]$notes.Add(('warn|{0} sector(s) were remapped because they went bad (reallocated sectors).' -f $n)) }
+        }
+        if ($raw.ContainsKey(196) -and $raw[196] -gt 0 -and $n -eq 0) { $score -= 10; [void]$notes.Add(('warn|{0} reallocation event(s) were logged.' -f $raw[196])) }
+        if ($raw.ContainsKey(197) -and $raw[197] -gt 0) {
+            if ($raw[197] -ge 5) { $score -= 45 } else { $score -= 25 }
+            [void]$notes.Add(('bad|{0} sector(s) are unstable and waiting to be remapped (pending sectors). This is a warning sign of a failing drive.' -f $raw[197]))
+        }
+        if ($raw.ContainsKey(198) -and $raw[198] -gt 0) { $score -= 30; [void]$notes.Add(('bad|{0} sector(s) could not be read even after retries (offline uncorrectable).' -f $raw[198])) }
+        if ($raw.ContainsKey(10) -and $raw[10] -gt 0) { $score -= 15; [void]$notes.Add(('warn|The motor needed {0} retry(ies) to spin up (spin retry count).' -f $raw[10])) }
+        if ($raw.ContainsKey(184) -and $raw[184] -gt 0) { $score -= 25; [void]$notes.Add(('warn|{0} end-to-end (data path) error(s) were logged.' -f $raw[184])) }
+        if ($raw.ContainsKey(187) -and $raw[187] -gt 0) { $score -= 30; [void]$notes.Add(('bad|{0} uncorrectable read error(s) were reported.' -f $raw[187])) }
+        if ($raw.ContainsKey(199) -and $raw[199] -gt 0) { [void]$notes.Add(('info|{0} interface CRC error(s): usually a bad or loose SATA cable or port, not the drive itself.' -f $raw[199])) }
+        foreach ($a in $Smart) {
+            if ($a.State -eq 'bad') { $cap = [Math]::Min($cap, 20); [void]$notes.Add(('bad|"{0}" is at or below its failure limit.' -f $a.Name)) }
+        }
+        if ($Kind -ne 'HDD') {
+            foreach ($wid in @(231, 233, 177, 173)) {
+                if ($cur.ContainsKey($wid) -and $cur[$wid] -ge 1 -and $cur[$wid] -le 100) { $lifeLeft = [int]$cur[$wid]; break }
+            }
+        }
+    }
+    if ($Nvme) {
+        $haveData = $true
+        $lifeLeft = [Math]::Max(0, 100 - [int]$Nvme.Used)
+        if ($Nvme.Spare -lt $Nvme.SpareLimit) { $cap = [Math]::Min($cap, 30); [void]$notes.Add(('bad|Spare capacity ({0}%) is below the drive''s own limit ({1}%).' -f $Nvme.Spare, $Nvme.SpareLimit)) }
+        $cw = [int]$Nvme.Critical
+        if (($cw -band 1) -ne 0) { $cap = [Math]::Min($cap, 20); [void]$notes.Add('bad|The drive warns that its spare capacity is low.') }
+        if (($cw -band 4) -ne 0) { $cap = [Math]::Min($cap, 20); [void]$notes.Add('bad|The drive warns that its reliability is degraded.') }
+        if (($cw -band 8) -ne 0) { $cap = [Math]::Min($cap, 10); [void]$notes.Add('bad|The drive has switched itself to read-only.') }
+        if (($cw -band 2) -ne 0) { [void]$notes.Add('warn|The drive reports a temperature warning.') }
+        if (($cw -band 16) -ne 0) { $cap = [Math]::Min($cap, 40); [void]$notes.Add('warn|The drive''s backup power circuit has failed.') }
+        $me = [uint64]$Nvme.MediaErrors
+        if ($me -ge 100) { $score -= 50 } elseif ($me -ge 10) { $score -= 30 } elseif ($me -ge 1) { $score -= 10 }
+        if ($me -gt 0) { [void]$notes.Add(('warn|{0} media or data integrity error(s) were logged.' -f $me)) }
+        if ($Nvme.CritTempMin -gt 0) { [void]$notes.Add(('warn|The drive spent {0} minute(s) above its critical temperature.' -f $Nvme.CritTempMin)) }
+        elseif ($Nvme.WarnTempMin -gt 0) { [void]$notes.Add(('info|The drive spent {0} minute(s) above its warning temperature.' -f $Nvme.WarnTempMin)) }
+    }
+    elseif ($null -ne $WearUsed -and $Kind -ne 'HDD') {
+        $haveData = $true
+        $fromWindows = [Math]::Max(0, 100 - [int]$WearUsed)
+        if ($null -eq $lifeLeft -or $fromWindows -lt $lifeLeft) { $lifeLeft = $fromWindows }
+    }
+    if ($null -ne $lifeLeft) {
+        if ($lifeLeft -le 10) { [void]$notes.Add(('bad|Only {0}% of the drive''s rated life is left.' -f $lifeLeft)) }
+        elseif ($lifeLeft -le 30) { [void]$notes.Add(('warn|{0}% of the drive''s rated life is left.' -f $lifeLeft)) }
+    }
+    if ($null -ne $TempC) {
+        $hot = 55; if ($Kind -ne 'HDD') { $hot = 70 }
+        if ($TempC -ge $hot) { [void]$notes.Add(('warn|The drive is hot ({0} C). Check the airflow.' -f $TempC)) }
+    }
+    if ($null -ne $Hours -and [double]$Hours -ge 1) {
+        $days = [Math]::Round([double]$Hours / 24, 0)
+        [void]$notes.Add(('info|Powered on for {0} hours (about {1} days).' -f [int64]$Hours, [int64]$days))
+    }
+    $final = $null
+    $verdict = 'Unknown'
+    if ($haveData) {
+        $final = [Math]::Max(0, [Math]::Min($score, $cap))
+        if ($null -ne $lifeLeft) { $final = [Math]::Min($final, $lifeLeft) }
+        $detailed = (($Smart -and $Smart.Count -gt 0) -or $Nvme -or ($null -ne $WearUsed))
+        if ($final -ge 85) { $verdict = 'Good' } elseif ($final -ge 60) { $verdict = 'Fair' } elseif ($final -ge 30) { $verdict = 'Poor' } else { $verdict = 'Bad' }
+        if (-not $detailed -and $verdict -eq 'Good') {
+            $verdict = 'OK'
+            [void]$notes.Add('info|Only the basic status could be read. Detailed SMART data is not available for this drive (USB and RAID drives often hide it).')
+        }
+    } else {
+        [void]$notes.Add('info|Windows gave no health data for this drive (USB and RAID drives often hide it).')
+    }
+    if ($verdict -eq 'Good' -and ($notes | Where-Object { $_ -like 'warn|*' -or $_ -like 'bad|*' }).Count -eq 0) { [void]$notes.Insert(0, 'ok|No problem found.') }
+    return @{ Score = $final; Verdict = $verdict; Notes = $notes; LifeLeft = $lifeLeft }
+}
+
+function Get-NvmeSmartLog {
+    # Asks an NVMe drive for its health log through the storage driver (the same request other disk tools use). Returns 512 bytes or $null.
+    param([int]$Disk)
+    try {
+        if (-not ('BlueNvme' -as [type])) {
+            $src = @(
+                'using System;',
+                'using System.Runtime.InteropServices;',
+                'using Microsoft.Win32.SafeHandles;',
+                'public static class BlueNvme {',
+                '  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+                '  static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);',
+                '  [DllImport("kernel32.dll", SetLastError = true)]',
+                '  static extern bool DeviceIoControl(SafeFileHandle h, uint code, byte[] inBuf, int inSize, byte[] outBuf, int outSize, out int returned, IntPtr ov);',
+                '  public static byte[] SmartLog(int disk) {',
+                '    uint[] modes = new uint[] { 0u, 0xC0000000u };',
+                '    foreach (uint access in modes) {',
+                '      using (SafeFileHandle h = CreateFile("\\\\.\\PhysicalDrive" + disk, access, 3u, IntPtr.Zero, 3u, 0u, IntPtr.Zero)) {',
+                '        if (h.IsInvalid) continue;',
+                '        byte[] buf = new byte[8 + 40 + 512];',
+                '        BitConverter.GetBytes(50).CopyTo(buf, 0);',
+                '        BitConverter.GetBytes(0).CopyTo(buf, 4);',
+                '        BitConverter.GetBytes(3).CopyTo(buf, 8);',
+                '        BitConverter.GetBytes(2).CopyTo(buf, 12);',
+                '        BitConverter.GetBytes(2).CopyTo(buf, 16);',
+                '        BitConverter.GetBytes(0).CopyTo(buf, 20);',
+                '        BitConverter.GetBytes(40).CopyTo(buf, 24);',
+                '        BitConverter.GetBytes(512).CopyTo(buf, 28);',
+                '        int ret;',
+                '        if (DeviceIoControl(h, 0x002D1400u, buf, buf.Length, buf, buf.Length, out ret, IntPtr.Zero) && ret >= 560) {',
+                '          byte[] log = new byte[512];',
+                '          Array.Copy(buf, 48, log, 0, 512);',
+                '          return log;',
+                '        }',
+                '      }',
+                '    }',
+                '    return null;',
+                '  }',
+                '}'
+            ) -join "`n"
+            Add-Type -TypeDefinition $src -Language CSharp -ErrorAction Stop
+        }
+        return [BlueNvme]::SmartLog($Disk)
+    } catch { return $null }
+}
+
+function Get-DiskHealthRows {
+    # One block of "D.<n>.<field>" rows per physical disk, plus D.Count. Every source is optional: what Windows does not give is left out.
+    $rows = New-Object System.Collections.ArrayList
+    $add = { param($k, $v) if ($null -ne $v -and ([string]$v).Trim() -ne '') { [void]$rows.Add((New-InfoRow $k ([string]$v))) } }
+    $phys = @()
+    try { $phys = @(Get-PhysicalDisk -ErrorAction Stop) } catch { }
+    $wd = @(Get-CimSafe 'Win32_DiskDrive')
+    $nums = New-Object System.Collections.ArrayList
+    foreach ($p in $phys) { try { [void]$nums.Add([int]$p.DeviceId) } catch { } }
+    foreach ($d in $wd) { try { if (-not $nums.Contains([int]$d.Index)) { [void]$nums.Add([int]$d.Index) } } catch { } }
+    $nums = @($nums | Sort-Object)
+    $fpData = @(); $fpLimits = @(); $fpStatus = @()
+    try { $fpData = @(Get-CimInstance -Namespace 'root/wmi' -ClassName MSStorageDriver_FailurePredictData -ErrorAction Stop) } catch { }
+    try { $fpLimits = @(Get-CimInstance -Namespace 'root/wmi' -ClassName MSStorageDriver_FailurePredictThresholds -ErrorAction Stop) } catch { }
+    try { $fpStatus = @(Get-CimInstance -Namespace 'root/wmi' -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction Stop) } catch { }
+    & $add 'D.Count' $nums.Count
+    foreach ($n in $nums) {
+        $pd = $null; foreach ($p in $phys) { if ([string]$p.DeviceId -eq [string]$n) { $pd = $p } }
+        $wdisk = $null; foreach ($d in $wd) { if ([string]$d.Index -eq [string]$n) { $wdisk = $d } }
+        $pre = 'D.' + $n + '.'
+        $model = ''; $serial = ''; $fw = ''; $size = 0; $bus = ''; $media = ''; $winHealth = ''
+        if ($pd) { $model = [string]$pd.FriendlyName; $serial = [string]$pd.SerialNumber; $fw = [string]$pd.FirmwareVersion; $size = $pd.Size; $bus = [string]$pd.BusType; $media = [string]$pd.MediaType; $winHealth = [string]$pd.HealthStatus }
+        if ($wdisk) {
+            if (-not $model) { $model = [string]$wdisk.Model }
+            if (-not $serial) { $serial = [string]$wdisk.SerialNumber }
+            if (-not $fw) { $fw = [string]$wdisk.FirmwareRevision }
+            if (-not $size) { $size = $wdisk.Size }
+            if (-not $bus) { $bus = [string]$wdisk.InterfaceType }
+        }
+        $model = $model.Trim(); $serial = $serial.Trim()
+        $kind = 'HDD'
+        if ($bus -eq 'NVMe') { $kind = 'NVMe' }
+        elseif ($media -eq 'SSD') { $kind = 'SSD' }
+        elseif ($media -eq 'HDD') { $kind = 'HDD' }
+        elseif ($model -match '(?i)ssd|solid|nvme|flash') { $kind = 'SSD' }
+        $kindText = $kind
+        if ($kind -eq 'SSD') { $kindText = 'SSD' } elseif ($kind -eq 'NVMe') { $kindText = 'NVMe SSD' } else { $kindText = 'Hard disk' }
+        if ($bus -eq 'USB') { $kindText = $kindText + ' (USB)' }
+        & $add ($pre + 'Model') $model
+        & $add ($pre + 'Serial') $serial
+        & $add ($pre + 'Firmware') $fw
+        & $add ($pre + 'Size') (Format-DiskBytes $size)
+        & $add ($pre + 'Kind') $kindText
+        & $add ($pre + 'Bus') $bus
+        & $add ($pre + 'Win') $winHealth
+
+        $tempC = $null; $hours = $null; $wear = $null; $cycles = $null; $readErr = $null; $writeErr = $null
+        if ($pd) {
+            try {
+                $rc = Get-StorageReliabilityCounter -PhysicalDisk $pd -ErrorAction Stop
+                if ($rc) {
+                    if ($null -ne $rc.Temperature -and [int]$rc.Temperature -gt 0) { $tempC = [int]$rc.Temperature }
+                    if ($null -ne $rc.PowerOnHours -and [int64]$rc.PowerOnHours -gt 0) { $hours = [int64]$rc.PowerOnHours }
+                    if ($null -ne $rc.Wear) { $wear = [int]$rc.Wear }
+                    if ($null -ne $rc.StartStopCycleCount) { $cycles = [int64]$rc.StartStopCycleCount }
+                    if ($null -ne $rc.ReadErrorsUncorrected) { $readErr = [int64]$rc.ReadErrorsUncorrected }
+                    if ($null -ne $rc.WriteErrorsUncorrected) { $writeErr = [int64]$rc.WriteErrorsUncorrected }
+                }
+            } catch { }
+        }
+        $smart = $null; $predict = $false; $source = 'Windows counters'
+        if ($wdisk -and $wdisk.PNPDeviceID -and $kind -ne 'NVMe') {
+            $pnp = ([string]$wdisk.PNPDeviceID).ToUpper()
+            $dat = $null; $lim = $null
+            foreach ($f in $fpData) { if (([string]$f.InstanceName).ToUpper().StartsWith($pnp)) { $dat = $f.VendorSpecific } }
+            foreach ($f in $fpLimits) { if (([string]$f.InstanceName).ToUpper().StartsWith($pnp)) { $lim = $f.VendorSpecific } }
+            foreach ($f in $fpStatus) { if (([string]$f.InstanceName).ToUpper().StartsWith($pnp)) { if ($f.PredictFailure) { $predict = $true } } }
+            if ($dat) {
+                $smart = ConvertFrom-SmartTable ([byte[]]$dat) $(if ($lim) { [byte[]]$lim } else { $null })
+                if ($smart.Count -gt 0) { $source = 'SATA SMART' } else { $smart = $null }
+            }
+        }
+        $nvme = $null
+        if ($kind -eq 'NVMe') {
+            $log = Get-NvmeSmartLog $n
+            if ($log) { $nvme = ConvertFrom-NvmeLog $log; if ($nvme) { $source = 'NVMe health log' } }
+        }
+        if ($smart) {
+            foreach ($a in $smart) {
+                if ($null -eq $tempC -and ($a.Id -eq 194 -or $a.Id -eq 190)) { $t = [int]([uint64]$a.Raw -band 255); if ($t -gt 0 -and $t -lt 120) { $tempC = $t } }
+                if ($null -eq $hours -and $a.Id -eq 9) { $h = [uint64]$a.Raw -band 4294967295; if ($h -gt 0 -and $h -lt 500000) { $hours = [int64]$h } }
+                if ($null -eq $cycles -and $a.Id -eq 12) { $cycles = [int64]([uint64]$a.Raw -band 4294967295) }
+            }
+        }
+        $wearForScore = $wear
+        if ($nvme) {
+            if ($nvme.TempC) { $tempC = $nvme.TempC }
+            $hours = [int64]$nvme.Hours
+            $cycles = [int64]$nvme.Cycles
+            $wearForScore = $nvme.Used
+            & $add ($pre + 'Written') ((Format-DiskBytes ([double]$nvme.Written * 512000)))
+            & $add ($pre + 'Read') ((Format-DiskBytes ([double]$nvme.Read * 512000)))
+            & $add ($pre + 'Unsafe') $nvme.Unsafe
+            & $add ($pre + 'Media') $nvme.MediaErrors
+            & $add ($pre + 'Spare') ('{0}% (limit {1}%)' -f $nvme.Spare, $nvme.SpareLimit)
+        }
+        $res = Get-DiskScore $kind $winHealth $predict $smart $nvme $wearForScore $tempC $hours
+        if ($null -ne $readErr -and $readErr -gt 0) { [void]$res.Notes.Add(('warn|Windows counted {0} uncorrected read error(s).' -f $readErr)) }
+        if ($null -ne $writeErr -and $writeErr -gt 0) { [void]$res.Notes.Add(('warn|Windows counted {0} uncorrected write error(s).' -f $writeErr)) }
+        $life = ''
+        if ($null -ne $res.LifeLeft) {
+            $life = ('{0}% left' -f $res.LifeLeft)
+            $used = 100 - [int]$res.LifeLeft
+            if ($used -ge 1 -and $hours -and [double]$hours -ge 200) {
+                $yearsLeft = ([double]$hours * $res.LifeLeft / $used) / 8760
+                if ($yearsLeft -gt 10) { $life += ', more than 10 years at this rate' }
+                elseif ($yearsLeft -ge 1) { $life += (', about {0:0} year(s) more at this rate' -f $yearsLeft) }
+                else { $life += ', less than a year more at this rate' }
+            }
+        }
+        & $add ($pre + 'Source') $source
+        if ($null -ne $res.Score) { & $add ($pre + 'Score') $res.Score }
+        & $add ($pre + 'Verdict') $res.Verdict
+        & $add ($pre + 'Temp') $tempC
+        & $add ($pre + 'Hours') $hours
+        & $add ($pre + 'Cycles') $cycles
+        & $add ($pre + 'Life') $life
+        & $add ($pre + 'Notes') (($res.Notes | ForEach-Object { [string]$_ }) -join ' ;; ')
+        if ($smart) {
+            & $add ($pre + 'Smart') ((@($smart | ForEach-Object { '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $_.Id, $_.Name, $_.Cur, $_.Worst, $_.Thr, $_.Raw, $_.State })) -join ' ;; ')
+        }
+    }
+    return $rows
+}
+'@
+
 function script:New-GuiWorker {
     # Writes worker.ps1 (the engine functions + the loaded settings) into the temp folder. Returns its path.
     $engine = @('Write-Log', 'Get-Prop', 'Expand-Vars', 'Add-CacheBuster', 'Test-PermanentFailure', 'Get-ToolType', 'Get-ToolDest',
@@ -1087,6 +1425,7 @@ $env:BLUESETUP_STATUS = $StatusFile        # tools started from here copy their 
 
 @@FUNCTIONS@@
 @@SYSINFO@@
+@@DISKS@@
 $state = Import-Clixml -LiteralPath '@@STATE@@'
 $script:Config   = $state.Config
 $script:Vars     = $state.Vars
@@ -1134,6 +1473,10 @@ try {
         Save-InfoRows (Get-SlowRows) ($ExtraArgs + '.2')
         Save-InfoRows (Get-HealthRows) ($ExtraArgs + '.3')          # last, and the window never waits for it: it only fills the Home tiles
         $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Dim'; Message = 'PC details are complete.' })
+    }
+    elseif ($Key -eq 'DISKS') {
+        # ExtraArgs = the file to write: health rows of every physical drive (SMART, NVMe log, Windows counters)
+        Save-InfoRows (Get-DiskHealthRows) $ExtraArgs
     }
     elseif ($Key -eq 'HEALTH') {
         # ExtraArgs = the file to write: only the Home page's health rows (the Refresh button, and after a tool finishes)
@@ -1327,7 +1670,7 @@ try {
     $script:GuiQueue.Enqueue([pscustomobject]@{ Kind = 'Bad'; Message = ('Stopped: ' + $_.Exception.Message) })
 }
 '@
-    $text = $template.Replace('@@FUNCTIONS@@', $functions.ToString()).Replace('@@SYSINFO@@', $script:GuiSysInfoCode).Replace('@@STATE@@', $statePath.Replace("'", "''"))
+    $text = $template.Replace('@@FUNCTIONS@@', $functions.ToString()).Replace('@@SYSINFO@@', $script:GuiSysInfoCode).Replace('@@DISKS@@', $script:GuiDiskCode).Replace('@@STATE@@', $statePath.Replace("'", "''"))
     $path = Join-Path $script:WorkDir 'worker.ps1'
     [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($true)))
     return $path
@@ -1411,7 +1754,7 @@ function script:Start-GuiAction {
     try {
         $warm = $script:GuiWarm
         $ready = $false
-        if ($warm -and $Key -ne 'SYSINFO' -and $Key -ne 'HEALTH' -and $Key -ne 'CHECKLIST' -and $Key -ne 'LAPTEST' -and $Key -ne 'DISPLAY') {
+        if ($warm -and $Key -ne 'SYSINFO' -and $Key -ne 'HEALTH' -and $Key -ne 'CHECKLIST' -and $Key -ne 'LAPTEST' -and $Key -ne 'DISPLAY' -and $Key -ne 'DISKS') {
             try { $ready = (-not $warm.Process.HasExited) -and (Test-Path -LiteralPath ($warm.Command + '.ready')) } catch { $ready = $false }
         }
         if ($ready) {
@@ -1710,6 +2053,12 @@ function script:Update-GuiActivity {
                     try { [void](Import-GuiSysInfoRows $job.Json) } catch { }
                     if (-not $script:GuiSysMap.Contains('H.DisplayModes')) { $script:GuiSysMap['H.DisplayModes'] = '0|||' }       # the helper ended without an answer: stop waiting
                     $homeDirty = $true
+                }
+                if ($job.Key -eq 'DISKS') {
+                    try { [void](Import-GuiDiskRows $job.Json) } catch { }
+                    $script:GuiDiskBusy = $false
+                    if (-not $script:GuiDiskMap) { $script:GuiDiskMap = [ordered]@{ 'D.Count' = '0' } }          # the helper ended without an answer: stop waiting
+                    if (Test-GuiPageIs '__DISKS') { try { Show-GuiDiskHealth } catch { Write-Log ('Disk health refresh: ' + $_.Exception.Message) 'WARN' } }
                 }
                 if ($job.Key -eq 'WINGETAPPS') {
                     $script:GuiAppProgress = ''
@@ -3309,7 +3658,7 @@ function script:Show-GuiKeyHelp {
     Add-GuiLogLine 'Info' 'KEYBOARD  1-9 start the numbered cards (two digits for 10 and up).  Tab / Shift+Tab and the arrow keys move around, Enter or Space presses.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Ctrl+1..9 open the entries on the left (Ctrl+1 = Home).  F6 jumps between the left list and the page.  Esc or Backspace = back.  H = Home.  F5 = refresh checks.  M = menu.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Tick lists: Space or Enter ticks,  Ctrl+A all,  Ctrl+N none,  Ctrl+D defaults,  Ctrl+Enter starts.'
-    Add-GuiLogLine 'Info' 'KEYBOARD  / or Ctrl+F = search all tools (on the Apps tab: search winget).  N = notifications.  I = system information.'
+    Add-GuiLogLine 'Info' 'KEYBOARD  / or Ctrl+F = search all tools (on the Apps tab: search winget).  N = notifications.  I = system information.  D = disk health.'
     Add-GuiLogLine 'Info' 'KEYBOARD  Apps tab: / or Ctrl+F opens the search, Space or Enter pins an app, Ctrl+Enter installs the pinned apps, Esc closes the search.'
     Add-GuiLogLine 'Info' 'KEYBOARD  R = retry failed items,  K = post-setup checklist,  L = system check,  W = apps (winget),  C = compact / comfortable layout,  E = the Extra tab (your own tools).'
 }
@@ -3345,6 +3694,7 @@ function script:Invoke-GuiKeyDown {
     }
     if (-not $ctrl -and -not $alt -and $name -eq 'N') { Show-GuiNotifications; return $true }
     if (-not $ctrl -and -not $alt -and $name -eq 'I') { Show-GuiSystemInfo; return $true }
+    if (-not $ctrl -and -not $alt -and $name -eq 'D') { Show-GuiDiskHealth; return $true }
     if ($name -eq 'E' -and -not $alt) {                                # E or Ctrl+E = the Extra tab
         if ($script:GuiExtraKey) { Invoke-GuiNav $script:GuiExtraKey } else { Add-GuiLogLine 'Info' 'There is no Extra tab - add your own tools in extra.json.' }
         return $true
@@ -3554,6 +3904,8 @@ function script:Show-GuiTileDetail {
             $h = Get-GuiHealth 'H.Disks'
             if ($h) { foreach ($d in ($h.Text -split ' ;; ')) { & $add $d } }
             $h = Get-GuiHealth 'H.Disk';     if ($h) { & $add ('System drive: ' + $h.Text) }
+            if ($script:GuiDiskMap -and $script:GuiDiskMap.Count -gt 1) { & $add 'Health of each drive:'; foreach ($dl in @(Get-GuiDiskLines -Short)) { & $add ('   ' + $dl) } }
+            & $add 'Press D (or the menu) for the full disk health page.'
         }
         'net' {
             $m = Read-GuiMonitor
@@ -5098,6 +5450,8 @@ function script:Get-GuiReportText {
     }
     $h = Get-GuiHealth 'H.Disks'
     if ($h) { foreach ($d in ($h.Text -split ' ;; ')) { & $add ('      ' + $d) } }
+    if ($script:GuiDiskMap -and $script:GuiDiskMap.Count -gt 1) { & $add '  Disk health     :'; foreach ($dl in @(Get-GuiDiskLines)) { & $add ('      ' + $dl) } }
+    else { & $add '  Disk health     : not checked yet (menu > Disk health, key D)' }
     $rv = Get-GuiRamView
     if ($rv) {
         & $add ('  RAM slots       : {0}  -  {1}  -  {2}' -f $rv.Installed, $rv.Value, $rv.Line1)
@@ -6872,6 +7226,7 @@ function script:Restore-GuiMarkerPage {
     param([string]$Marker)
     switch ($Marker) {
         '__SYS'    { Show-GuiSystemInfo; return $true }
+        '__DISKS'  { Show-GuiDiskHealth; return $true }
         '__NOTES'  { Show-GuiNotifications; return $true }
         '__LIC'    { Show-GuiLicense; return $true }
         '__ABOUT'  { Show-GuiAbout; return $true }
@@ -7199,6 +7554,7 @@ function script:Show-GuiSearchResults {
         @('__LAP', 'System Check', 'check', 'laptop test screen keyboard battery camera wifi bluetooth sound'),
         @('__CHECK', 'Post-setup checklist', 'checklist', 'checklist after setup'),
         @('__SYS', 'System information', 'sysinfo', 'serial model cpu processor codename ram memory storage graphics bios windows'),
+        @('__DISKS', 'Disk health', 'disk', 'disk drive health smart ssd hdd nvme temperature wear bad sectors hours'),
         @('__NOTES', 'Notifications', 'notif', 'messages alerts history'),
         @('__LIC', 'Licence', 'license', 'license licence copyright terms'),
         @('__ABOUT', 'About', 'about', 'version author website github')
@@ -7237,6 +7593,7 @@ function script:Invoke-GuiPageTag {
         '__LAP'      { Show-GuiLaptop }
         '__CHECK'    { Show-GuiChecklist -Fresh }
         '__SYS'      { Show-GuiSystemInfo }
+        '__DISKS'    { Show-GuiDiskHealth }
         '__NOTES'    { Show-GuiNotifications }
         '__LIC'      { Show-GuiLicense }
         '__ABOUT'    { Show-GuiAbout }
@@ -7318,6 +7675,249 @@ function script:Set-GuiSearchOpen {
 }
 
 # ---------------------------------------------------------------- system information, inside the window
+# ============================================================================
+# DISK HEALTH  (menu > Disk health, or the D key)
+# The drives are read by a helper in the background (SATA SMART, the NVMe health log and the counters Windows keeps). Nothing is written to a drive.
+# ============================================================================
+function script:Import-GuiDiskRows {
+    param([string]$Path)
+    $lines = $null
+    try { $lines = [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8) } catch { return $false }
+    $map = [ordered]@{}
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        $cut = $lines[$i].IndexOf("`t")
+        if ($cut -lt 1) { continue }
+        $map[$lines[$i].Substring(0, $cut).Trim()] = $lines[$i].Substring($cut + 1).Trim()
+    }
+    if ($map.Count -eq 0) { return $false }
+    $script:GuiDiskMap = $map
+    $script:GuiDiskAt = Get-Date
+    return $true
+}
+
+function script:Start-GuiDiskScan {
+    if ($script:GuiDiskBusy) { return }
+    $file = Join-Path $script:WorkDir 'disks.json'
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    $script:GuiDiskBusy = $true
+    Start-GuiAction 'DISKS' $file -Silent -JsonPath $file
+}
+
+function script:Get-GuiDiskNumbers {
+    $nums = New-Object System.Collections.ArrayList
+    if ($script:GuiDiskMap) {
+        foreach ($k in @($script:GuiDiskMap.Keys)) { if (([string]$k) -match '^D\.(\d+)\.Kind$') { [void]$nums.Add([int]$Matches[1]) } }
+    }
+    return @($nums | Sort-Object)
+}
+
+function script:Get-GuiDiskValue {
+    param([int]$N, [string]$Field)
+    $k = 'D.{0}.{1}' -f $N, $Field
+    if ($script:GuiDiskMap -and $script:GuiDiskMap.Contains($k)) { return [string]$script:GuiDiskMap[$k] }
+    return ''
+}
+
+function script:Get-GuiDiskLook {
+    # @(theme colour, words) for a verdict
+    param([string]$Verdict)
+    switch ($Verdict) {
+        'Good' { return @('Good', 'Good') }
+        'OK'   { return @('Good', 'OK (basic check)') }
+        'Fair' { return @('Warn', 'Fair - keep an eye on it') }
+        'Poor' { return @('Bad', 'Poor - replace soon') }
+        'Bad'  { return @('Bad', 'Bad - replace now') }
+    }
+    return @('Dim', 'Not readable')
+}
+
+function script:Get-GuiDiskLines {
+    # Plain text, one line per drive (and the problems under it). Used by Copy and by the handover report.
+    param([switch]$Short)
+    $out = New-Object System.Collections.ArrayList
+    foreach ($n in (Get-GuiDiskNumbers)) {
+        $look = Get-GuiDiskLook (Get-GuiDiskValue $n 'Verdict')
+        $score = Get-GuiDiskValue $n 'Score'
+        $line = 'Disk {0}: {1} ({2}, {3}) - {4}' -f $n, (Get-GuiDiskValue $n 'Model'), (Get-GuiDiskValue $n 'Size'), (Get-GuiDiskValue $n 'Kind'), $look[1]
+        if ($score) { $line += (' ' + $score + '%') }
+        $bits = @()
+        $t = Get-GuiDiskValue $n 'Temp'; if ($t) { $bits += ($t + ' C') }
+        $hrs = Get-GuiDiskValue $n 'Hours'; if ($hrs) { $bits += ($hrs + ' h powered on') }
+        $life = Get-GuiDiskValue $n 'Life'; if ($life) { $bits += ('life ' + $life) }
+        if ($bits.Count -gt 0) { $line += ('  |  ' + ($bits -join ', ')) }
+        [void]$out.Add($line)
+        if (-not $Short) {
+            foreach ($note in ((Get-GuiDiskValue $n 'Notes') -split ' ;; ')) {
+                if ($note -like 'bad|*' -or $note -like 'warn|*') { [void]$out.Add('    ! ' + $note.Substring($note.IndexOf('|') + 1)) }
+            }
+        }
+    }
+    return @($out)
+}
+
+function script:Add-GuiSmartTable {
+    # The SMART attributes as a small table (hidden until the button above it is pressed).
+    param($Parent, [string]$Text)
+    $panel = New-Object Windows.Controls.StackPanel
+    $panel.Visibility = 'Collapsed'
+    $panel.Margin = New-Object Windows.Thickness 0, 6, 0, 2
+    $widths = @(44, 0, 62, 62, 62, 120)
+    $makeRow = {
+        param($Cells, [string]$Role, [bool]$Head)
+        $g = New-Object Windows.Controls.Grid
+        $g.Margin = New-Object Windows.Thickness 0, 1, 0, 1
+        for ($c = 0; $c -lt 6; $c++) {
+            $cd = New-Object Windows.Controls.ColumnDefinition
+            if ($widths[$c] -eq 0) { $cd.Width = New-Object Windows.GridLength 1, ([Windows.GridUnitType]::Star) } else { $cd.Width = New-Object Windows.GridLength $widths[$c] }
+            [void]$g.ColumnDefinitions.Add($cd)
+            $tb = New-Object Windows.Controls.TextBlock
+            $tb.Text = [string]$Cells[$c]
+            $tb.FontSize = 12
+            $tb.TextTrimming = 'CharacterEllipsis'
+            if ($c -ge 2) { $tb.TextAlignment = 'Right'; $tb.Margin = New-Object Windows.Thickness 0, 0, 6, 0 }
+            if ($Head) { $tb.FontWeight = [Windows.FontWeights]::SemiBold }
+            $tb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $Role)
+            [Windows.Controls.Grid]::SetColumn($tb, $c)
+            [void]$g.Children.Add($tb)
+        }
+        return $g
+    }
+    [void]$panel.Children.Add((& $makeRow @('ID', 'Attribute', 'Value', 'Worst', 'Limit', 'Raw') 'Dim' $true))
+    foreach ($entry in ($Text -split ' ;; ')) {
+        $f = $entry -split '\|'
+        if ($f.Count -lt 7) { continue }
+        $role = 'Text'
+        if ($f[6] -eq 'bad') { $role = 'Bad' } elseif ($f[6] -eq 'warn') { $role = 'Warn' }
+        [void]$panel.Children.Add((& $makeRow @($f[0], $f[1], $f[2], $f[3], $f[4], $f[5]) $role $false))
+    }
+    $hint = New-Object Windows.Controls.TextBlock
+    $hint.Text = 'Value, Worst and Limit are the drive''s own scores (higher is better): the drive counts as failing when Value falls to the Limit. Raw is the counter as the drive reports it. Orange or red lines are the ones to look at.'
+    $hint.FontSize = 11.5
+    $hint.TextWrapping = 'Wrap'
+    $hint.Margin = New-Object Windows.Thickness 0, 6, 0, 0
+    $hint.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    [void]$panel.Children.Add($hint)
+    $btn = New-Object Windows.Controls.Button
+    $btn.Style = $script:GuiWindow.FindResource('SegBtn')
+    $btn.HorizontalAlignment = 'Left'
+    $btn.Padding = New-Object Windows.Thickness 12, 5, 12, 5
+    $btn.Margin = New-Object Windows.Thickness 0, 8, 0, 0
+    $count = @($Text -split ' ;; ').Count
+    $btn.Content = ('Show SMART details ({0})' -f $count)
+    $btn.Tag = @{ Panel = $panel; Count = $count }
+    $btn.Add_Click({
+        param($sender, $e)
+        $info = $sender.Tag
+        if ($info.Panel.Visibility -eq 'Visible') { $info.Panel.Visibility = 'Collapsed'; $sender.Content = ('Show SMART details ({0})' -f $info.Count) }
+        else { $info.Panel.Visibility = 'Visible'; $sender.Content = 'Hide SMART details' }
+    })
+    [void]$Parent.Children.Add($btn)
+    [void]$Parent.Children.Add($panel)
+}
+
+function script:Show-GuiDiskHealth {
+    $w = $script:GuiWindow
+    $page = Enter-GuiInfoPage 'Disk health' 'disk' '__DISKS'
+    $have = ($script:GuiDiskMap -and $script:GuiDiskMap.Count -gt 0)
+    if (-not $have -and -not $script:GuiDiskBusy) { Start-GuiDiskScan }
+    $bar = New-Object Windows.Controls.DockPanel
+    $bar.Margin = New-Object Windows.Thickness 0, 0, 0, 10
+    $refresh = New-GuiIconButton 'refresh' 'Read the drives again' 18
+    $refresh.Margin = New-Object Windows.Thickness 8, 0, 0, 0
+    [Windows.Controls.DockPanel]::SetDock($refresh, 'Right')
+    $refresh.Add_Click({ Start-GuiDiskScan; Show-GuiDiskHealth })
+    $copyAll = New-GuiIconButton 'copyall' 'Copy the disk health as plain text' 18
+    [Windows.Controls.DockPanel]::SetDock($copyAll, 'Right')
+    $copyAll.IsEnabled = $have
+    $copyAll.Add_Click({ param($sender, $e) if (Set-GuiClipboard ((Get-GuiDiskLines) -join "`r`n")) { Show-GuiCopied $sender '' } })
+    [void]$bar.Children.Add($refresh)
+    [void]$bar.Children.Add($copyAll)
+    $state = New-Object Windows.Controls.TextBlock
+    $state.VerticalAlignment = 'Center'
+    $state.FontSize = 13
+    $state.TextWrapping = 'Wrap'
+    $state.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+    if ($script:GuiDiskBusy) { $state.Text = 'Reading the drives ... (a few seconds)' }
+    elseif ($have) { $state.Text = 'The health percentage is this tool''s own estimate from what each drive reports.' }
+    [void]$bar.Children.Add($state)
+    [void]$page.Children.Add($bar)
+
+    $nums = @(Get-GuiDiskNumbers)
+    if ($nums.Count -eq 0 -and -not $script:GuiDiskBusy) {
+        Add-GuiPageText $page 'Windows did not list any drive, or the drives could not be read. Press the refresh icon to try again.' 13.5 'Dim'
+        return
+    }
+    foreach ($n in $nums) {
+        $look = Get-GuiDiskLook (Get-GuiDiskValue $n 'Verdict')
+        $model = Get-GuiDiskValue $n 'Model'
+        if (-not $model) { $model = 'Unnamed drive' }
+        $stack = Add-GuiInfoCard $page ('Disk {0}   -   {1}' -f $n, $model) 'disk'
+
+        $head = New-Object Windows.Controls.StackPanel
+        $head.Orientation = 'Horizontal'
+        $head.Margin = New-Object Windows.Thickness 0, 0, 0, 8
+        $badge = New-Object Windows.Controls.Border
+        $badge.CornerRadius = New-Object Windows.CornerRadius 8
+        $badge.Padding = New-Object Windows.Thickness 12, 4, 12, 4
+        $badge.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, [string]$look[0])
+        $bt = New-Object Windows.Controls.TextBlock
+        $bt.Text = [string]$look[1]
+        $score = Get-GuiDiskValue $n 'Score'
+        if ($score) { $bt.Text = ('{0}   {1}%' -f $look[1], $score) }
+        $bt.FontSize = 15
+        $bt.FontWeight = [Windows.FontWeights]::Bold
+        $bt.Foreground = [Windows.Media.Brushes]::White
+        $badge.Child = $bt
+        [void]$head.Children.Add($badge)
+        $src = New-Object Windows.Controls.TextBlock
+        $src.Text = ('Read from: ' + (Get-GuiDiskValue $n 'Source'))
+        $src.FontSize = 12
+        $src.VerticalAlignment = 'Center'
+        $src.Margin = New-Object Windows.Thickness 12, 0, 0, 0
+        $src.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Dim')
+        [void]$head.Children.Add($src)
+        [void]$stack.Children.Add($head)
+
+        $notes = Get-GuiDiskValue $n 'Notes'
+        foreach ($note in ($notes -split ' ;; ')) {
+            $cut = $note.IndexOf('|')
+            if ($cut -lt 1) { continue }
+            $sev = $note.Substring(0, $cut)
+            $icon = 'info'; $role = 'Dim'
+            if ($sev -eq 'bad') { $icon = 'error'; $role = 'Bad' } elseif ($sev -eq 'warn') { $icon = 'alert'; $role = 'Warn' } elseif ($sev -eq 'ok') { $icon = 'check'; $role = 'Good' }
+            $tb = New-Object Windows.Controls.TextBlock
+            Set-GuiIconText $tb $note.Substring($cut + 1) $icon 15 $role
+            $tb.FontSize = 13
+            $tb.TextWrapping = 'Wrap'
+            $tb.Margin = New-Object Windows.Thickness 0, 2, 0, 2
+            $tb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Text')
+            [void]$stack.Children.Add($tb)
+        }
+
+        $facts = New-Object Windows.Controls.StackPanel
+        $facts.Margin = New-Object Windows.Thickness 0, 8, 0, 0
+        Add-GuiInfoRow $facts 'Type' (((Get-GuiDiskValue $n 'Kind') + '   ' + (Get-GuiDiskValue $n 'Size')).Trim()) $false
+        Add-GuiInfoRow $facts 'Serial number' (Get-GuiDiskValue $n 'Serial')
+        Add-GuiInfoRow $facts 'Firmware' (Get-GuiDiskValue $n 'Firmware') $false
+        Add-GuiInfoRow $facts 'Connected by' (Get-GuiDiskValue $n 'Bus') $false
+        $t = Get-GuiDiskValue $n 'Temp'; if ($t) { Add-GuiInfoRow $facts 'Temperature' ($t + ' C') $false }
+        $hrs = Get-GuiDiskValue $n 'Hours'
+        if ($hrs) { Add-GuiInfoRow $facts 'Powered on' ('{0} hours  (about {1} days)' -f $hrs, [int]([double]$hrs / 24)) $false }
+        Add-GuiInfoRow $facts 'Life left' (Get-GuiDiskValue $n 'Life') $false
+        Add-GuiInfoRow $facts 'Data written' (Get-GuiDiskValue $n 'Written') $false
+        Add-GuiInfoRow $facts 'Data read' (Get-GuiDiskValue $n 'Read') $false
+        Add-GuiInfoRow $facts 'Power cycles' (Get-GuiDiskValue $n 'Cycles') $false
+        Add-GuiInfoRow $facts 'Unsafe shutdowns' (Get-GuiDiskValue $n 'Unsafe') $false
+        Add-GuiInfoRow $facts 'Media errors' (Get-GuiDiskValue $n 'Media') $false
+        Add-GuiInfoRow $facts 'Spare capacity' (Get-GuiDiskValue $n 'Spare') $false
+        Add-GuiInfoRow $facts 'Windows status' (Get-GuiDiskValue $n 'Win') $false
+        [void]$stack.Children.Add($facts)
+        $smart = Get-GuiDiskValue $n 'Smart'
+        if ($smart) { Add-GuiSmartTable $stack $smart }
+    }
+    Add-GuiPageText $page 'The percentage is an estimate made by this tool from SMART, the NVMe health log and Windows'' own counters, so it is not the same number other disk programs show. Drives in USB cases or behind a RAID controller often hide their data. Nothing here writes to a drive.' 12 'Dim' 4 10
+}
+
 function script:Show-GuiSystemInfo {
     $w = $script:GuiWindow
     $page = Enter-GuiInfoPage 'System information' 'sysinfo' '__SYS'
@@ -7990,6 +8590,7 @@ $script:GuiXaml = @'
                     <UniformGrid Columns="6" Margin="0,0,0,4">
                       <Button x:Name="MenuNotifBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="Notifications (N)"/>
                       <Button x:Name="MenuSysBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="System information (I)"/>
+                      <Button x:Name="MenuDiskBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="Disk health (D)"/>
                       <Button x:Name="MenuLicenseBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="Licence"/>
                       <Button x:Name="MenuAboutBtn" Style="{StaticResource SegBtn}" Background="{DynamicResource Card}" Height="46" Margin="2" ToolTip="About Blue's Setup"/>
                     </UniformGrid>
@@ -8268,8 +8869,8 @@ function script:Show-GuiMenu {
         $w.FindName('MenuBtn').Add_MouseLeave({ Set-GuiMenuHover $false })
         $w.FindName('MainMenuPopup').Add_Opened({ Set-GuiMenuIcon $true; Set-GuiMenuOpened })
         $w.FindName('MainMenuPopup').Add_Closed({ $script:GuiMenuClosedAt = Get-Date; Set-GuiMenuIcon $false })
-        $iconOnly = @{ MenuTextBtn = 'console'; MenuReloadBtn = 'refresh'; MenuLogsBtn = 'folderopen'; MenuClearBtn = 'clearlog'; MenuNotifBtn = 'notif'; MenuSysBtn = 'sysinfo'; MenuLicenseBtn = 'license'; MenuAboutBtn = 'about' }
-        $menuColours = @{ MenuTextBtn = '#38BDF8'; MenuReloadBtn = '#22C55E'; MenuLogsBtn = '#F59E0B'; MenuClearBtn = '#F43F5E'; MenuNotifBtn = '#A78BFA'; MenuSysBtn = '#06B6D4'; MenuLicenseBtn = '#EAB308'; MenuAboutBtn = '#3B82F6' }
+        $iconOnly = @{ MenuTextBtn = 'console'; MenuReloadBtn = 'refresh'; MenuLogsBtn = 'folderopen'; MenuClearBtn = 'clearlog'; MenuNotifBtn = 'notif'; MenuSysBtn = 'sysinfo'; MenuDiskBtn = 'disk'; MenuLicenseBtn = 'license'; MenuAboutBtn = 'about' }
+        $menuColours = @{ MenuTextBtn = '#38BDF8'; MenuReloadBtn = '#22C55E'; MenuLogsBtn = '#F59E0B'; MenuClearBtn = '#F43F5E'; MenuNotifBtn = '#A78BFA'; MenuSysBtn = '#06B6D4'; MenuDiskBtn = '#10B981'; MenuLicenseBtn = '#EAB308'; MenuAboutBtn = '#3B82F6' }
         foreach ($mb in @($iconOnly.Keys)) {
             $mbx = $w.FindName($mb)
             $sh = New-GuiIconShape ([string]$iconOnly[$mb]) 20 ([string]$menuColours[$mb])
@@ -8288,7 +8889,7 @@ function script:Show-GuiMenu {
             $script:GuiWindow.FindName('MainMenuPopup').IsOpen = $false
             try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f (Join-Path $script:AppFolder 'logs')) } catch { Add-GuiLogLine 'Warn' 'The log folder could not be opened.' }
         })
-        foreach ($mp in @(@('MenuNotifBtn', 'Notifications  (N)', 'N'), @('MenuSysBtn', 'System information  (I)', 'I'), @('MenuLicenseBtn', 'Licence', 'L'), @('MenuAboutBtn', 'About', 'A'))) {
+        foreach ($mp in @(@('MenuNotifBtn', 'Notifications  (N)', 'N'), @('MenuSysBtn', 'System information  (I)', 'I'), @('MenuDiskBtn', 'Disk health  (D)', 'D'), @('MenuLicenseBtn', 'Licence', 'L'), @('MenuAboutBtn', 'About', 'A'))) {
             $mbn = $w.FindName([string]$mp[0])
             if (-not $mbn) { continue }
             $mbn.ToolTip = [string]$mp[1]
@@ -8299,6 +8900,7 @@ function script:Show-GuiMenu {
                 switch ([string]$sender.Tag) {
                     'MenuNotifBtn'   { Show-GuiNotifications }
                     'MenuSysBtn'     { Show-GuiSystemInfo }
+                    'MenuDiskBtn'    { Show-GuiDiskHealth }
                     'MenuLicenseBtn' { Show-GuiLicense }
                     'MenuAboutBtn'   { Show-GuiAbout }
                 }
