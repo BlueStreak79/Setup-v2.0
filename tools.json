@@ -306,7 +306,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Status",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -318,7 +318,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode CheckNow",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -330,7 +330,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Security",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -342,7 +342,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Delay",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -354,7 +354,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Ask",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -366,7 +366,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode NoRestart",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -378,7 +378,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Drivers",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -390,7 +390,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Block",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -402,7 +402,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode BlockAll",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -414,7 +414,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/WindowsUpdate.ps1",
           "Args": "-Mode Restore",
-          "Sha256": "e3534833761691f32bcf1cb1cd06458ecc0ea79dffd49641dd1f2b307d762a33",
+          "Sha256": "6c6a781d5d702593c538437834fc338e297f9f91dcd5858dd38b49a86d806b56",
           "InOneClick": false
         },
         {
@@ -426,7 +426,7 @@
           "Type": "ps1",
           "Url": "{Scripts}/Defender.ps1",
           "Args": "-Mode Status",
-          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976",
+          "Sha256": "0a080a72cee93bbf456ca1938d7b02d0ced57707b20ed5cd92bfe6b2392335eb",
           "InOneClick": false
         },
         {
@@ -441,7 +441,7 @@
           "InOneClick": true,
           "OneClick": true,
           "Step": 1,
-          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976"
+          "Sha256": "0a080a72cee93bbf456ca1938d7b02d0ced57707b20ed5cd92bfe6b2392335eb"
         },
         {
           "Id": "DEFON",
@@ -455,7 +455,7 @@
           "InOneClick": true,
           "OneClick": true,
           "Step": 3,
-          "Sha256": "1c1a3e6fe1c1879f9baf9c16d1c76708fbe3f19c1bb89649ca049261e89ab976"
+          "Sha256": "0a080a72cee93bbf456ca1938d7b02d0ced57707b20ed5cd92bfe6b2392335eb"
         },
         {
           "Id": "TOADD",
