@@ -943,9 +943,22 @@ function Get-OneClickOptions {
         foreach ($k in @($stage)) { $defaults[([string]$k).Trim().ToUpper()] = $true; $stepOf[([string]$k).Trim().ToUpper()] = $stepNo }
     }
     $stepCount = $stepNo
+    $stageNums = New-Object System.Collections.ArrayList            # the "Step" number of each stage, in order
+    foreach ($stage in @($group.Items)) {
+        $firstKey = ([string]@($stage)[0]).Trim().ToUpper()
+        $sn = 1
+        if ($firstKey -and $script:Catalog.Contains($firstKey)) { $sn = [int](Get-Prop $script:Catalog[$firstKey] 'Step' 1) }
+        [void]$stageNums.Add($sn)
+    }
     $stepText = {
         param($key, $text)
         if ($stepOf.ContainsKey($key) -and $stepCount -gt 1) { return ($text + '   [step ' + $stepOf[$key] + ']').Trim() }
+        # a tool that is not ticked by default but names its own "Step" starts in that step when ticked
+        $own = Get-Prop $script:Catalog[$key] 'Step' $null
+        if ($null -ne $own -and $stepCount -gt 1) {
+            $pos = $stageNums.IndexOf([int]$own)
+            if ($pos -ge 0) { return ($text + '   [step ' + ($pos + 1) + ']').Trim() }
+        }
         return $text
     }
     $seen = @{}
@@ -975,14 +988,14 @@ function Get-OneClickOptions {
             if (-not (& $usable $k)) { continue }
             $seen[$k] = $true
             $t = $script:Catalog[$k]
-            [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = (& $stepText $k ([string](Get-Prop $t 'Desc' ''))); Group = $menuName; Checked = $defaults.ContainsKey($k) })
+            [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = (& $stepText $k ([string](Get-Prop $t 'Desc' ''))); Group = $menuName; Checked = $defaults.ContainsKey($k); Pick = [string](Get-Prop $t 'Pick' '') })
         }
     }
     foreach ($k in @($script:Catalog.Keys)) {                       # anything not inside a menu
         if (-not (& $usable $k)) { continue }
         $seen[$k] = $true
         $t = $script:Catalog[$k]
-        [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = (& $stepText $k ([string](Get-Prop $t 'Desc' ''))); Group = 'Other tools'; Checked = $defaults.ContainsKey($k) })
+        [void]$list.Add(@{ Key = $k; Name = [string]$t.Name; Desc = (& $stepText $k ([string](Get-Prop $t 'Desc' ''))); Group = 'Other tools'; Checked = $defaults.ContainsKey($k); Pick = [string](Get-Prop $t 'Pick' '') })
     }
     return $list.ToArray()
 }
@@ -1082,14 +1095,53 @@ function Invoke-ToolSelection {
         [void]$unique.Add($pk)
     }
     $picked = @($unique.ToArray())
+    # tools that share a "Pick" name (for example the Office versions) are alternatives: only one can be installed, so the last ticked one is kept
+    $pickLast = @{}
+    foreach ($pk in $picked) {
+        $pv = ''
+        if ($script:Catalog[$pk]) { $pv = ([string](Get-Prop $script:Catalog[$pk] 'Pick' '')).ToLower() }
+        if ($pv) { $pickLast[$pv] = $pk }
+    }
+    if ($pickLast.Count -gt 0) {
+        $kept = New-Object System.Collections.ArrayList
+        foreach ($pk in $picked) {
+            $pv = ''
+            if ($script:Catalog[$pk]) { $pv = ([string](Get-Prop $script:Catalog[$pk] 'Pick' '')).ToLower() }
+            if ($pv -and $pickLast[$pv] -ne $pk) {
+                Write-Status ('{0}: only one of these can be installed - {1} is started instead.' -f [string]$script:Catalog[$pk].Name, [string]$script:Catalog[$pickLast[$pv]].Name) 'Warn'
+                continue
+            }
+            [void]$kept.Add($pk)
+        }
+        $picked = @($kept.ToArray())
+    }
     $steps = New-Object System.Collections.ArrayList
     $used = @{}
+    $stages = New-Object System.Collections.ArrayList               # @{ No = the "Step" number; Keys = tool keys }
     foreach ($stage in @($script:Catalog[$GroupKey].Items)) {
         $keep = @(@($stage) | ForEach-Object { ([string]$_).Trim().ToUpper() } | Where-Object { $picked -contains $_ })
-        if ($keep.Count -gt 0) { [void]$steps.Add($keep); foreach ($k in $keep) { $used[$k] = $true } }
+        $no = 1
+        $firstKey = ([string]@($stage)[0]).Trim().ToUpper()
+        if ($firstKey -and $script:Catalog.Contains($firstKey)) { $no = [int](Get-Prop $script:Catalog[$firstKey] 'Step' 1) }
+        $st = @{ No = $no; Keys = (New-Object System.Collections.ArrayList) }
+        foreach ($k in $keep) { [void]$st.Keys.Add($k); $used[$k] = $true }
+        [void]$stages.Add($st)
     }
-    $more = @($picked | Where-Object { -not $used.ContainsKey($_) })
-    if ($more.Count -gt 0) { [void]$steps.Add($more) }
+    # a ticked tool that is not ticked by default goes into the step its own "Step" names; one without "Step" starts in an extra last step
+    $more = New-Object System.Collections.ArrayList
+    foreach ($k in $picked) {
+        if ($used.ContainsKey($k)) { continue }
+        $own = $null
+        if ($script:Catalog[$k]) { $own = Get-Prop $script:Catalog[$k] 'Step' $null }
+        if ($null -eq $own) { [void]$more.Add($k); continue }
+        $target = $null
+        foreach ($st in $stages) { if ($st.No -eq [int]$own) { $target = $st } }
+        if (-not $target) { $target = @{ No = [int]$own; Keys = (New-Object System.Collections.ArrayList) }; [void]$stages.Add($target) }
+        [void]$target.Keys.Add($k)
+        $used[$k] = $true
+    }
+    foreach ($st in @($stages | Sort-Object { [int]$_.No })) { if ($st.Keys.Count -gt 0) { [void]$steps.Add(@($st.Keys)) } }
+    if ($more.Count -gt 0) { [void]$steps.Add(@($more)) }
     if ($steps.Count -eq 0) { Write-Status 'Nothing is ticked.' 'Warn'; return $false }
     return (Invoke-ToolGroup -Name ([string]$script:Catalog[$GroupKey].Name) -StepList $steps.ToArray())
 }
@@ -1385,12 +1437,17 @@ function Show-ConsoleSelection {
             return $true
         }
         foreach ($token in @($raw -split '[,\s]+' | Where-Object { $_ })) {
-            if ($token -ieq 'A') { for ($i = 0; $i -lt $options.Count; $i++) { $ticked[$i] = $true } }
+            if ($token -ieq 'A') { for ($i = 0; $i -lt $options.Count; $i++) { if (-not $options[$i].Pick) { $ticked[$i] = $true } } }   # choices with a "Pick" name (Office) stay as they are
             elseif ($token -ieq 'N') { for ($i = 0; $i -lt $options.Count; $i++) { $ticked[$i] = $false } }
             elseif ($token -ieq 'D') { for ($i = 0; $i -lt $options.Count; $i++) { $ticked[$i] = [bool]$options[$i].Checked } }
             elseif ($token -match '^\d+$') {
                 $n = [int]$token - 1
-                if ($n -ge 0 -and $n -lt $options.Count) { $ticked[$n] = -not $ticked[$n] }
+                if ($n -ge 0 -and $n -lt $options.Count) {
+                    $ticked[$n] = -not $ticked[$n]
+                    if ($ticked[$n] -and $options[$n].Pick) {                         # alternatives (Office versions): ticking one unticks the others
+                        for ($j = 0; $j -lt $options.Count; $j++) { if ($j -ne $n -and [string]$options[$j].Pick -eq [string]$options[$n].Pick) { $ticked[$j] = $false } }
+                    }
+                }
             }
         }
     }

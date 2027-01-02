@@ -3,7 +3,7 @@
     "TO ADD A TOOL: find the menu it belongs to below (Setup, Office, Tweaks, Diagnostics), then copy one {...} block inside that the menu \"Tools\" list and change it.",
     "A tool needs: \"Id\" (any short unique word, no spaces), \"Name\", \"Type\" (exe, ps1, cmd or web) and \"Url\". Everything else is optional.",
     "Menus are numbered by their order in this file (1 = Setup, 2 = Office ...). Inside a menu the tools are numbered 1, 2, 3 ... automatically, in the order shown.",
-    "ONE-CLICK SETUP: it lists every tool. \"OneClick\": true = ticked by default. \"Step\": 1 starts first and all tools of one step start together; step 2 starts when step 1 has finished, step 3 when step 2 has finished, and so on (for example a licence tool that must run after its program is installed). \"OneClickArgs\" = other arguments when started from there.",
+    "ONE-CLICK SETUP: it lists every tool. \"OneClick\": true = ticked by default. \"Step\": 1 starts first and all tools of one step start together; step 2 starts when step 1 has finished, step 3 when step 2 has finished, and so on (for example a licence tool that must run after its program is installed). \"Step\" also works on a tool that is not ticked by default: when someone ticks it, it starts in that step (without \"Step\" it starts last, after everything else). \"Pick\": \"office\" on several tools makes them alternatives: ticking one unticks the others, so only one is installed. \"OneClickArgs\" = other arguments when started from there.",
     "Other options: \"Args\", \"Sha256\" (checked before running), \"Hidden\" (no console window), \"Enabled\": false (hide), \"MinBuild\"/\"MaxBuild\" (Windows version), \"InOneClick\": false (leave out of the one-click list).",
     "Put your own tools in extra.json instead (same layout) so this file can stay as it is. After changing a file listed here, run Update-ToolHashes.ps1.",
     "Links can use {Base}, {Scripts}, {Apps} from config.json."
@@ -177,6 +177,7 @@
           "Name": "Microsoft 365",
           "Desc": "Microsoft 365 installer",
           "Group": "Current versions",
+          "Pick": "office",
           "Type": "exe",
           "Url": "{Apps}/365.exe",
           "Sha256": "be1259aa53e801ec8d210b9f6d291e1390eefa393c737c2353112750f8aeffd1",
@@ -188,6 +189,8 @@
           "Name": "Office 2024",
           "Desc": "Office 2024 installer",
           "Group": "Current versions",
+          "Pick": "office",
+          "Step": 1,
           "Type": "exe",
           "Url": "{Apps}/24.exe",
           "Sha256": "71e2a4d29f9072741d4c8174dd67fd85672497ce3644536f0b71de5a022f26e5"
@@ -197,6 +200,8 @@
           "Name": "Office 2021",
           "Desc": "Office 2021 installer",
           "Group": "Current versions",
+          "Pick": "office",
+          "Step": 1,
           "Type": "exe",
           "Url": "{Apps}/21.exe",
           "Sha256": "87edf8c6a4c53d79a7de4c2441629a3a2f1f40bf570512721d53619a28bdd7f9"
@@ -206,6 +211,8 @@
           "Name": "Office 2019",
           "Desc": "Office 2019 installer",
           "Group": "Older versions",
+          "Pick": "office",
+          "Step": 1,
           "Type": "exe",
           "Url": "{Apps}/19.exe",
           "Sha256": "9ce751f64393e17e552d7622915b38ae2c6d31c4c75f6d9b3bfe581ef7c336b4"
@@ -215,6 +222,8 @@
           "Name": "Office 2016",
           "Desc": "Office 2016 installer",
           "Group": "Older versions",
+          "Pick": "office",
+          "Step": 1,
           "Type": "exe",
           "Url": "{Apps}/16.exe",
           "Sha256": "ddc577e3e7f27f1a4f291dbf238e5ace0dee082118807f0420799bf4d31a1786"
@@ -224,6 +233,8 @@
           "Name": "Office 2013",
           "Desc": "Office 2013 installer",
           "Group": "Older versions",
+          "Pick": "office",
+          "Step": 1,
           "Type": "exe",
           "Url": "{Apps}/13.exe",
           "Sha256": "65f5b38db99e3cf000b75cbb66676a2592bcbc713dc4c26d49fe0755c6540c93"

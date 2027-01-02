@@ -17,7 +17,7 @@ A window opens (or the text menu - see below). Nothing stays on the PC: every fi
 | add a tool to a menu | extra.json | `"Menus": [ { "Name": "Office", "Tools": [ { ...your tool... } ] } ]` - use the menu's exact Name |
 | start my own menu | extra.json | use a new menu Name |
 | change a built-in tool | tools.json | open the menu block, change its tool block |
-| choose what one-click ticks by default | tools.json / extra.json | `"OneClick": true` on the tool (and `"Step": 1`, `2`, `3` ... for the order: a step starts when the one before it has finished; tools in the same step start together) |
+| choose what one-click ticks by default | tools.json / extra.json | `"OneClick": true` on the tool (and `"Step": 1`, `2`, `3` ... for the order: a step starts when the one before it has finished; tools in the same step start together). `"Step"` also works on a tool that is not ticked by default: it starts in that step when someone ticks it. Give several tools the same `"Pick": "name"` (the Office versions use `"office"`) to make them alternatives: ticking one unticks the others |
 | change the default theme | config.json | `"Theme": "Gold"` or `"Theme": 12` (number = position in the Theme menu) |
 | move the repo / change links | config.json | change `Vars` |
 | switch window <-> text menu | config.json | `"Ui": "gui"` or `"Ui": "console"` |
@@ -30,7 +30,7 @@ A tool needs only four things:
 
     { "Id": "MYTOOL", "Name": "My tool", "Type": "exe", "Url": "{Apps}/mytool.exe" }
 
-`Type` is exe, ps1, cmd or web (web = a script that runs straight from a link). Optional: `Desc`, `Group` (a heading inside the menu), `Args`, `Sha256`, `Hidden`, `Enabled`, `Windows` ("10" or "11"), `MinBuild`/`MaxBuild`, `OneClick`, `Step`, `OneClickArgs`, `InOneClick`.
+`Type` is exe, ps1, cmd or web (web = a script that runs straight from a link). Optional: `Desc`, `Group` (a heading inside the menu), `Args`, `Sha256`, `Hidden`, `Enabled`, `Windows` ("10" or "11"), `MinBuild`/`MaxBuild`, `OneClick`, `Step`, `Pick`, `OneClickArgs`, `InOneClick`.
 
 **If a tool does not show up**, the Live activity panel (window) or the top of the text menu now tells you why - for example "extra.json is not valid JSON" or "entry X has no Url". `"Enabled": false` is only for hiding a tool; you never need `"Enabled": true`.
 

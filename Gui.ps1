@@ -6986,9 +6986,21 @@ function script:Update-GuiOptionCount {
     $script:GuiApplyBtn.IsEnabled = ($count -gt 0)
 }
 
+function script:Set-GuiPickExclusive {
+    # Tools that share a "Pick" name (the Office versions) are alternatives: ticking one unticks the others.
+    param($Box)
+    $pick = ''
+    for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { if ([object]::ReferenceEquals($script:GuiOptionBoxes[$i].Box, $Box)) { $pick = [string]$script:GuiOptionBoxes[$i].Pick } }
+    if (-not $pick) { return }
+    for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) {
+        $entry = $script:GuiOptionBoxes[$i]
+        if (-not [object]::ReferenceEquals($entry.Box, $Box) -and [string]$entry.Pick -eq $pick -and $entry.Box.IsChecked) { $entry.Box.IsChecked = $false }
+    }
+}
+
 function script:Add-GuiOptionRow {
     # One tick-box card. $Value = the argument (settings page) or the tool key (one-click page) it stands for.
-    param($Page, [string]$Name, [string]$Desc, [string]$Value, [bool]$Checked)
+    param($Page, [string]$Name, [string]$Desc, [string]$Value, [bool]$Checked, [string]$Pick = '')
     $card = New-Object Windows.Controls.Border
     $card.CornerRadius = New-Object Windows.CornerRadius 10
     $card.Padding = New-Object Windows.Thickness 14, 9, 14, 9
@@ -7018,9 +7030,9 @@ function script:Add-GuiOptionRow {
     $box.Content = $stack
     $box.Add_GotKeyboardFocus({ param($s, $e) try { $s.Parent.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'CardHover') } catch { } })
     $box.Add_LostKeyboardFocus({ param($s, $e) try { $s.Parent.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Card') } catch { } })
-    $box.Add_Checked({ Update-GuiOptionCount })
+    $box.Add_Checked({ param($s, $e) Set-GuiPickExclusive $s; Update-GuiOptionCount })
     $box.Add_Unchecked({ Update-GuiOptionCount })
-    [void]$script:GuiOptionBoxes.Add(@{ Box = $box; Value = $Value; Default = $Checked })
+    [void]$script:GuiOptionBoxes.Add(@{ Box = $box; Value = $Value; Default = $Checked; Pick = $Pick })
     $card.Child = $box
     [void]$Page.Children.Add($card)
 }
@@ -7082,7 +7094,7 @@ function script:Show-GuiOptions {
     $defaults = & $newButton 'Defaults' 'NavBtn'
     $defaults.Add_Click({ for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { $script:GuiOptionBoxes[$i].Box.IsChecked = $script:GuiOptionBoxes[$i].Default } })
     $all = & $newButton 'Select all' 'NavBtn'
-    $all.Add_Click({ for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { $script:GuiOptionBoxes[$i].Box.IsChecked = $true } })
+    $all.Add_Click({ for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { if (-not $script:GuiOptionBoxes[$i].Pick) { $script:GuiOptionBoxes[$i].Box.IsChecked = $true } } })   # alternatives (Office versions) stay as they are
     $none = & $newButton 'Select none' 'NavBtn'
     $none.Add_Click({ for ($i = 0; $i -lt $script:GuiOptionBoxes.Count; $i++) { $script:GuiOptionBoxes[$i].Box.IsChecked = $false } })
     $apply = & $newButton 'Start' 'PrimaryBtn'
@@ -7118,7 +7130,7 @@ function script:Show-GuiOptions {
         $lastGroup = $null
         foreach ($opt in @(Get-OneClickOptions $Key)) {
             if ($opt.Group -ne $lastGroup) { Add-GuiOptionHeading $page ([string]$opt.Group); $lastGroup = $opt.Group }
-            Add-GuiOptionRow $page ([string]$opt.Name) ([string]$opt.Desc) ([string]$opt.Key) ([bool]$opt.Checked)
+            Add-GuiOptionRow $page ([string]$opt.Name) ([string]$opt.Desc) ([string]$opt.Key) ([bool]$opt.Checked) ([string]$opt.Pick)
         }
     } else {
         # an entry with its own "Options" (the Windows settings): each tick becomes an argument
